@@ -19,7 +19,6 @@
     const composer = view.querySelector('.composer');
     const input = view.querySelector('.message');
     const send = view.querySelector('.send');
-    const depth = view.querySelector('.difficulty');
     const note = view.querySelector('.input-note');
     const empty = view.querySelector('.empty');
     const reader = element('div', 'chat-reader');
@@ -55,7 +54,6 @@
     function update(message) {
       const followup = turns > 0 || writing;
       input.hidden = send.hidden = !followup;
-      if (depth) depth.hidden = !followup;
       composer.classList.toggle('attachment-entry', !followup);
       send.disabled = !enabled || Boolean(pending) || preparing;
       material.lock(Boolean(pending) || preparing);
@@ -113,8 +111,9 @@
       const prefix = [thinkOpening, solveOpening].find(value => text.startsWith(value));
       if (prefix) {
         try {
-          const {description, fileName, response} = JSON.parse(text.slice(prefix.length));
-          message('user', [description, fileName && '첨부 · ' + fileName, response].filter(Boolean).join('\n\n'));
+          const {description, fileName, context, response} = JSON.parse(text.slice(prefix.length));
+          message('user', [description, fileName && '첨부 · ' + fileName,
+            prefix === thinkOpening && context, response].filter(Boolean).join('\n\n'));
           return;
         } catch { /* Earlier records can contain ordinary text. */ }
       }
@@ -234,7 +233,7 @@
           if (index < 2) return void sendOpening(label);
           writing = true;
           choices.hidden = true;
-          input.placeholder = index === 2 ? '풀이를 적거나 자료를 첨부해 주세요.' : '어디까지 생각했는지 적어 주세요.';
+          input.placeholder = index === 2 ? '풀이를 적거나 자료를 첨부해 주세요.' : '어디까지 풀었는지 또는 궁금한 점을 적어 주세요.';
           update();
           input.focus();
         });
