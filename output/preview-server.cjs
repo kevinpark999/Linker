@@ -8,7 +8,7 @@ fs.writeFileSync(previewPath, render(), 'utf8');
 const server = http.createServer((request, response) => {
   const pathname = new URL(request.url, 'http://127.0.0.1').pathname;
   if (pathname === '/favicon.ico') { response.writeHead(204); response.end(); return; }
-  const assets = new Set(['thinking-mode.html', 'thinking-mode.js', 'study-concepts.html', 'live-app.js']);
+  const assets = new Set(['thinking-mode.html', 'thinking-mode.js', 'study-concepts.html', 'live-app.js', 'live-study.js', 'material-input.js']);
   const asset = pathname.slice(1);
   if (assets.has(asset)) {
     response.writeHead(200, { 'Content-Type': asset.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });

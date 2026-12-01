@@ -21,13 +21,15 @@
     const empty = view.querySelector('.empty');
     const transcript = element('div', 'live-transcript');
     const choices = element('div', 'live-choices');
-    const defaultNote = '문제를 글로 입력하세요. 첨부 연결은 준비 중입니다.';
+    const defaultNote = '문제를 설명하면 찾아드려요. 사진을 첨부하거나 문제를 직접 입력할 수도 있어요.';
     const initialPlaceholder = input.placeholder;
     let id;
     let turns = 0;
     let pending;
     let retry;
     let enabled = false;
+    let preparing = false;
+    let revision = 0;
 
     transcript.hidden = true;
     choices.hidden = true;
@@ -36,12 +38,13 @@
     note.setAttribute('role', 'status');
     input.maxLength = 4000;
     send.setAttribute('aria-label', '메시지 보내기');
-    view.querySelectorAll('.attach').forEach(item => {
-      item.disabled = true;
-      item.title = '첨부 연결 준비 중';
+    const material = window.linkerMaterial(view, post, {
+      status: text => { note.textContent = text; },
+      confirm: text => { input.value = text; submit(text); },
+      busy: value => { preparing = value; send.disabled = !enabled || Boolean(pending) || preparing; }
     });
     function update(message) {
-      send.disabled = !enabled || Boolean(pending);
+      send.disabled = !enabled || Boolean(pending) || preparing;
       note.textContent = message ?? (enabled ? defaultNote : 'GPT 연결을 준비 중입니다.');
     }
     function message(role, text) {
@@ -52,8 +55,10 @@
       return node;
     }
     function open(thread) {
+      revision++;
       // A submitted turn can finish in the background when switching records.
       pending = null;
+      material.reset();
       retry = null;
       id = thread?.id;
       turns = thread?.turns.length ?? 0;
@@ -70,8 +75,11 @@
       update();
     }
     async function submit(value) {
-      const question = value.trim();
-      if (!enabled || pending || !question) return;
+      let question = value.trim();
+      if (!enabled || pending || preparing || (!question && !material.hasImage())) return;
+      const currentRevision = revision;
+      question = await material.prepare(question, turns === 0);
+      if (question === null || currentRevision !== revision || pending) return;
       id ??= crypto.randomUUID();
       const wasChoice = !choices.hidden;
       const attempt = retry?.question === question ? retry : {id, mode, turnCount: turns, question, requestId: crypto.randomUUID()};
@@ -121,7 +129,7 @@
     });
     view.querySelector('.new-question').addEventListener('click', () => { open(); onNew(); });
     update();
-    return {open, enable(value) { enabled = value; update(); }, getId() { return id; }};
+    return {open, enable(value) { enabled = value; material.enable(value); update(); }, getId() { return id; }};
   }
 
   function setupProgress(root) {

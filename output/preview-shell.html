@@ -15,9 +15,23 @@
 #study-screens .live-choices{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:10px}
 #study-screens .live-choices button{padding:7px 10px;border:1px solid var(--line);border-radius:6px;background:var(--soft);color:var(--ink)}
 #study-screens .attach:disabled,#study-screens .send:disabled{opacity:.45;cursor:default}
+#study-screens .material-picker{display:flex;gap:8px;flex-wrap:wrap;padding:12px 0;border-top:1px solid var(--line);margin-top:10px}
+#study-screens .material-picker[hidden],#study-screens .material-preview[hidden],#study-screens .material-result[hidden]{display:none}
+#study-screens .material-picker button,#study-screens .material-preview button,#study-screens .material-result button{background:var(--page);color:var(--ink);border:1px solid var(--line);padding:10px 13px;border-radius:5px;min-height:42px}
+#study-screens .material-preview{display:flex;align-items:center;gap:12px;padding-bottom:12px;font-size:12px;overflow-wrap:anywhere}
+#study-screens .material-preview img{width:64px;height:64px;object-fit:contain;border:1px solid var(--line);border-radius:4px}
+#study-screens .material-preview span{flex:1;min-width:0}
+#study-screens .material-route{display:flex;align-items:center;gap:7px;font-size:11px;color:var(--secondary);margin-top:10px;line-height:1.6}
+#study-screens .material-route input{accent-color:var(--ink)}
+#study-screens .material-result{border:1px solid var(--line);border-radius:8px;padding:17px;margin:12px 0;max-height:45vh;overflow:auto}
+#study-screens .material-result h3{font-size:14px;margin:0 0 12px}
+#study-screens .material-result p{font-size:13px;line-height:1.9;white-space:pre-wrap;overflow-wrap:anywhere}
+#study-screens .material-sources{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}
+#study-screens .material-sources a{color:var(--ink);font-size:12px;text-underline-offset:3px;overflow-wrap:anywhere}
 </style>
 </head>
 <body>
+<script src="material-input.js"></script>
 <script src="live-study.js"></script>
 <script src="live-app.js"></script>
 <div id="preview-host"><!--APP--></div>

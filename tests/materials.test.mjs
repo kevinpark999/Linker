@@ -1,0 +1,44 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {validateImage, readMaterial, findProblem} from '../server/materials.mjs';
+
+const mock = (answer, annotations = []) => async (_, options) => {
+  const payload = JSON.parse(options.body);
+  assert.equal(payload.store, false);
+  return Response.json({status: 'completed', output: [{type: 'message', content: [{type: 'output_text', text: answer, annotations}]}]});
+};
+test('attachment accepts actual image bytes and rejects URLs, spoofing and oversize bodies', () => {
+  const image = 'data:image/png;base64,' + Buffer.from([137,80,78,71,13,10,26,10,0,0,0,0]).toString('base64');
+  assert.equal(validateImage({image}), image);
+  assert.equal(validateImage({image: 'https://internal.example/photo'}), null);
+  assert.equal(validateImage({image: 'data:image/png;base64,' + Buffer.from('this is not an image').toString('base64')}), null);
+  assert.equal(validateImage({image: 'data:image/png;base64,' + 'A'.repeat(2800000)}), null);
+});
+test('material recognition passes a vision input and returns editable transcription', async () => {
+  const result = await readMaterial('data:image/png;base64,example', async (url, options) => {
+    const payload = JSON.parse(options.body);
+    assert.equal(payload.input[0].content[1].type, 'input_image');
+    return mock('f(1)=1')(url, options);
+  });
+  assert.equal(result.text, 'f(1)=1');
+});
+test('problem search requires live search and rejects an unsupported claimed match', async () => {
+  const result = await findProblem('역함수 적분 문제', async (url, options) => {
+    const payload = JSON.parse(options.body);
+    assert.equal(payload.tools[0].type, 'web_search');
+    assert.equal(payload.tool_choice, 'required');
+    return mock(JSON.stringify({found: true, problem: 'f(1)=1'}))(url, options);
+  });
+  assert.equal(result.found, false);
+  assert.match(result.message, /찾지 못/);
+});
+test('verified result supplies source links, refuses unsafe citations and handles no match', async () => {
+  const json = JSON.stringify({found: true, problem: 'f(1)=1, f(2)를 구하시오.'});
+  const found = await findProblem('f(1)=1', mock(json, [{type: 'url_citation', url: 'https://example.com/exam', title: '시험 원문'}]));
+  assert.equal(found.found, true);
+  assert.equal(found.sources[0].title, '시험 원문');
+  const unsafe = await findProblem('설명', mock(json, [{type: 'url_citation', url: 'javascript:alert(1)'}]));
+  assert.equal(unsafe.found, false);
+  const absent = await findProblem('설명', mock('{"found":false}'));
+  assert.equal(absent.found, false);
+});

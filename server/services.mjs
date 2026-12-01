@@ -68,11 +68,11 @@ export function chatInput(body) {
   };
 }
 
-export async function askGPT(input, fetcher = fetch) {
+export async function askGPTResponse(input, fetcher = fetch) {
   const response = await fetcher('https://api.openai.com/v1/responses', {
     method: 'POST',
     headers: { Authorization: 'Bearer ' + process.env.OPENAI_API_KEY, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...input, model: process.env.OPENAI_MODEL?.trim() || 'gpt-6-luna', max_output_tokens: 3000, store: false }),
+    body: JSON.stringify({ model: process.env.OPENAI_MODEL?.trim() || 'gpt-6-luna', max_output_tokens: 6000, ...input, store: false }),
     redirect: 'error', signal: AbortSignal.timeout(50000)
   });
   if (!response.ok) {
@@ -86,5 +86,9 @@ export async function askGPT(input, fetcher = fetch) {
   const answer = data.output?.flatMap(item => item.type === 'message' ? item.content ?? [] : [])
     .filter(item => item.type === 'output_text').map(item => item.text).join('\n').trim();
   if (!answer || data.status !== 'completed' || answer.length > 12000) throw new Error('OpenAI response incomplete');
-  return answer;
+  return { answer, output: data.output };
+}
+
+export async function askGPT(input, fetcher = fetch) {
+  return (await askGPTResponse(input, fetcher)).answer;
 }

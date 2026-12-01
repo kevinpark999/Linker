@@ -2,6 +2,7 @@ import { fromNodeHeaders, toNodeHandler } from 'better-auth/node';
 import { auth, database, availableProviders, authReady, emailAuthReady } from '../server/auth.mjs';
 import { validateProfile, searchSchools, chatInput, askGPT } from '../server/services.mjs';
 import { studyChat, studyOverview, studyThread, updateStudy } from '../server/study.mjs';
+import { validateImage, readMaterial, findProblem } from '../server/materials.mjs';
 
 const json = (res, status, body) => {
   res.statusCode = status;
@@ -60,12 +61,12 @@ export default async function handler(req, res) {
       req.url = route + url.search;
       return await toNodeHandler(auth())(req, res);
     }
-    if (!new Set(['/api/profile', '/api/chat', '/api/schools', '/api/study']).has(route)) {
+    if (!new Set(['/api/profile', '/api/chat', '/api/schools', '/api/study', '/api/material', '/api/problem-search']).has(route)) {
       return json(res, 404, { error: '요청을 찾을 수 없습니다.' });
     }
     const get = req.method === 'GET';
     const post = req.method === 'POST';
-    if (route === '/api/schools' ? !get : route === '/api/chat' ? !post : !get && !post) {
+    if (route === '/api/schools' ? !get : ['/api/chat', '/api/material', '/api/problem-search'].includes(route) ? !post : !get && !post) {
       return json(res, 405, { error: '허용되지 않는 요청입니다.' });
     }
     if (!authReady()) return json(res, 503, { error: '로그인 설정 중입니다.' });
@@ -100,7 +101,7 @@ export default async function handler(req, res) {
       return json(res, 200, { ...account, gptEnabled: gptConfigured && Boolean(account.profile) });
     }
     let body;
-    try { body = await readBody(req, route === '/api/chat' ? 100000 : 5000); } catch { body = null; }
+    try { body = await readBody(req, route === '/api/material' ? 2850000 : route === '/api/chat' ? 100000 : 16000); } catch { body = null; }
     if (!body) return json(res, 400, { error: '입력 형식이나 길이를 확인해 주세요.' });
     if (route === '/api/study') {
       const result = await updateStudy(db, userId, body);
@@ -116,6 +117,16 @@ export default async function handler(req, res) {
     if (!gptConfigured) return json(res, 503, { error: 'GPT 연결을 준비 중입니다.' });
     const profile = await db.query('select 1 from public.learning_profiles where user_id = $1', [userId]);
     if (!profile.rowCount) return json(res, 403, { error: '학습 프로필을 먼저 설정해 주세요.' });
+    if (route === '/api/material') {
+      const image = validateImage(body);
+      if (!image) return json(res, 400, {error: '2MB 이하의 JPG·PNG·WebP 사진을 선택해 주세요.'});
+      return json(res, 200, await readMaterial(image));
+    }
+    if (route === '/api/problem-search') {
+      const description = typeof body.description === 'string' ? body.description.trim() : '';
+      if (!description || description.length > 4000) return json(res, 400, {error: '문제 설명을 4000자 이내로 적어 주세요.'});
+      return json(res, 200, await findProblem(description));
+    }
     if (Object.hasOwn(body, 'id')) {
       const result = await studyChat(db, userId, body);
       return json(res, result.status, result.body);
