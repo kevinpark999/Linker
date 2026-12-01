@@ -32,7 +32,9 @@ jobs:
           retention-days: 3
 
   production:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    # Optional full DB + app pipeline. Native Vercel Git deployment is the
+    # active default; switch it off in vercel.json before enabling this mode.
+    if: vars.DEPLOY_MODE == 'pipeline' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: check
     runs-on: ubuntu-latest
     timeout-minutes: 15

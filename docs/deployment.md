@@ -2,7 +2,11 @@
 
 ## 준비된 것과 남은 것
 
-로컬 빌드, 배포 검사, GitHub Actions, 비공개 Storage 초기 마이그레이션을 준비했습니다. 실제 GitHub 저장소 생성·push, Vercel Hobby 프로젝트, Supabase Free 프로젝트 생성과 계정 연결, 원격 DB 적용 및 첫 배포 확인은 계정 로그인 후 진행해야 합니다. 이 문서의 설정만으로 계정이나 프로젝트가 생성되지는 않습니다.
+GitHub `kevinpark999/Linker`, Vercel Hobby `linker`, Supabase Free 프로젝트를 연결 준비했고, 첫 Vercel 운영 배포와 로그인 시안 표시를 확인했습니다. Supabase에는 `study-materials` 비공개 보관함이 있습니다. 화면의 실제 인증·AI·데이터 저장은 후속 구현입니다.
+
+운영 주소는 https://linker-blush-one.vercel.app/ 입니다. 현재 모드는 Vercel Git 자동 배포입니다. `main` push 시 Vercel이 검사와 테스트를 통과한 화면을 배포하며, 별도 배포 토큰은 필요하지 않습니다. 로컬 저장만으로 배포하지 않습니다.
+
+아래의 Supabase access token·DB 비밀번호·Vercel token 등록은 **향후 DB와 앱을 순차 배포하는 전체 파이프라인으로 전환할 때만** 필요합니다. 현재 이 비밀 값은 등록하지 않았으며 DB 마이그레이션 자동 적용도 비활성 상태입니다.
 
 ## 1. GitHub 개인 저장소
 
@@ -31,12 +35,14 @@ git push -u origin main
 
 1. 개인 계정의 Hobby 플랜에서 위 GitHub 저장소를 가져옵니다.
 2. 프레임워크는 `Other`, 프로젝트 루트는 저장소 루트입니다.
-3. 빌드 명령은 `node scripts/check.cjs && node scripts/build.cjs`, 출력 디렉터리는 `dist`입니다. `vercel.json`에 같은 설정이 있습니다.
-4. 유료 부가 기능을 선택하지 않습니다. 최초 가져오기 시 Vercel이 직접 수행하는 초기 배포가 있을 수 있습니다. 이후 자동 업데이트는 GitHub Actions가 담당합니다.
+3. 빌드 명령은 `node scripts/check.cjs && node --test tests/deployment.test.cjs`, 출력 디렉터리는 `dist`입니다. 테스트가 배포 파일도 생성합니다. `vercel.json`에 같은 설정이 있습니다.
+4. 유료 부가 기능을 선택하지 않습니다. 현재 자동 업데이트는 Vercel Git 연동이 담당하고, GitHub Actions는 빌드 검사를 수행합니다.
 5. 프로젝트 설정에서 Project ID와 Team/Account ID(환경변수 이름은 `VERCEL_ORG_ID`)를 확인합니다.
 6. 계정 설정에서 배포용 token을 발급해 GitHub secret으로 보관합니다.
 
 ## 4. GitHub 저장소의 배포 설정
+
+이 절은 선택 사항인 전체 파이프라인 모드용입니다. 전환 시에는 `vercel.json`의 `git.deploymentEnabled`를 `false`로 바꾸고 GitHub 저장소 Variable에 `DEPLOY_MODE=pipeline`을 추가합니다. 설정을 모두 등록한 뒤 같은 변경에서 전환해야 중복 배포를 피할 수 있습니다.
 
 저장소의 Settings → Secrets and variables → Actions에서 아래 값을 등록합니다. GitHub 무료 개인 비공개 저장소에서도 쓸 수 있도록 별도의 Environments 기능이나 승인자를 요구하지 않습니다.
 
@@ -58,13 +64,13 @@ Variables:
 
 현재 정적 시안은 Supabase URL/키를 읽지 않습니다. 따라서 인증용 비밀 키를 Vercel의 브라우저 환경변수에 넣지 마세요. 후속 서버 구현에서 `.env.example`의 서버 전용 값을 연결합니다.
 
-## 5. 첫 배포 확인
+## 5. 전체 파이프라인 전환 후 확인
 
 1. GitHub Actions의 `Check and deploy`를 `main`에서 실행합니다.
 2. `check`와 `production` 두 작업이 성공하는지 확인합니다.
 3. Actions 요약에 표시된 배포 주소에서 로그인 시안, 프로필 이동, 네 가지 메뉴를 확인합니다.
 4. Supabase Storage에서 `study-materials`가 private인지 확인합니다.
-5. 화면 문구 한 곳을 수정하고 `main`에 push하여 두 번째 배포가 같은 운영 도메인에 반영되는지 확인합니다. 이 확인까지 마쳐야 자동 배포 연결 완료로 판단합니다.
+5. 변경을 `main`에 push하여 두 번째 배포가 같은 운영 도메인에 반영되는지 확인합니다. DB 변경이 포함되는 경우에만 초기 SQL 적용과 마이그레이션 기록도 확인합니다.
 
 ## 이후 수정 방법
 
@@ -76,7 +82,7 @@ git commit -m "Describe the change"
 git push origin main
 ```
 
-DB 변경은 새 SQL 파일을 `supabase/migrations/`에 추가합니다. 이미 적용한 파일은 수정하지 않습니다. DB 변경이 실패하면 앱 배포를 진행하지 않습니다. 새 DB 구조는 이전 앱 코드에서도 작동하도록 추가 후 전환하는 방식으로 작성하세요. Vercel 버전 되돌리기는 DB를 되돌리지 않습니다.
+DB 변경은 새 SQL 파일을 `supabase/migrations/`에 추가합니다. 이미 적용한 파일은 수정하지 않습니다. 전체 파이프라인 모드에서는 DB 변경 실패 시 앱 배포를 진행하지 않습니다. 현재 Vercel Git 모드에서는 SQL 파일을 자동 적용하지 않습니다. 새 DB 구조는 이전 앱 코드에서도 작동하도록 추가 후 전환하는 방식으로 작성하세요. Vercel 버전 되돌리기는 DB를 되돌리지 않습니다.
 
 로컬 파일 저장만으로 push하지는 않습니다. 수정 중인 코드가 바로 운영에 올라가지 않도록 Git 커밋·push를 배포 시작점으로 사용합니다.
 

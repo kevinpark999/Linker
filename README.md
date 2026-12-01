@@ -24,13 +24,14 @@ node scripts/build.cjs
 설정 파일: `.github/workflows/deploy.yml`
 
 - PR: 화면 조립, JavaScript 문법, 배포 파일과 내부 링크를 검사합니다.
-- `main` push: 같은 검사를 통과하면 Supabase 마이그레이션을 적용한 뒤 검사된 결과물을 Vercel 운영 주소에 배포합니다.
-- GitHub Actions의 `Run workflow`로도 실행할 수 있습니다. 운영 배포는 `main`에서 실행한 경우에만 진행합니다.
-- Vercel 자체 Git 자동 배포는 `vercel.json`에서 껐습니다. DB 변경보다 먼저 배포되는 우회 경로와 중복 배포를 막고 Actions 한 곳에서 순서를 제어합니다.
-- PR 미리보기 주소 자동 발급은 현재 구성에 포함하지 않습니다. PR에서는 빌드 검사만 진행합니다.
-- 동시 운영 배포는 순서대로 실행합니다. 진행 중인 DB 변경은 새 push 때문에 취소하지 않습니다.
+- `main` push: Vercel Git 연동이 검사와 테스트를 실행하고 통과한 화면을 운영 주소에 자동 배포합니다. GitHub Actions에서도 같은 검사를 실행합니다.
+- Vercel 자체 Git 자동 배포는 `vercel.json`에서 활성화했습니다. 별도 배포 토큰 없이 코드 변경을 반영합니다. 다른 브랜치의 미리보기는 Vercel Git 연동이 담당합니다.
+- DB 변경 자동 적용은 아직 활성화하지 않았습니다. Supabase의 초기 비공개 보관함은 대시보드에서 생성했습니다. 실제 인증·기록 저장 연결은 후속 작업입니다.
+- 전체 DB + 앱 순차 배포 코드도 남겨 두었습니다. 필요한 Secrets/Variables를 등록하고, Vercel Git 배포를 끈 뒤 `DEPLOY_MODE=pipeline`을 설정해야 활성화됩니다. 이 모드에서만 DB 변경 후 앱 배포 순서와 동시 배포 대기를 보장합니다.
 
-아직 원격 저장소와 서비스 계정을 연결하지 않았으므로 로컬 파일을 저장하는 것만으로 배포되지는 않습니다. [계정 연결 및 배포 안내](docs/deployment.md)에 따라 연결한 뒤에는 커밋하고 `main`에 push하면 됩니다.
+운영 주소: https://linker-blush-one.vercel.app/ · 저장소: https://github.com/kevinpark999/Linker
+
+로컬 파일 저장만으로 배포되지는 않습니다. 커밋하고 `main`에 push하면 자동 배포됩니다. [배포 안내](docs/deployment.md)를 참고하세요.
 
 ## Supabase
 
