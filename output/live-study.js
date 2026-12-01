@@ -342,7 +342,6 @@
     actionsMenu.setAttribute('role', 'group');
     actionsMenu.setAttribute('aria-label', '기록 관리');
     root.append(actionsMenu);
-    let rangeStart;
     let menuTrigger;
     let menuCloseTimer;
     let editing;
@@ -356,7 +355,6 @@
     historySearch.addEventListener('input', () => {
       editing = null;
       selectedRecords.clear();
-      rangeStart = null;
       sidebarStatus.textContent = '';
       renderHistory();
     });
@@ -456,18 +454,11 @@
         row.querySelector('.history-item').setAttribute('aria-pressed', String(selected));
       }
     }
-    function selectRange(id) {
-      const ids = [...history.querySelectorAll('details[open] [data-record-id]')]
-        .map(row => row.dataset.recordId);
-      const end = ids.indexOf(id);
-      if (end < 0) return;
-      const start = ids.indexOf(rangeStart);
-      if (start < 0) rangeStart = id;
-      selectedRecords.clear();
-      const first = start < 0 ? end : start;
-      ids.slice(Math.min(first, end), Math.max(first, end) + 1).forEach(value => selectedRecords.add(value));
+    function toggleRecordSelection(id) {
+      if (selectedRecords.has(id)) selectedRecords.delete(id);
+      else selectedRecords.add(id);
       selectedRows();
-      sidebarStatus.textContent = selectedRecords.size + '개 선택됨';
+      sidebarStatus.textContent = selectedRecords.size ? selectedRecords.size + '개 선택됨' : '';
     }
     function closeActions(restoreFocus = false) {
       clearTimeout(menuCloseTimer);
@@ -560,7 +551,6 @@
         openRevision++;
       }
       selectedRecords.clear();
-      rangeStart = null;
       renderHistory();
       sidebarStatus.textContent = action === 'delete-threads' ? '기록을 삭제했습니다.' :
         folderId ? '기록을 폴더로 옮겼습니다.' : '기록을 최근으로 옮겼습니다.';
@@ -617,7 +607,7 @@
         const title = element('summary');
         const folderLabel = element('span', 'folder-name', folder.name);
         folderLabel.title = folder.name;
-        title.append(folderLabel, element('span', 'folder-count', String(records.length)));
+        title.append(folderLabel);
         details.append(title);
         group.append(details);
         if (folder.id) {
@@ -643,9 +633,8 @@
           link.append(element('span', '', record.title), element('small', '', record.mode === 'think' ? '사고 모드' : '풀이 모드'));
           const more = actionTrigger(record.title, {record});
           link.addEventListener('click', event => {
-            if (event.shiftKey) { selectRange(record.id); return; }
+            if (event.ctrlKey || event.metaKey) { toggleRecordSelection(record.id); return; }
             selectedRecords.clear();
-            rangeStart = record.id;
             selectedRows();
             openThread(record.id);
           });
@@ -653,7 +642,6 @@
             event.preventDefault();
             if (!selectedRecords.has(record.id)) {
               selectedRecords.clear();
-              rangeStart = record.id;
               selectedRows();
               sidebarStatus.textContent = '';
             }
