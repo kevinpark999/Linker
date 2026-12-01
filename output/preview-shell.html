@@ -88,6 +88,20 @@
 #study-screens .study-history-open small{font-size:11px;color:var(--secondary)}
 #study-screens .study-history-open:hover{background:var(--soft)}
 #study-screens .study-history-row .rename-form{grid-column:1/-1;padding-bottom:10px}
+#study-screens .study-history{margin-top:32px;border-top:1px solid var(--line);padding-top:24px}
+#study-screens .study-history .section-head h2{font-size:17px;font-weight:500}
+#study-screens .attachment-entry .attachments{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;width:100%}
+#study-screens .attachment-entry .attach{display:grid;justify-items:center;gap:4px;min-height:58px;border:1px solid var(--line);border-radius:7px;background:var(--page);color:var(--ink)}
+#study-screens .attachment-entry .attach:hover{border-color:var(--secondary)}
+#study-screens .attachment-entry .tools{margin-top:0}
+#study-screens .attachment-entry .right-tools{display:none}
+#study-screens .material-camera{width:min(90vw,620px);max-height:90dvh;border:1px solid var(--line);border-radius:10px;padding:16px;background:var(--page);color:var(--ink)}
+#study-screens .material-camera::backdrop{background:#0009}
+#study-screens .material-camera video{display:block;width:100%;max-height:65dvh;object-fit:contain;background:#111;margin-bottom:12px}
+#study-screens .material-camera button{min-height:44px;padding:6px 15px;margin-right:8px}
+@media (min-width:768px) and (min-height:480px) and (orientation:landscape){
+  body[data-live-app] #preview-host{width:min(100%,calc(100dvh * 4 / 3));max-width:none}
+}
 #study-screens .material-route[hidden]{display:none}
 @media(max-height:480px){
   [data-live-app] #study-screens .app{height:auto;min-height:100dvh}

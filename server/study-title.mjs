@@ -1,9 +1,10 @@
-const opening = '[사고 모드 시작]\n';
+const openingPrefix = question => ['[사고 모드 시작]\n', '[첨부 문제]\n'].find(prefix => question.startsWith(prefix));
 const clean = text => text.trim().replace(/\s+/g, ' ');
 const limit = (text, size) => Array.from(text).slice(0, size).join('');
 
 function details(question) {
-  if (question.startsWith(opening)) {
+  const opening = openingPrefix(question);
+  if (opening) {
     try {
       const data = JSON.parse(question.slice(opening.length));
       return Object.fromEntries(['description', 'fileName', 'context'].map(key => [
@@ -45,6 +46,6 @@ export function studyTitle(question) {
 export function displayStudyTitle(title, question) {
   if (!question) return title;
   const {description, fileName} = details(question);
-  const original = question.startsWith(opening) ? description || fileName || '사고 모드 문제' : clean(question);
+  const original = openingPrefix(question) ? description || fileName || '사고 모드 문제' : clean(question);
   return title === limit(original, 100) ? studyTitle(question) : title;
 }

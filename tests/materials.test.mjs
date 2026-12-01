@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {validateImage, readMaterial, findProblem} from '../server/materials.mjs';
+import {validateImage, validatePDF, readMaterial, findProblem} from '../server/materials.mjs';
 
 const mock = (answer, annotations = []) => async (_, options) => {
   const payload = JSON.parse(options.body);
@@ -21,6 +21,20 @@ test('material recognition passes a vision input and returns editable transcript
     return mock('f(1)=1')(url, options);
   });
   assert.equal(result.text, 'f(1)=1');
+});
+test('PDF uploads require a PDF signature and use a file input', async () => {
+  const prefix = 'data:application/pdf;base64,';
+  const pdf = prefix + Buffer.from('%PDF-1.7\n%%EOF').toString('base64');
+  assert.equal(validatePDF({pdf}), pdf);
+  assert.equal(validatePDF({pdf: prefix + Buffer.from('ordinary text').toString('base64')}), null);
+  assert.equal(validatePDF({pdf: 'https://example.com/problem.pdf'}), null);
+  const result = await readMaterial(pdf, async (url, options) => {
+    assert.deepEqual(JSON.parse(options.body).input[0].content[1], {
+      type: 'input_file', filename: 'problem.pdf', file_data: pdf
+    });
+    return mock('문제 조건')(url, options);
+  });
+  assert.equal(result.text, '문제 조건');
 });
 test('problem search requires live search and rejects an unsupported claimed match', async () => {
   const result = await findProblem('역함수 적분 문제', async (url, options) => {

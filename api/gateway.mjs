@@ -3,7 +3,7 @@ import { auth, database, availableProviders, authReady, emailAuthReady } from '.
 import { validateProfile, searchSchools, chatInput, askGPT } from '../server/services.mjs';
 import { recordStudyTime, studyChat, studyOverview, studyThread, updateStudy } from '../server/study.mjs';
 import { saveLearningProfile, suggestNicknames } from '../server/study-profile.mjs';
-import { validateImage, readMaterial, findProblem } from '../server/materials.mjs';
+import { validateImage, validatePDF, readMaterial, findProblem } from '../server/materials.mjs';
 
 const json = (res, status, body) => {
   res.statusCode = status;
@@ -128,9 +128,9 @@ export default async function handler(req, res) {
     const profile = await db.query('select 1 from public.learning_profiles where user_id = $1', [userId]);
     if (!profile.rowCount) return json(res, 403, { error: '학습 프로필을 먼저 설정해 주세요.' });
     if (route === '/api/material') {
-      const image = validateImage(body);
-      if (!image) return json(res, 400, {error: '2MB 이하의 JPG·PNG·WebP 사진을 선택해 주세요.'});
-      return json(res, 200, await readMaterial(image));
+      const material = validateImage(body) || validatePDF(body);
+      if (!material) return json(res, 400, {error: '2MB 이하의 이미지 또는 PDF를 선택해 주세요.'});
+      return json(res, 200, await readMaterial(material));
     }
     if (route === '/api/problem-search') {
       const description = typeof body.description === 'string' ? body.description.trim() : '';

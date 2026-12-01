@@ -14,122 +14,126 @@
     node.type = 'button';
     return node;
   };
+
   function setupChat(view, mode, post, onSaved, onNew) {
+    const composer = view.querySelector('.composer');
     const input = view.querySelector('.message');
     const send = view.querySelector('.send');
+    const depth = view.querySelector('.difficulty');
     const note = view.querySelector('.input-note');
     const empty = view.querySelector('.empty');
     const reader = element('div', 'chat-reader');
     const transcript = element('div', 'live-transcript');
     const choices = element('div', 'live-choices');
-    const defaultNote = '문제를 설명하면 찾아드려요. 사진을 첨부하거나 문제를 직접 입력할 수도 있어요.';
+    const retryAnswer = button('해설 다시 요청');
+    retryAnswer.className = 'account-secondary';
+    retryAnswer.hidden = true;
+    const thinkOpening = '[사고 모드 시작]\n';
+    const solveOpening = '[첨부 문제]\n';
     const initialPlaceholder = input.placeholder;
-    let id;
-    let folderId = null;
-    let folderName = '';
-    let turns = 0;
-    let pending;
-    let retry;
-    let enabled = false;
-    let preparing = false;
-    let revision = 0;
-    let problem;
-    let attachmentURL;
-    let reading;
-    let materialRequest;
-    const openingPrefix = '[사고 모드 시작]\n';
+    let id, problem, reading, pending, retry, materialRequest, attachmentURL;
+    let turns = 0, revision = 0, enabled = false, preparing = false, writing = false;
 
-    transcript.hidden = true;
-    choices.hidden = true;
+    transcript.hidden = choices.hidden = true;
     transcript.setAttribute('role', 'log');
+    choices.setAttribute('role', 'group');
+    choices.setAttribute('aria-label', '심층해석 시작 선택지');
     empty.before(reader);
-    reader.append(empty, transcript, choices);
+    reader.append(empty, transcript, choices, retryAnswer);
     note.setAttribute('role', 'status');
     input.maxLength = 4000;
     send.setAttribute('aria-label', '메시지 보내기');
+
     const material = window.linkerMaterial(view, post, {
       status: text => { note.textContent = text; },
-      confirm: text => { input.value = text; submit(text); },
-      stage: mode === 'think' ? stageProblem : undefined,
-      busy: value => { preparing = value; send.disabled = !enabled || Boolean(pending) || preparing; },
-      results: reader
+      stage: stageProblem,
+      busy: value => {
+        preparing = value;
+        send.disabled = !enabled || Boolean(pending) || preparing;
+      }
     });
     function update(message) {
-      material.setNewProblem(!problem && !turns);
+      const followup = turns > 0 || writing;
+      input.hidden = send.hidden = !followup;
+      if (depth) depth.hidden = !followup;
+      composer.classList.toggle('attachment-entry', !followup);
       send.disabled = !enabled || Boolean(pending) || preparing;
-      const hint = problem ? '선택지를 누르거나 지금 상태를 직접 적어 주세요.' :
-        enabled ? (turns ? '' : defaultNote) : 'GPT 연결을 준비 중입니다.';
-      note.textContent = message ?? (folderName && !turns ? folderName + ' 폴더 · ' + hint : hint);
+      material.lock(Boolean(pending) || preparing);
+      note.textContent = message ?? (!enabled ? 'GPT 연결을 준비 중입니다.' :
+        !problem && !turns ? '카메라, 파일, 갤러리 중 하나로 문제를 가져오세요.' : '');
     }
-    function scrollToLatest() {
-      reader.scrollTop = reader.scrollHeight;
-    }
+    function scrollToLatest() { reader.scrollTop = reader.scrollHeight; }
     function message(role, text) {
       const node = element('p', 'live-message ' + role);
-      window.linkerMathText(node, text, {links: true});
+      if (text) window.linkerMathText(node, text, {links: true});
       transcript.append(node);
       transcript.hidden = false;
       empty.hidden = true;
       return node;
     }
-    function stageProblem(item) {
-      if (problem || turns) return;
-      problem = item;
-      const card = message('user', item.description || '');
-      card.classList.add('problem-original');
-      if (item.file) {
-        attachmentURL = URL.createObjectURL(item.file);
-        if (item.image) {
-          const image = element('img');
-          image.src = attachmentURL;
-          image.alt = item.file.name || '첨부한 문제 사진';
-          card.append(image);
-        } else {
-          const link = element('a', '', item.file.name);
-          link.href = attachmentURL;
-          link.download = item.file.name;
-          card.append(link);
-        }
-      }
-      choices.hidden = false;
-      input.value = '';
-      input.placeholder = '어디까지 풀었는지 또는 궁금한 점을 적어 주세요.';
-      if (item.read) {
-        reading = new AbortController();
-        item.reading = item.read({signal: reading.signal}).then(text => ({text}), error => ({error}));
-      }
-      update();
-      scrollToLatest();
-    }
-    function savedQuestion(text) {
-      if (mode === 'think' && text.startsWith(openingPrefix)) {
-        try {
-          const {description, fileName, response} = JSON.parse(text.slice(openingPrefix.length));
-          message('user', [description, fileName && '첨부 · ' + fileName, response].filter(Boolean).join('\n\n'));
-          return;
-        } catch { /* Older messages are ordinary text. */ }
-      }
-      message('user', text);
-    }
-    function open(thread, folder) {
-      revision++;
-      // A submitted turn can finish in the background when switching records.
-      pending = null;
-      materialRequest?.abort();
-      materialRequest = null;
+    function clearProblem() {
       reading?.abort();
       reading = null;
       if (attachmentURL) URL.revokeObjectURL(attachmentURL);
       attachmentURL = null;
       problem = null;
+    }
+    function stageProblem(item) {
+      if (turns || writing) return false;
+      if (pending || preparing) return false;
+      clearProblem();
+      problem = item;
+      writing = false;
+      transcript.replaceChildren();
+      const card = message('user', '');
+      card.classList.add('problem-original');
+      attachmentURL = URL.createObjectURL(item.file);
+      if (item.image) {
+        const image = element('img');
+        image.src = item.image;
+        image.alt = '첨부한 문제 사진';
+        card.append(image);
+      } else {
+        const link = element('a', '', item.file.name);
+        link.href = attachmentURL;
+        link.download = item.file.name;
+        card.append(link);
+      }
+      choices.hidden = mode !== 'think';
+      retryAnswer.hidden = true;
+      input.value = '';
+      input.placeholder = initialPlaceholder;
+      update();
+      scrollToLatest();
+      if (mode === 'solve') void sendOpening('');
+      else choices.querySelector('button')?.focus({preventScroll: true});
+      return true;
+    }
+    function savedQuestion(text) {
+      const prefix = [thinkOpening, solveOpening].find(value => text.startsWith(value));
+      if (prefix) {
+        try {
+          const {description, fileName, response} = JSON.parse(text.slice(prefix.length));
+          message('user', [description, fileName && '첨부 · ' + fileName, response].filter(Boolean).join('\n\n'));
+          return;
+        } catch { /* Earlier records can contain ordinary text. */ }
+      }
+      message('user', text);
+    }
+    function open(thread) {
+      revision++;
+      pending = null;
+      materialRequest?.abort();
+      materialRequest = null;
+      clearProblem();
       material.reset();
       retry = null;
       id = thread?.id;
-      folderId = folder?.id ?? null;
-      folderName = folder?.name ?? '';
       turns = thread?.turns.length ?? 0;
+      writing = false;
       transcript.replaceChildren();
       transcript.hidden = true;
+      choices.hidden = retryAnswer.hidden = true;
       empty.hidden = false;
       input.value = '';
       input.placeholder = initialPlaceholder;
@@ -137,56 +141,51 @@
         savedQuestion(turn.question);
         message('assistant', turn.answer);
       }
-      choices.hidden = mode !== 'think' || turns !== 1 || thread.turns[0].question.startsWith(openingPrefix);
       update();
       requestAnimationFrame(scrollToLatest);
     }
-    async function submit(value) {
-      let question = value.trim();
-      if (!enabled || pending || preparing || (!question && !material.hasImage())) return;
-      const currentRevision = revision;
-      const request = new AbortController();
-      materialRequest = request;
-      question = await material.prepare(question, turns === 0 && !problem, request.signal);
-      if (materialRequest === request) materialRequest = null;
-      if (question === null || currentRevision !== revision || pending) return;
-      if (mode === 'think' && !turns && !problem) {
-        stageProblem({description: question});
-        return;
-      }
-      const response = question;
-      if (problem) {
-        const item = problem;
-        if (item.read) {
-          preparing = true;
-          update('첨부한 문제의 조건과 수식을 읽고 있어요.');
-          reading ??= new AbortController();
-          const result = await (item.reading ??= item.read({signal: reading.signal}).then(text => ({text}), error => ({error})));
-          if (currentRevision !== revision) return;
+    async function sendOpening(response) {
+      if (!enabled || !problem || pending || preparing) return;
+      const item = problem, current = revision;
+      const opening = mode === 'think' ? thinkOpening : solveOpening;
+      retryAnswer.hidden = true;
+      if (!item.context) {
+        preparing = true;
+        update('첨부한 문제의 조건과 수식을 읽고 있어요.');
+        reading = new AbortController();
+        try { item.context = String(await item.read({signal: reading.signal})).trim(); }
+        catch (error) {
+          if (current !== revision || problem !== item) return;
           preparing = false;
-          if (result.error) {
-            item.reading = null;
-            input.value ||= response;
-            update('첨부한 문제를 읽지 못했어요. 다시 보내 주세요.');
-            return;
-          }
-          item.context = result.text;
-        }
-        question = openingPrefix + JSON.stringify({
-          description: item.description, fileName: item.file?.name, context: item.context, response
-        });
-        if (question.length > 4000) {
-          update('문제와 답변이 너무 깁니다. 입력을 줄여 주세요.');
+          retryAnswer.hidden = mode !== 'solve';
+          update(error.message || '첨부 자료를 읽지 못했어요. 다시 시도해 주세요.');
           return;
         }
+        if (current !== revision || problem !== item) return;
+        preparing = false;
       }
+      if (!item.context) {
+        retryAnswer.hidden = mode !== 'solve';
+        update('첨부한 자료에서 문제를 읽지 못했어요. 다른 자료를 선택해 주세요.');
+        return;
+      }
+      const question = opening + JSON.stringify({
+        fileName: item.file.name.slice(0, 160), context: item.context, response
+      });
+      if (question.length > 4000) {
+        update('문제와 설명을 합쳐 4000자 이내로 보내 주세요.');
+        return;
+      }
+      await sendTurn(question, response);
+    }
+    async function sendTurn(question, response) {
       id ??= crypto.randomUUID();
       const wasChoice = !choices.hidden;
-      const attempt = retry?.question === question ? retry : {id, mode, folderId, turnCount: turns, question, requestId: crypto.randomUUID()};
+      const attempt = retry?.question === question ? retry : {id, mode, turnCount: turns, question, requestId: crypto.randomUUID()};
       retry = pending = attempt;
       choices.hidden = true;
       input.value = '';
-      const bubble = message('user', response);
+      const bubble = response ? message('user', response) : null;
       update('응답을 작성하고 있어요.');
       scrollToLatest();
       let error;
@@ -196,36 +195,53 @@
         if (pending !== attempt) return;
         turns = turn.position;
         retry = null;
-        problem = null;
+        writing = false;
         input.placeholder = initialPlaceholder;
-        const following = reader.scrollHeight - reader.scrollTop - reader.clientHeight < 50;
+        // The original attachment remains visible until another conversation is opened.
+        problem = null;
         message('assistant', turn.answer);
-        choices.hidden = true;
-        if (following) scrollToLatest();
+        scrollToLatest();
       } catch (failure) {
         if (pending !== attempt) return;
         error = failure.message;
-        bubble.remove();
-        if (!turns && !problem) { transcript.hidden = true; empty.hidden = false; }
+        bubble?.remove();
         choices.hidden = !wasChoice;
+        retryAnswer.hidden = !(mode === 'solve' && problem);
         input.value ||= response;
       } finally {
         if (pending === attempt) { pending = null; update(error); }
       }
+    }
+    async function submit(value) {
+      if (!enabled || pending || preparing || (!turns && !writing)) return;
+      const content = value.trim();
+      if (!content && !material.hasAttachment()) return;
+      const current = revision;
+      const request = new AbortController();
+      materialRequest = request;
+      const question = await material.prepare(content, request.signal);
+      if (materialRequest === request) materialRequest = null;
+      if (!question || current !== revision || pending) return;
+      if (problem) await sendOpening(question);
+      else await sendTurn(question, question);
     }
     if (mode === 'think') {
       const labels = ['어디서 막혔는지 모르겠어요', '처음부터 모르겠어요', '풀이 확인해주세요', '말로 설명하기'];
       labels.forEach((label, index) => {
         const control = button(label);
         control.addEventListener('click', () => {
-          if (index < 2) return void submit(label);
+          if (pending || preparing || !problem) return;
+          if (index < 2) return void sendOpening(label);
+          writing = true;
           choices.hidden = true;
-          input.placeholder = index === 2 ? '작성한 풀이를 글로 적거나 사진·파일을 첨부하세요.' : '어떤 생각을 했는지 글로 적어 주세요.';
+          input.placeholder = index === 2 ? '풀이를 적거나 자료를 첨부해 주세요.' : '어디까지 생각했는지 적어 주세요.';
+          update();
           input.focus();
         });
         choices.append(control);
       });
     }
+    retryAnswer.addEventListener('click', () => sendOpening(''));
     send.addEventListener('click', () => submit(input.value));
     input.addEventListener('keydown', event => {
       if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && !send.disabled) {
@@ -234,7 +250,7 @@
     });
     view.querySelector('.new-question').addEventListener('click', () => { open(); onNew(); });
     update();
-    return {open, enable(value) { enabled = value; material.enable(value); update(); }, getId() { return id; }};
+    return {open, enable(value) { enabled = value; material.enable(value); update(); }};
   }
 
   function setupProgress(root) {
@@ -449,8 +465,11 @@
     search.addEventListener('input', () => { editing = null; renderHistory(); });
     for (const node of root.querySelectorAll('[data-open]')) node.addEventListener('click', () => {
       openRevision++;
-      if (node.dataset.open === 'history') { renderHistory(); void refresh(true); }
-      if (node.dataset.open === 'progress') { renderProgress(); void flushTime().then(() => refresh()); }
+      if (node.dataset.open === 'progress') {
+        renderProgress();
+        renderHistory();
+        void flushTime().then(() => refresh());
+      }
     });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) void flushTime(true);
