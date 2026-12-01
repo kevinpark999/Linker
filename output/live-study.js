@@ -428,7 +428,7 @@
       } catch (error) { if (revision === openRevision) sidebarStatus.textContent = error.message; }
     }
     function rename(type, id, name) {
-      const renameButton = button('수정', 'rename-button');
+      const renameButton = button('수정', 'rename-button history-rename');
       renameButton.setAttribute('aria-label', `${name} 이름 수정`);
       renameButton.addEventListener('click', event => {
         event.preventDefault(); event.stopPropagation();
@@ -469,7 +469,7 @@
       }
       history.replaceChildren();
       const current = data.threads.find(thread => thread.id === selected);
-      const folders = [{id: null, name: '최근'}, ...data.folders];
+      const folders = [...data.folders, {id: null, name: '최근'}];
       const query = historySearch.value.trim().normalize('NFKC').toLocaleLowerCase('ko-KR');
       const grouped = new Map();
       for (const thread of data.threads) {
@@ -482,19 +482,24 @@
         const folderMatches = matches(folder.name);
         const records = folderMatches ? entries : entries.filter(thread => matches(thread.title));
         if (!folderMatches && !records.length) continue;
+        const group = element('div', folder.id ? 'folder-group has-actions' : 'folder-group');
         const details = element('details', 'folder');
         details.dataset.folder = folder.id ?? '';
         if (query) details.dataset.filtered = '';
         details.open = Boolean(query) || (folderOpen.get(details.dataset.folder) ?? true);
         const title = element('summary');
-        title.append(element('span', '', folder.name), element('span', 'folder-count', String(records.length)));
-        if (folder.id) title.append(rename('folder', folder.id, folder.name));
+        const folderLabel = element('span', 'folder-name', folder.name);
+        folderLabel.title = folder.name;
+        title.append(folderLabel, element('span', 'folder-count', String(records.length)));
         details.append(title);
+        group.append(details);
         if (folder.id) {
-          const create = button('+ 새 대화', 'folder-new-chat');
+          const actions = element('div', 'folder-actions');
+          const create = button('새 대화', 'folder-new-chat');
           create.setAttribute('aria-label', folder.name + ' 폴더에서 새 대화');
           create.addEventListener('click', () => startInFolder(folder));
-          details.append(create);
+          actions.append(create, rename('folder', folder.id, folder.name));
+          group.prepend(actions);
         }
         if (editing?.id === folder.id) { details.open = true; details.append(editor()); }
         for (const record of records) {
@@ -509,7 +514,7 @@
           if (editing?.id === record.id) { details.open = true; details.append(editor()); }
         }
         if (!records.length) details.append(element('p', 'folder-empty', loaded ? '기록 없음' : '불러오는 중'));
-        history.append(details);
+        history.append(group);
       }
       if (query && !history.childElementCount) history.append(element('p', 'folder-empty', '일치하는 기록이 없습니다.'));
       history.scrollTop = scroll;

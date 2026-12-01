@@ -16,12 +16,19 @@
 #study-screens .math-block{display:block;max-width:100%;overflow-x:auto;padding:.55em 0;text-align:center;white-space:normal}
 #study-screens .math-inline{white-space:nowrap}
 #study-screens .live-message a{color:inherit;text-decoration:underline}
-#study-screens .folder-new-chat{display:block;width:100%;padding:8px 12px;text-align:left;background:none;color:var(--secondary);border:0;font-size:12px}
-#study-screens .folder-new-chat:hover{color:var(--ink);background:var(--soft)}
+#study-screens .folder-group{position:relative}
+#study-screens .folder-group summary{min-height:44px}
+#study-screens .folder-group.has-actions summary{padding-right:104px}
+#study-screens .folder-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#study-screens .folder-count{flex-shrink:0}
+#study-screens .folder-actions{position:absolute;inset-block-start:0;inset-inline-end:0;display:flex}
+#study-screens :is(.history-rename,.folder-new-chat){display:grid;place-items:center;min-height:44px;padding:0 4px;border:0;border-radius:4px;background:transparent;color:var(--secondary);font-size:11px;white-space:nowrap}
+#study-screens #history-folders .history-rename{width:44px}
+#study-screens .folder-new-chat{width:54px}
+#study-screens :is(.history-rename,.folder-new-chat):hover{color:var(--ink);background:var(--page)}
 #study-screens .history-row{display:grid;grid-template-columns:minmax(0,1fr) 44px;align-items:center}
 #study-screens .history-row .history-item{width:100%;min-width:0}
 #study-screens .history-row .history-item>span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#study-screens .history-row .rename-button{width:44px;white-space:nowrap;font-size:11px}
 #study-screens .live-choices{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:10px}
 #study-screens .live-choices button{padding:7px 10px;border:1px solid var(--line);border-radius:6px;background:var(--soft);color:var(--ink)}
 #study-screens .attach:disabled,#study-screens .send:disabled{opacity:.45;cursor:default}
