@@ -258,19 +258,12 @@
     const grid = root.querySelector('#calendar-days');
     const detail = root.querySelector('#calendar-detail');
     const month = root.querySelector('#study-month');
-    const weekly = progress.querySelector('.weekly');
     const progressStatus = element('p', 'metric-note');
-    const summary = element('div', 'feedback');
     let lastDate = '';
     progress.querySelector('.sample').remove();
-    progress.querySelector('.subtitle').textContent = '오늘의 학습과 이번 주 활동';
     progress.querySelector('.section-head').after(progressStatus);
     progressStatus.setAttribute('role', 'status');
     month.setAttribute('aria-label', '월간 학습 달력');
-    weekly.setAttribute('aria-label', '이번 주 학습 활동');
-    weekly.querySelector('h2').textContent = '이번 주 학습 활동';
-    weekly.querySelector('.feedback').replaceWith(summary);
-    weekly.querySelector('.next-week').remove();
     progress.querySelector('.metric-time').textContent = '—';
     month.querySelector('.period').textContent = '';
 
@@ -284,9 +277,6 @@
       const lastDay = new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate();
       const leading = (new Date(Date.UTC(year, monthIndex, 1)).getUTCDay() + 6) % 7;
       const activity = new Map(days.map(day => [day.date, day]));
-      const weekStart = new Date(date);
-      weekStart.setUTCDate(date.getUTCDate() - (date.getUTCDay() + 6) % 7);
-      const week = days.filter(day => day.date >= dayKey(weekStart) && day.date <= today);
       const cursor = new Date(date);
       if (!activity.has(today)) cursor.setUTCDate(cursor.getUTCDate() - 1);
       let streak = 0;
@@ -315,13 +305,6 @@
         for (const event of ['mouseenter', 'focus', 'click']) dateButton.addEventListener(event, show);
         grid.append(dateButton);
       }
-      const totals = week.reduce((sum, day) => ({seconds: sum.seconds + day.seconds,
-        think: sum.think + day.think, solve: sum.solve + day.solve}), {seconds: 0, think: 0, solve: 0});
-      const total = element('div');
-      total.append(element('h3', '', '학습 시간'), element('p', '', `${week.length}일 · ${clock(totals.seconds)}`));
-      const chat = element('div');
-      chat.append(element('h3', '', '학습 대화'), element('p', '', `심층해석 ${totals.think}회 · 간단해설 ${totals.solve}회`));
-      summary.replaceChildren(total, chat);
     }
     return {render, progressStatus, dateChanged: () => lastDate !== seoulDate.format(new Date())};
   }
