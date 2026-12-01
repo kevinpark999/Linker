@@ -19,6 +19,7 @@
     const send = view.querySelector('.send');
     const note = view.querySelector('.input-note');
     const empty = view.querySelector('.empty');
+    const reader = element('div', 'chat-reader');
     const transcript = element('div', 'live-transcript');
     const choices = element('div', 'live-choices');
     const defaultNote = '문제를 설명하면 찾아드려요. 사진을 첨부하거나 문제를 직접 입력할 수도 있어요.';
@@ -35,12 +36,14 @@
     let problem;
     let attachmentURL;
     let reading;
+    let materialRequest;
     const openingPrefix = '[사고 모드 시작]\n';
 
     transcript.hidden = true;
     choices.hidden = true;
     transcript.setAttribute('role', 'log');
-    empty.after(transcript, choices);
+    empty.before(reader);
+    reader.append(empty, transcript, choices);
     note.setAttribute('role', 'status');
     input.maxLength = 4000;
     send.setAttribute('aria-label', '메시지 보내기');
@@ -48,13 +51,18 @@
       status: text => { note.textContent = text; },
       confirm: text => { input.value = text; submit(text); },
       stage: mode === 'think' ? stageProblem : undefined,
-      busy: value => { preparing = value; send.disabled = !enabled || Boolean(pending) || preparing; }
+      busy: value => { preparing = value; send.disabled = !enabled || Boolean(pending) || preparing; },
+      results: reader
     });
     function update(message) {
+      material.setNewProblem(!problem && !turns);
       send.disabled = !enabled || Boolean(pending) || preparing;
       const hint = problem ? '선택지를 누르거나 지금 상태를 직접 적어 주세요.' :
-        enabled ? defaultNote : 'GPT 연결을 준비 중입니다.';
+        enabled ? (turns ? '' : defaultNote) : 'GPT 연결을 준비 중입니다.';
       note.textContent = message ?? (folderName && !turns ? folderName + ' 폴더 · ' + hint : hint);
+    }
+    function scrollToLatest() {
+      reader.scrollTop = reader.scrollHeight;
     }
     function message(role, text) {
       const node = element('p', 'live-message ' + role);
@@ -91,6 +99,7 @@
         item.reading = item.read({signal: reading.signal}).then(text => ({text}), error => ({error}));
       }
       update();
+      scrollToLatest();
     }
     function savedQuestion(text) {
       if (mode === 'think' && text.startsWith(openingPrefix)) {
@@ -106,6 +115,8 @@
       revision++;
       // A submitted turn can finish in the background when switching records.
       pending = null;
+      materialRequest?.abort();
+      materialRequest = null;
       reading?.abort();
       reading = null;
       if (attachmentURL) URL.revokeObjectURL(attachmentURL);
@@ -128,12 +139,16 @@
       }
       choices.hidden = mode !== 'think' || turns !== 1 || thread.turns[0].question.startsWith(openingPrefix);
       update();
+      requestAnimationFrame(scrollToLatest);
     }
     async function submit(value) {
       let question = value.trim();
       if (!enabled || pending || preparing || (!question && !material.hasImage())) return;
       const currentRevision = revision;
-      question = await material.prepare(question, turns === 0 && !problem);
+      const request = new AbortController();
+      materialRequest = request;
+      question = await material.prepare(question, turns === 0 && !problem, request.signal);
+      if (materialRequest === request) materialRequest = null;
       if (question === null || currentRevision !== revision || pending) return;
       if (mode === 'think' && !turns && !problem) {
         stageProblem({description: question});
@@ -173,6 +188,7 @@
       input.value = '';
       const bubble = message('user', response);
       update('응답을 작성하고 있어요.');
+      scrollToLatest();
       let error;
       try {
         const turn = await post('/api/chat', attempt);
@@ -182,8 +198,10 @@
         retry = null;
         problem = null;
         input.placeholder = initialPlaceholder;
+        const following = reader.scrollHeight - reader.scrollTop - reader.clientHeight < 50;
         message('assistant', turn.answer);
         choices.hidden = true;
+        if (following) scrollToLatest();
       } catch (failure) {
         if (pending !== attempt) return;
         error = failure.message;
@@ -314,9 +332,19 @@
     let actionPending = false;
     let refreshRevision = 0;
     let openRevision = 0;
+    let lastRefresh = 0;
+    let refreshInFlight = false;
+    let renderedActivity = '';
+    const folderOpen = new Map();
     let editing;
     let timerError;
     root.querySelector('.sidebar-heading small').remove();
+    const historySearch = element('input', 'history-search');
+    historySearch.type = 'search';
+    historySearch.placeholder = '기록 검색';
+    historySearch.setAttribute('aria-label', '학습 기록 검색');
+    root.querySelector('.sidebar-heading').after(historySearch);
+    historySearch.addEventListener('input', () => { editing = null; renderHistory(); });
     timerStatus.setAttribute('role', 'status');
     const chats = Object.fromEntries(['think', 'solve'].map(mode => [mode, setupChat(
       root.querySelector('#view-' + mode), mode, post, () => refresh(), () => { openRevision++; renderHistory(); }
@@ -340,14 +368,24 @@
     function apply(next) {
       data = next;
       loaded = true;
+      lastRefresh = Date.now();
       renderHistory();
-      progress.render(data.days);
+      renderProgress();
       progress.progressStatus.textContent = '';
       renderTimer();
     }
-    async function refresh() {
+    function renderProgress() {
+      if (!loaded || root.querySelector('#view-progress').hidden) return;
+      const signature = JSON.stringify(data.days);
+      if (signature === renderedActivity && !progress.dateChanged()) return;
+      progress.render(data.days);
+      renderedActivity = signature;
+    }
+    async function refresh(force = true) {
       if (!connected || actionPending) return;
+      if (!force && (refreshInFlight || Date.now() - lastRefresh < 30000)) return;
       const revision = ++refreshRevision;
+      refreshInFlight = true;
       if (!loaded) progress.progressStatus.textContent = '학습 기록을 불러오고 있어요.';
       try {
         const next = await request('/api/study');
@@ -356,12 +394,15 @@
         if (refreshRevision !== revision) return;
         progress.progressStatus.textContent = error.message;
         sidebarStatus.textContent = error.message;
+      } finally {
+        if (refreshRevision === revision) refreshInFlight = false;
       }
     }
     async function update(body) {
       if (actionPending) return false;
       actionPending = true;
       refreshRevision++;
+      refreshInFlight = false;
       sidebarStatus.textContent = '';
       renderTimer();
       try {
@@ -422,15 +463,29 @@
     }
     function renderHistory() {
       const selected = selectedId();
-      const openFolders = new Map([...history.querySelectorAll('details')].map(item => [item.dataset.folder, item.open]));
+      const scroll = history.scrollTop;
+      for (const item of history.querySelectorAll('details:not([data-filtered])')) {
+        folderOpen.set(item.dataset.folder, item.open);
+      }
       history.replaceChildren();
       const current = data.threads.find(thread => thread.id === selected);
       const folders = [{id: null, name: '최근'}, ...data.folders];
+      const query = historySearch.value.trim().normalize('NFKC').toLocaleLowerCase('ko-KR');
+      const grouped = new Map();
+      for (const thread of data.threads) {
+        if (!grouped.has(thread.folderId)) grouped.set(thread.folderId, []);
+        grouped.get(thread.folderId).push(thread);
+      }
       for (const folder of folders) {
-        const records = data.threads.filter(thread => thread.folderId === folder.id);
+        const entries = grouped.get(folder.id) ?? [];
+        const matches = value => value.normalize('NFKC').toLocaleLowerCase('ko-KR').includes(query);
+        const folderMatches = matches(folder.name);
+        const records = folderMatches ? entries : entries.filter(thread => matches(thread.title));
+        if (!folderMatches && !records.length) continue;
         const details = element('details', 'folder');
         details.dataset.folder = folder.id ?? '';
-        details.open = openFolders.get(details.dataset.folder) ?? true;
+        if (query) details.dataset.filtered = '';
+        details.open = Boolean(query) || (folderOpen.get(details.dataset.folder) ?? true);
         const title = element('summary');
         title.append(element('span', '', folder.name), element('span', 'folder-count', String(records.length)));
         if (folder.id) title.append(rename('folder', folder.id, folder.name));
@@ -456,6 +511,8 @@
         if (!records.length) details.append(element('p', 'folder-empty', loaded ? '기록 없음' : '불러오는 중'));
         history.append(details);
       }
+      if (query && !history.childElementCount) history.append(element('p', 'folder-empty', '일치하는 기록이 없습니다.'));
+      history.scrollTop = scroll;
       classification.replaceChildren();
       classification.disabled = !current;
       if (!current) classification.append(new Option('기록을 선택하세요'));
@@ -494,14 +551,14 @@
     for (const node of root.querySelectorAll('[data-open]')) node.addEventListener('click', () => {
       openRevision++;
       renderHistory();
-      if (node.dataset.open === 'progress') refresh();
+      if (node.dataset.open === 'progress') { renderProgress(); refresh(false); }
     });
-    root.querySelector('#sidebar-toggle').addEventListener('click', refresh);
-    window.addEventListener('focus', refresh);
+    root.querySelector('#sidebar-toggle').addEventListener('click', () => refresh(false));
+    window.addEventListener('focus', () => { renderProgress(); refresh(false); });
     setInterval(() => {
       if (data.timer) renderTimer();
-      if (loaded && progress.dateChanged()) progress.render(data.days);
     }, 1000);
+    setInterval(renderProgress, 60000);
     renderTimer();
     renderHistory();
     return {connect(gpt) { connected = true; Object.values(chats).forEach(chat => chat.enable(gpt)); refresh(); }};

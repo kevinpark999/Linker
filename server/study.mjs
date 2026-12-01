@@ -104,13 +104,15 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
   const repeated = await previousResult();
   if (repeated) return repeated.question === content && repeated.position === turnCount + 1 ? { status: 200, body: repeated } : changed;
   if (thread.turn_count !== turnCount) return changed;
-  const { rows } = await db.query(`select question, answer from public.study_turns
+  const { rows } = turnCount === 0 ? {rows: []} : await db.query(`select question, answer from public.study_turns
     where user_id = $1 and thread_id = $2 and position <= $3
       and (position = 1 or position > $3 - 7) order by position`, [userId, id, turnCount]);
   const messages = rows.flatMap(row => [{ role: 'user', content: row.question }, { role: 'assistant', content: row.answer }]);
   messages.push({ role: 'user', content });
-  while (messages.length > 3 && messages.reduce((sum, message) => sum + message.content.length, 0) > 24000) {
-    messages.splice(2, 2);
+  let length = messages.reduce((sum, message) => sum + message.content.length, 0);
+  while (messages.length > 3 && length > 24000) {
+    const [question, answer] = messages.splice(2, 2);
+    length -= question.content.length + answer.content.length;
   }
   const input = chatInput({ mode, messages });
   if (!input) return bad('대화 입력을 확인해 주세요.');

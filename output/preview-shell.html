@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>생각을 잇다 · 로그인 및 마이페이지 시안</title>
+<title>생각을 잇다</title>
 <style>
 :root{color-scheme:light dark}body{margin:0;background:light-dark(#f3f3f3,#151515)}#preview-host{max-width:1280px;margin:auto}i[data-lucide]{font-style:normal;display:inline-flex;align-items:center;justify-content:center;line-height:1;min-width:14px}#study-screens.profile-large .message{font-size:17px}#study-screens.profile-large .empty p,#study-screens.profile-large .history-preview p{font-size:14px}
 </style>
@@ -38,6 +38,36 @@
 #study-screens .material-result p{font-size:13px;line-height:1.9;white-space:pre-wrap;overflow-wrap:anywhere}
 #study-screens .material-sources{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}
 #study-screens .material-sources a{color:var(--ink);font-size:12px;text-underline-offset:3px;overflow-wrap:anywhere}
+[data-live-app] #study-screens .app{height:100dvh;min-height:0}
+[data-live-app] #study-screens :is(.header,.bottom,.mode-line,.composer,.input-note){flex-shrink:0}
+[data-live-app] #study-screens .header{min-height:60px;padding-block:10px}
+[data-live-app] #study-screens .workspace-shell,[data-live-app] #study-screens .body{min-height:0}
+[data-live-app] #study-screens .screen{min-height:0;overflow:auto}
+[data-live-app] #study-screens .chat{padding-block:16px 12px}
+[data-live-app] #study-screens .chat-content{min-height:0;padding-top:12px}
+[data-live-app] #study-screens .chat-reader{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scroll-padding-block:10px;padding-inline:2px}
+[data-live-app] #study-screens .empty{min-height:100%;padding:20px 0}
+[data-live-app] #study-screens .chat-reader:has(.material-result:not([hidden])) .empty{display:none}
+[data-live-app] #study-screens .live-transcript{max-height:none;min-height:0;overflow:visible;padding:8px 0}
+[data-live-app] #study-screens .live-message{font-size:14px;line-height:1.85}
+[data-live-app] #study-screens.profile-large .live-message{font-size:17px}
+[data-live-app] #study-screens .live-message.assistant{border:0;border-left:2px solid var(--line);border-radius:0}
+[data-live-app] #study-screens .live-choices button{min-height:40px}
+[data-live-app] #study-screens .composer{padding-block:12px 10px}
+[data-live-app] #study-screens .input-note:empty{display:none}
+[data-live-app] #study-screens .message{min-height:45px}
+[data-live-app] #study-screens .tools{margin-top:6px}
+[data-live-app] #study-screens .bottom{padding-block:5px max(5px,env(safe-area-inset-bottom))}
+[data-live-app] #study-screens .nav{min-height:48px;padding-block:5px}
+[data-live-app] #study-screens .sidebar{gap:10px;min-height:0;overflow:auto}
+[data-live-app] #study-screens #history-folders{flex:1;min-height:70px;overflow:auto;overscroll-behavior:contain}
+[data-live-app] #study-screens .classification{margin-top:0;padding-top:8px}
+[data-live-app] #study-screens .history-search{height:36px;width:100%;padding:0 9px;border:1px solid var(--line);border-radius:4px;background:var(--page);color:var(--ink);font:inherit;font-size:12px}
+#study-screens .material-route[hidden]{display:none}
+@media(max-height:480px){
+  [data-live-app] #study-screens .app{height:auto;min-height:100dvh}
+  [data-live-app] #study-screens .chat-reader{min-height:150px;max-height:55dvh}
+}
 </style>
 </head>
 <body>
@@ -48,7 +78,20 @@
 <script src="live-app.js"></script>
 <div id="preview-host"><!--APP--></div>
 <script>
-(()=>{const symbols={'panel-left':'☰','play':'▷','plus':'+','arrow-up':'↑','user-round':'○','folder':'▱','folder-plus':'⊞','lightbulb':'◉','notebook-pen':'✎','chart-no-axes-column-increasing':'▥','menu':'≡','paperclip':'⌁','image':'▧','pencil':'✎','arrow-up-right':'↗'};const fill=()=>{document.querySelectorAll('i[data-lucide]').forEach(icon=>{if(!icon.textContent)icon.textContent=symbols[icon.dataset.lucide]||'·';});};fill();new MutationObserver(fill).observe(document.getElementById('preview-host'),{childList:true,subtree:true});})();
+(() => {
+  const symbols = {'panel-left':'☰','play':'▷','plus':'+','arrow-up':'↑','user-round':'○','folder':'▱','folder-plus':'⊞','lightbulb':'◉','notebook-pen':'✎','chart-no-axes-column-increasing':'▥','menu':'≡','paperclip':'⌁','image':'▧','pencil':'✎','arrow-up-right':'↗'};
+  const host = document.getElementById('preview-host');
+  const selector = 'i[data-lucide]:empty';
+  const fill = icon => { icon.textContent = symbols[icon.dataset.lucide] || '·'; };
+  host.querySelectorAll(selector).forEach(fill);
+  new MutationObserver(records => {
+    for (const record of records) for (const node of record.addedNodes) {
+      if (node.nodeType !== Node.ELEMENT_NODE) continue;
+      if (node.matches(selector)) fill(node);
+      node.querySelectorAll(selector).forEach(fill);
+    }
+  }).observe(host, {childList:true, subtree:true});
+})();
 </script>
 </body>
 </html>

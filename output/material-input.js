@@ -1,6 +1,6 @@
 (() => {
   const make = (tag, text) => { const node = document.createElement(tag); if (text) node.textContent = text; return node; };
-  window.linkerMaterial = function(view, post, {status, confirm, busy, stage}) {
+  window.linkerMaterial = function(view, post, {status, confirm, busy, stage, results}) {
     const input = view.querySelector('.message');
     const composer = view.querySelector('.composer');
     const buttons = [...view.querySelectorAll('.attach')];
@@ -18,7 +18,9 @@
     const route = make('label'); route.className = 'material-route';
     const direct = make('input'); direct.type = 'checkbox';
     route.append(direct, document.createTextNode('문제를 직접 입력했어요 · 검색 없이 시작'));
-    composer.before(result); composer.prepend(preview); composer.append(picker, route);
+    if (results) results.append(result);
+    else composer.before(result);
+    composer.prepend(preview); composer.append(picker, route);
     const createInput = capture => {
       const node = make('input'); node.type = 'file'; node.hidden = true;
       node.accept = 'image/jpeg,image/png,image/webp';
@@ -99,6 +101,7 @@
     return {
       hasImage: () => Boolean(attachment),
       enable(value) { enabled = value; },
+      setNewProblem(value) { route.hidden = !value; },
       reset() { version++; clear(); close(); result.hidden = true; result.replaceChildren(); direct.checked = false; bypass = false; setActive(false); },
       async prepare(question, first, signal) {
         if (active) return null;
@@ -137,11 +140,14 @@
         }
         setActive(true); status('설명에 해당하는 문제를 찾고 있어요.'); result.hidden = true;
         try {
-          const found = await post('/api/problem-search', {description: question});
+          const found = await post('/api/problem-search', {description: question}, {signal});
           if (mine !== version) return null;
           result.replaceChildren(); result.hidden = false;
           if (!found.found) {
-            result.append(make('p', found.message)); status('문제를 찾지 못했어요. 설명을 보완하거나 사진을 첨부해 주세요.'); return null;
+            result.append(make('p', found.message));
+            status('설명에 연도나 문항 번호를 추가해 보세요.');
+            result.scrollIntoView({block: 'nearest'});
+            return null;
           }
           const problemText = make('p');
           window.linkerMathText(problemText, found.problem);
@@ -156,9 +162,10 @@
             result.hidden = true;
             const problem = found.problem + '\n\n출처: ' + found.sources[0].url;
             if (stage) stage({description: problem});
-            else { bypass = true; confirm('[검색으로 찾은 문제]\n' + problem); }
+            else { bypass = true; direct.checked = true; confirm('[검색으로 찾은 문제]\n' + problem); }
           });
           result.append(sources, start); status(stage ? '찾은 문제가 맞는지 확인해 주세요.' : '조건과 수치가 맞으면 ‘이 문제로 시작’을 눌러 주세요.');
+          result.scrollIntoView({block: 'nearest'});
         } catch (error) { if (mine === version) status('문제 검색을 완료하지 못했어요. ' + error.message); }
         finally { if (mine === version) setActive(false); }
         return null;
