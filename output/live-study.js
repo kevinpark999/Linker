@@ -445,6 +445,7 @@
         for (const record of records) {
           const row = element('div', 'history-row');
           const link = button('', 'history-item');
+          link.title = record.title;
           link.setAttribute('aria-current', String(selected === record.id));
           link.append(element('span', '', record.title), element('small', '', record.mode === 'think' ? '사고 모드' : '풀이 모드'));
           link.addEventListener('click', () => openThread(record.id));

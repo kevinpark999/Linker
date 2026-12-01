@@ -18,6 +18,10 @@
 #study-screens .live-message a{color:inherit;text-decoration:underline}
 #study-screens .folder-new-chat{display:block;width:100%;padding:8px 12px;text-align:left;background:none;color:var(--secondary);border:0;font-size:12px}
 #study-screens .folder-new-chat:hover{color:var(--ink);background:var(--soft)}
+#study-screens .history-row{display:grid;grid-template-columns:minmax(0,1fr) 44px;align-items:center}
+#study-screens .history-row .history-item{width:100%;min-width:0}
+#study-screens .history-row .history-item>span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#study-screens .history-row .rename-button{width:44px;white-space:nowrap;font-size:11px}
 #study-screens .live-choices{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:10px}
 #study-screens .live-choices button{padding:7px 10px;border:1px solid var(--line);border-radius:6px;background:var(--soft);color:var(--ink)}
 #study-screens .attach:disabled,#study-screens .send:disabled{opacity:.45;cursor:default}

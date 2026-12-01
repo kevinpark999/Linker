@@ -1,4 +1,5 @@
 import { askGPT, chatInput } from './services.mjs';
+import { displayStudyTitle, studyTitle } from './study-title.mjs';
 
 const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 export const isStudyId = value => typeof value === 'string' && uuid.test(value);
@@ -9,8 +10,10 @@ const changed = { status: 409, body: { error: '다른 화면에서 대화가 변
 export async function studyOverview(db, userId) {
   const [folders, threads, timer, activity] = await Promise.all([
     db.query('select id, name from public.study_folders where user_id = $1 order by name, id', [userId]),
-    db.query(`select id, folder_id as "folderId", mode, title from public.study_threads
-      where user_id = $1 and turn_count > 0 order by updated_at desc, id`, [userId]),
+    db.query(`select t.id, t.folder_id as "folderId", t.mode, t.title, s.question
+      from public.study_threads t left join public.study_turns s
+        on s.thread_id = t.id and s.user_id = t.user_id and s.position = 1
+      where t.user_id = $1 and t.turn_count > 0 order by t.updated_at desc, t.id`, [userId]),
     db.query(`select id, started_at as "startedAt" from public.study_sessions
       where user_id = $1 and ended_at is null`, [userId]),
     db.query(`with intervals as (
@@ -33,7 +36,10 @@ export async function studyOverview(db, userId) {
       coalesce(c.think, 0) as think, coalesce(c.solve, 0) as solve
     from time_by_day t full join chats_by_day c on t.date = c.date order by date`, [userId])
   ]);
-  return { folders: folders.rows, threads: threads.rows, timer: timer.rows[0] ?? null, days: activity.rows };
+  const records = threads.rows.map(({question, ...thread}) => ({
+    ...thread, title: displayStudyTitle(thread.title, question)
+  }));
+  return { folders: folders.rows, threads: records, timer: timer.rows[0] ?? null, days: activity.rows };
 }
 
 export async function studyThread(db, userId, id) {
@@ -84,14 +90,7 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
   }
   if (turnCount === 0) {
     if (folderId !== null && !isStudyId(folderId)) return bad('폴더를 확인해 주세요.');
-    let titleText = content;
-    if (mode === 'think' && content.startsWith('[사고 모드 시작]\n')) {
-      try {
-        const {description, fileName} = JSON.parse(content.slice('[사고 모드 시작]\n'.length));
-        titleText = [description, fileName].find(value => typeof value === 'string' && value.trim()) || '사고 모드 문제';
-      } catch { /* Ordinary text also remains valid. */ }
-    }
-    const title = Array.from(titleText.trim().replace(/\s+/g, ' ')).slice(0, 100).join('');
+    const title = studyTitle(content);
     await db.query(`insert into public.study_threads (id, user_id, mode, title, folder_id)
       select $1, $2, $3, $4, $5::uuid where $5::uuid is null or exists (
         select 1 from public.study_folders where id = $5 and user_id = $2
