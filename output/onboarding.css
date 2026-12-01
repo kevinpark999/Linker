@@ -1,0 +1,24 @@
+#study-screens .wizard-wrap{max-width:620px;margin:auto;padding:35px 35px 39px}
+#study-screens .wizard-meta{display:flex;justify-content:space-between;gap:12px;font-size:11px;color:var(--secondary);margin-bottom:12px;font-variant-numeric:tabular-nums}
+#study-screens .wizard-track{display:flex;gap:6px;margin-bottom:36px}
+#study-screens .wizard-track span{height:2px;flex:1;background:var(--line)}
+#study-screens .wizard-track span.complete{background:var(--ink)}
+#study-screens .wizard-step{min-height:347px}
+#study-screens .wizard-step h1{font-size:25px;font-weight:500;letter-spacing:-.8px;line-height:1.6;margin-bottom:10px}
+#study-screens .wizard-step .account-description{margin-bottom:27px}
+#study-screens .wizard-age{max-width:280px;margin-top:25px}
+#study-screens .quick-ages{display:flex;gap:7px;flex-wrap:wrap;margin-top:18px;max-width:470px}
+#study-screens .quick-ages button,#study-screens .nickname-suggestions button{background:var(--page);color:var(--secondary);border:1px solid var(--line);border-radius:4px;min-height:38px;padding:7px 12px;font-size:12px}
+#study-screens .quick-ages button[aria-pressed=true],#study-screens .nickname-suggestions button[aria-pressed=true]{background:var(--soft);border-color:var(--ink);color:var(--ink)}
+#study-screens .wizard-choices{display:grid;gap:10px}
+#study-screens .wizard-choice{display:flex;gap:12px;align-items:center;padding:13px 17px;border:1px solid var(--line);border-radius:4px;min-height:52px;cursor:pointer;font-size:13px}
+#study-screens .wizard-choice input{accent-color:var(--ink);margin:0}
+#study-screens .wizard-choice:has(input:checked){background:var(--soft);border-color:var(--ink)}
+#study-screens .wizard-actions{display:flex;align-items:center;gap:12px;border-top:1px solid var(--line);padding-top:23px;margin-top:28px}
+#study-screens #wizard-next,#study-screens #setup-submit{margin-left:auto;min-width:92px}
+#study-screens .wizard-actions button:disabled{opacity:.35;cursor:default}
+#study-screens .wizard-provider{font-size:11px;color:var(--secondary);margin-top:17px}
+#study-screens .nickname-suggestions{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:23px}
+#study-screens .wizard-review{font-size:11px;line-height:1.9;color:var(--secondary);border-top:1px solid var(--line);padding-top:14px;margin-top:23px;overflow-wrap:anywhere}
+@media(max-width:600px){#study-screens .wizard-wrap{padding:29px 23px 33px}#study-screens .wizard-step h1{font-size:22px}#study-screens .wizard-step{min-height:355px}}
+#study-screens .field textarea{display:block;width:100%;padding:13px;border:1px solid var(--line);border-radius:4px;background:var(--page);color:var(--ink);font:inherit;font-size:13px;line-height:1.9;resize:vertical;min-height:145px;margin-top:7px}#study-screens .field textarea::placeholder{color:var(--secondary)}#study-screens .school-search-help,#study-screens .school-search-status{font-size:11px;color:var(--secondary);margin:9px 0 13px}#study-screens .school-result{display:flex;align-items:center;justify-content:space-between;gap:14px;width:100%;text-align:left;border:1px solid var(--line);background:var(--page);color:var(--ink);min-height:52px;padding:13px 16px;border-radius:4px;font-size:13px}#study-screens .school-result:hover{background:var(--soft);border-color:var(--secondary)}#study-screens .school-result small{color:var(--secondary);font-size:11px}#study-screens .wizard-actions{flex-wrap:wrap}#study-screens #wizard-skip-style{margin-left:auto}#study-screens #wizard-skip-style:not([hidden])+#setup-submit{margin-left:0}

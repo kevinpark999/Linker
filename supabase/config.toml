@@ -1,0 +1,4 @@
+project_id = "study-helper-app"
+
+# Remote project selection is explicit in the deployment workflow.
+# This file never contains access tokens or the database password.

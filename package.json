@@ -1,0 +1,12 @@
+{
+  "name": "study-helper-app",
+  "version": "0.1.0",
+  "private": true,
+  "engines": { "node": "24.x" },
+  "scripts": {
+    "dev": "node output/preview-server.cjs",
+    "check": "node scripts/check.cjs",
+    "build": "node scripts/check.cjs && node scripts/build.cjs",
+    "test": "node --test tests/deployment.test.cjs"
+  }
+}

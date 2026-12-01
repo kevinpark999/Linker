@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>생각을 잇다 · 로그인 및 마이페이지 시안</title>
+<style>
+:root{color-scheme:light dark}body{margin:0;background:light-dark(#f3f3f3,#151515)}#preview-host{max-width:1280px;margin:auto}i[data-lucide]{font-style:normal;display:inline-flex;align-items:center;justify-content:center;line-height:1;min-width:14px}#study-screens.profile-large .message{font-size:17px}#study-screens.profile-large .empty p,#study-screens.profile-large .history-preview p{font-size:14px}
+</style>
+</head>
+<body>
+<div id="preview-host"><!--APP--></div>
+<script>
+(()=>{const symbols={'panel-left':'☰','play':'▷','plus':'+','arrow-up':'↑','user-round':'○','folder':'▱','folder-plus':'⊞','lightbulb':'◉','notebook-pen':'✎','chart-no-axes-column-increasing':'▥','menu':'≡','paperclip':'⌁','image':'▧','pencil':'✎','arrow-up-right':'↗'};const fill=()=>{document.querySelectorAll('i[data-lucide]').forEach(icon=>{if(!icon.textContent)icon.textContent=symbols[icon.dataset.lucide]||'·';});};fill();new MutationObserver(fill).observe(document.getElementById('preview-host'),{childList:true,subtree:true});})();
+</script>
+</body>
+</html>

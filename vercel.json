@@ -1,0 +1,7 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "node scripts/check.cjs && node scripts/build.cjs",
+  "outputDirectory": "dist",
+  "git": { "deploymentEnabled": false }
+}
