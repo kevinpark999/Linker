@@ -98,7 +98,9 @@ export default async function handler(req, res) {
     if (!input) return json(res, 400, { error: '대화가 너무 길거나 입력 형식이 맞지 않습니다. 새 질문을 시작해 주세요.' });
     return json(res, 200, { answer: await askGPT(input) });
   } catch (error) {
-    console.error('Linker API failure', route.startsWith('/api/auth/') ? 'auth' : route, error?.name);
+    // Log only a machine-readable code, never connection strings or raw errors.
+    const code = typeof error?.code === 'string' && /^[A-Z0-9_]{1,60}$/.test(error.code) ? error.code : '';
+    console.error('Linker API failure', route.startsWith('/api/auth/') ? 'auth' : route, error?.name, code);
     if (!res.headersSent) return json(res, 503, { error: '서비스 연결에 문제가 있습니다. 잠시 뒤 다시 시도해 주세요.' });
     if (!res.writableEnded) res.end();
   }
