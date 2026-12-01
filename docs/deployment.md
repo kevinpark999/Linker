@@ -88,6 +88,10 @@ DB 변경은 새 SQL 파일을 `supabase/migrations/`에 추가합니다. 이미
 
 ## 참고
 
+공개 시안은 같은 사이트의 JavaScript만 실행하도록 제한합니다. 브라우저에서 API 요청과 폼의 실제 전송을 막고 외부 페이지의 프레임 삽입을 차단합니다. 다음 단계에서 서버 기능을 연결하면 필요한 경로별로 정책을 조정합니다.
+
+실제 학습 자료를 받기 전에는 가입·세션을 서버에서 검증하고, 모든 기록 및 파일 요청에서 사용자 소유권을 확인합니다. 비공개 보관함 접근은 짧은 만료 시간을 둔 서명 URL로 제공하고, 서버에서 파일 크기와 형식을 검증합니다. 계정과 자료를 지우는 경로, 서버 전용 키의 보관, 개인정보를 제외한 로그를 함께 구현합니다.
+
 - [Vercel Build Output API](https://vercel.com/docs/build-output-api)
 - [Vercel Git 자동 배포 제어](https://vercel.com/docs/project-configuration/git-configuration)
 - [Supabase CLI v3 원격 대상 및 CI 동의 옵션](https://supabase.com/docs/guides/local-development/cli/migrating-to-v3)

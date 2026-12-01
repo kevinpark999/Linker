@@ -3,5 +3,17 @@
   "framework": null,
   "buildCommand": "node scripts/check.cjs && node --test tests/deployment.test.cjs",
   "outputDirectory": "dist",
-  "git": { "deploymentEnabled": true }
+  "git": { "deploymentEnabled": true },
+  "headers": [{
+    "source": "/(.*)",
+    "headers": [
+      { "key": "Content-Security-Policy", "value": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'" },
+      { "key": "X-Frame-Options", "value": "DENY" },
+      { "key": "X-Content-Type-Options", "value": "nosniff" },
+      { "key": "Referrer-Policy", "value": "no-referrer" },
+      { "key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=()" },
+      { "key": "X-Robots-Tag", "value": "noindex, nofollow" },
+      { "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }
+    ]
+  }]
 }

@@ -19,6 +19,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -38,19 +40,21 @@ jobs:
     needs: check
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
-      SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
-      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-      VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
-      VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
       - name: Require service connections
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
         shell: bash
         run: |
           node -e "if (JSON.parse(require('node:fs').readFileSync('vercel.json')).git?.deploymentEnabled !== false) { console.error('Disable native Vercel Git deployment before enabling pipeline mode.'); process.exit(1); }"
@@ -71,11 +75,19 @@ jobs:
       - uses: supabase/setup-cli@v3
         with:
           version: '3.4.0'
-      - name: Check pending database migrations
-        run: supabase db push --remote="$SUPABASE_PROJECT_REF" --dry-run --yes
-      - name: Apply database migrations before deploying the app
-        run: supabase db push --remote="$SUPABASE_PROJECT_REF" --yes
+      - name: Check and apply database migrations
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+        run: |
+          supabase db push --remote="$SUPABASE_PROJECT_REF" --dry-run --yes
+          supabase db push --remote="$SUPABASE_PROJECT_REF" --yes
       - name: Deploy checked build to Vercel
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
         shell: bash
         run: |
           npx --yes vercel@68.0.0 deploy --prebuilt --prod --yes --token="$VERCEL_TOKEN" > deployment-url.txt
