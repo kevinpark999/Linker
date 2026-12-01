@@ -18,13 +18,29 @@
 #study-screens .live-message a{color:inherit;text-decoration:underline}
 #study-screens .folder-group{position:relative}
 #study-screens .folder-group summary{min-height:44px}
-#study-screens .folder-group.has-actions summary{padding-right:104px}
+#study-screens .folder-group.has-actions summary{padding-right:86px}
 #study-screens .folder-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #study-screens .folder-count{flex-shrink:0}
 #study-screens .folder-actions{position:absolute;inset-block-start:0;inset-inline-end:0;display:flex}
 #study-screens :is(.history-rename,.folder-new-chat){display:grid;place-items:center;min-height:44px;padding:0 4px;border:0;border-radius:4px;background:transparent;color:var(--secondary);font-size:11px;white-space:nowrap}
 #study-screens #history-folders .history-rename{width:44px;min-height:44px;padding:0 4px}
-#study-screens .folder-new-chat{width:54px}
+#study-screens .folder-new-chat{width:38px;font-size:15px}
+#study-screens #history-folders .history-more{font-size:21px;line-height:1}
+#study-screens .history-row.is-selected{background:var(--page);outline:1px solid var(--secondary);outline-offset:-1px;border-radius:4px}
+#study-screens .history-row.is-selected .history-item{background:transparent}
+@media(hover:hover) and (pointer:fine){
+  #study-screens .history-more{opacity:0}
+  #study-screens :is(.history-row,.folder-group):hover>.history-more,
+  #study-screens .folder-group:hover .folder-actions .history-more,
+  #study-screens .history-row:focus-within>.history-more,
+  #study-screens .history-more:is(:focus-visible,[aria-expanded=true]){opacity:1}
+}
+#study-screens .history-actions-menu{position:fixed;z-index:40;min-width:150px;max-width:calc(100vw - 12px);padding:4px;display:grid;gap:2px;border:1px solid var(--line);border-radius:6px;background:var(--page);box-shadow:0 4px 20px #0003}
+#study-screens .history-actions-menu[hidden]{display:none}
+#study-screens .history-action,#study-screens .history-action-select{min-height:36px;padding:6px 9px;border:0;border-radius:3px;background:transparent;color:var(--ink);font:inherit;font-size:12px;text-align:left}
+#study-screens .history-action:is(:hover,:focus-visible){background:var(--soft)}
+#study-screens .history-action-select{max-width:220px;border:1px solid var(--line)}
+#study-screens .history-action-count{padding:6px 9px;font-size:11px;color:var(--secondary)}
 #study-screens :is(.history-rename,.folder-new-chat):hover{color:var(--ink);background:var(--page)}
 #study-screens .history-row{display:grid;grid-template-columns:minmax(0,1fr) 44px;align-items:center}
 #study-screens .history-row .history-item{width:100%;min-width:0}

@@ -336,6 +336,15 @@
     let refreshInFlight = false;
     let renderedActivity = '';
     const folderOpen = new Map();
+    const selectedRecords = new Set();
+    const actionsMenu = element('div', 'history-actions-menu');
+    actionsMenu.hidden = true;
+    actionsMenu.setAttribute('role', 'group');
+    actionsMenu.setAttribute('aria-label', '기록 관리');
+    root.append(actionsMenu);
+    let rangeStart;
+    let menuTrigger;
+    let menuCloseTimer;
     let editing;
     let timerError;
     root.querySelector('.sidebar-heading small').remove();
@@ -344,7 +353,13 @@
     historySearch.placeholder = '기록 검색';
     historySearch.setAttribute('aria-label', '학습 기록 검색');
     root.querySelector('.sidebar-heading').after(historySearch);
-    historySearch.addEventListener('input', () => { editing = null; renderHistory(); });
+    historySearch.addEventListener('input', () => {
+      editing = null;
+      selectedRecords.clear();
+      rangeStart = null;
+      sidebarStatus.textContent = '';
+      renderHistory();
+    });
     timerStatus.setAttribute('role', 'status');
     const chats = Object.fromEntries(['think', 'solve'].map(mode => [mode, setupChat(
       root.querySelector('#view-' + mode), mode, post, () => refresh(), () => { openRevision++; renderHistory(); }
@@ -427,17 +442,128 @@
         sidebarStatus.textContent = '';
       } catch (error) { if (revision === openRevision) sidebarStatus.textContent = error.message; }
     }
-    function rename(type, id, name) {
-      const renameButton = button('수정', 'rename-button history-rename');
-      renameButton.setAttribute('aria-label', `${name} 이름 수정`);
-      renameButton.addEventListener('click', event => {
-        event.preventDefault(); event.stopPropagation();
-        editing = {type, id, name};
-        renderHistory();
-        const input = history.querySelector('.rename-form input');
-        input?.focus(); input?.select();
+    function editName(type, id, name) {
+      editing = {type, id, name};
+      renderHistory();
+      const input = history.querySelector('.rename-form input');
+      input?.focus();
+      input?.select();
+    }
+    function selectedRows() {
+      for (const row of history.querySelectorAll('[data-record-id]')) {
+        const selected = selectedRecords.has(row.dataset.recordId);
+        row.classList.toggle('is-selected', selected);
+        row.querySelector('.history-item').setAttribute('aria-pressed', String(selected));
+      }
+    }
+    function selectRange(id) {
+      const ids = [...history.querySelectorAll('details[open] [data-record-id]')]
+        .map(row => row.dataset.recordId);
+      const end = ids.indexOf(id);
+      if (end < 0) return;
+      const start = ids.indexOf(rangeStart);
+      if (start < 0) rangeStart = id;
+      selectedRecords.clear();
+      const first = start < 0 ? end : start;
+      ids.slice(Math.min(first, end), Math.max(first, end) + 1).forEach(value => selectedRecords.add(value));
+      selectedRows();
+      sidebarStatus.textContent = selectedRecords.size + '개 선택됨';
+    }
+    function closeActions(restoreFocus = false) {
+      clearTimeout(menuCloseTimer);
+      actionsMenu.hidden = true;
+      menuTrigger?.setAttribute('aria-expanded', 'false');
+      if (restoreFocus) menuTrigger?.focus();
+      menuTrigger = null;
+    }
+    function scheduleClose() {
+      clearTimeout(menuCloseTimer);
+      menuCloseTimer = setTimeout(() => {
+        if (!actionsMenu.matches(':hover, :focus-within') && !menuTrigger?.matches(':hover')) closeActions();
+      }, 240);
+    }
+    actionsMenu.addEventListener('pointerenter', () => clearTimeout(menuCloseTimer));
+    actionsMenu.addEventListener('pointerleave', scheduleClose);
+    document.addEventListener('pointerdown', event => {
+      if (!actionsMenu.contains(event.target) && !menuTrigger?.contains(event.target)) closeActions();
+    });
+    root.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || actionsMenu.hidden) return;
+      event.stopPropagation();
+      closeActions(true);
+    }, true);
+    history.addEventListener('scroll', () => closeActions());
+    window.addEventListener('resize', () => closeActions());
+    function showActions(trigger, {record, folder, multiple = false, point, focus = false}) {
+      closeActions();
+      actionsMenu.replaceChildren();
+      const ids = record ? (multiple && selectedRecords.has(record.id) ? [...selectedRecords] : [record.id]) : [];
+      const add = (label, run) => {
+        const action = button(label, 'history-action');
+        action.addEventListener('click', run);
+        actionsMenu.append(action);
+      };
+      const rename = folder ?? (ids.length === 1 ? record : null);
+      if (rename) add('이름 수정', () => editName(folder ? 'folder' : 'thread', rename.id, folder ? rename.name : rename.title));
+      if (record) {
+        if (ids.length > 1) actionsMenu.prepend(element('p', 'history-action-count', ids.length + '개 선택됨'));
+        if (data.folders.length) {
+          add('폴더로 분류', () => {
+            const select = element('select', 'history-action-select');
+            select.setAttribute('aria-label', '이동할 폴더');
+            for (const folder of data.folders) select.add(new Option(folder.name, folder.id));
+            const move = button('이동', 'history-action');
+            move.addEventListener('click', () => changeRecords(ids, 'move-threads', select.value));
+            actionsMenu.replaceChildren(select, move);
+            positionActions(point, trigger);
+            select.focus();
+          });
+        }
+        if (data.threads.some(item => item.folderId && ids.includes(item.id))) {
+          add('폴더에서 제거', () => changeRecords(ids, 'move-threads', null));
+        }
+        add('삭제', () => {
+          const prompt = ids.length === 1 ? '이 기록을 삭제할까요?' : `선택한 기록 ${ids.length}개를 삭제할까요?`;
+          if (window.confirm(prompt + ' 삭제한 기록은 복구할 수 없습니다.')) changeRecords(ids, 'delete-threads');
+        });
+      }
+      actionsMenu.hidden = false;
+      menuTrigger = trigger;
+      trigger.setAttribute('aria-expanded', 'true');
+      positionActions(point, trigger);
+      if (focus) actionsMenu.querySelector('button')?.focus();
+    }
+    function positionActions(point, trigger) {
+      const anchor = trigger.getBoundingClientRect();
+      const {width, height} = actionsMenu.getBoundingClientRect();
+      const x = point?.x ?? anchor.right - width;
+      const y = point?.y ?? (anchor.bottom + height > window.innerHeight ? anchor.top - height : anchor.bottom);
+      actionsMenu.style.left = Math.max(6, Math.min(x, window.innerWidth - width - 6)) + 'px';
+      actionsMenu.style.top = Math.max(6, Math.min(y, window.innerHeight - height - 6)) + 'px';
+    }
+    function actionTrigger(label, target) {
+      const trigger = button('⋯', 'rename-button history-rename history-more');
+      trigger.setAttribute('aria-label', label + ' 더보기');
+      trigger.setAttribute('aria-expanded', 'false');
+      trigger.addEventListener('pointerenter', event => {
+        if (event.pointerType === 'mouse') showActions(trigger, target);
       });
-      return renameButton;
+      trigger.addEventListener('pointerleave', scheduleClose);
+      trigger.addEventListener('click', () => showActions(trigger, {...target, focus: true}));
+      return trigger;
+    }
+    async function changeRecords(ids, action, folderId) {
+      closeActions();
+      if (!await update({action, ids, folderId})) return;
+      if (action === 'delete-threads') {
+        for (const chat of Object.values(chats)) if (ids.includes(chat.getId())) chat.open();
+        openRevision++;
+      }
+      selectedRecords.clear();
+      rangeStart = null;
+      renderHistory();
+      sidebarStatus.textContent = action === 'delete-threads' ? '기록을 삭제했습니다.' :
+        folderId ? '기록을 폴더로 옮겼습니다.' : '기록을 최근으로 옮겼습니다.';
     }
     function editor() {
       const {type, id, name} = editing;
@@ -462,6 +588,7 @@
       return form;
     }
     function renderHistory() {
+      closeActions();
       const selected = selectedId();
       const scroll = history.scrollTop;
       for (const item of history.querySelectorAll('details:not([data-filtered])')) {
@@ -495,21 +622,45 @@
         group.append(details);
         if (folder.id) {
           const actions = element('div', 'folder-actions');
-          const create = button('새 대화', 'folder-new-chat');
+          const create = button('', 'folder-new-chat');
+          const plus = element('i');
+          plus.dataset.lucide = 'plus';
+          plus.setAttribute('aria-hidden', 'true');
+          create.append(plus);
+          create.title = '새 대화';
           create.setAttribute('aria-label', folder.name + ' 폴더에서 새 대화');
           create.addEventListener('click', () => startInFolder(folder));
-          actions.append(create, rename('folder', folder.id, folder.name));
+          actions.append(create, actionTrigger(folder.name, {folder}));
           group.prepend(actions);
         }
         if (editing?.id === folder.id) { details.open = true; details.append(editor()); }
         for (const record of records) {
           const row = element('div', 'history-row');
+          row.dataset.recordId = record.id;
           const link = button('', 'history-item');
           link.title = record.title;
           link.setAttribute('aria-current', String(selected === record.id));
           link.append(element('span', '', record.title), element('small', '', record.mode === 'think' ? '사고 모드' : '풀이 모드'));
-          link.addEventListener('click', () => openThread(record.id));
-          row.append(link, rename('thread', record.id, record.title));
+          const more = actionTrigger(record.title, {record});
+          link.addEventListener('click', event => {
+            if (event.shiftKey) { selectRange(record.id); return; }
+            selectedRecords.clear();
+            rangeStart = record.id;
+            selectedRows();
+            openThread(record.id);
+          });
+          row.addEventListener('contextmenu', event => {
+            event.preventDefault();
+            if (!selectedRecords.has(record.id)) {
+              selectedRecords.clear();
+              rangeStart = record.id;
+              selectedRows();
+              sidebarStatus.textContent = '';
+            }
+            const point = event.clientX || event.clientY ? {x: event.clientX, y: event.clientY} : undefined;
+            showActions(more, {record, multiple: true, point, focus: true});
+          });
+          row.append(link, more);
           details.append(row);
           if (editing?.id === record.id) { details.open = true; details.append(editor()); }
         }
@@ -518,6 +669,7 @@
       }
       if (query && !history.childElementCount) history.append(element('p', 'folder-empty', '일치하는 기록이 없습니다.'));
       history.scrollTop = scroll;
+      selectedRows();
       classification.replaceChildren();
       classification.disabled = !current;
       if (!current) classification.append(new Option('기록을 선택하세요'));

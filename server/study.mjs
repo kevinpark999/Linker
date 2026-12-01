@@ -51,7 +51,7 @@ export async function studyThread(db, userId, id) {
   return rows.length ? { status: 200, body: rows[0] } : missing;
 }
 
-export async function updateStudy(db, userId, { action, id, name, folderId }) {
+export async function updateStudy(db, userId, { action, id, ids, name, folderId }) {
   const value = typeof name === 'string' ? name.trim() : '';
   let result;
   try {
@@ -65,6 +65,27 @@ export async function updateStudy(db, userId, { action, id, name, folderId }) {
       result = await db.query(`update public.study_threads set folder_id = $3
         where user_id = $1 and id = $2 and turn_count > 0 and
           ($3::uuid is null or exists (select 1 from public.study_folders where user_id = $1 and id = $3))`, [userId, id, folderId]);
+    } else if (action === 'delete-threads' || action === 'move-threads') {
+      if (!Array.isArray(ids) || !ids.length || ids.length > 400 || !ids.every(isStudyId)) {
+        return bad('기록을 1개에서 400개까지 선택해 주세요.');
+      }
+      const selected = [...new Set(ids.map(value => value.toLowerCase()))];
+      const eligible = `with eligible as materialized (
+        select id from public.study_threads
+        where user_id = $1 and id = any($2::uuid[]) and turn_count > 0
+        order by id for update
+      )`;
+      const ownership = `user_id = $1 and id in (select id from eligible)
+        and (select count(*) from eligible) = cardinality($2::uuid[])`;
+      if (action === 'delete-threads') {
+        result = await db.query(`${eligible} delete from public.study_threads where ${ownership}`, [userId, selected]);
+      } else {
+        if (folderId !== null && !isStudyId(folderId)) return bad('이동할 폴더를 확인해 주세요.');
+        result = await db.query(`${eligible} update public.study_threads set folder_id = $3
+          where ${ownership} and ($3::uuid is null or exists (
+            select 1 from public.study_folders where user_id = $1 and id = $3
+          ))`, [userId, selected, folderId]);
+      }
     } else if (action === 'start-timer' && isStudyId(id)) {
       await db.query('insert into public.study_sessions (user_id, id) values ($1, $2) on conflict do nothing', [userId, id]);
     } else if (action === 'stop-timer' && isStudyId(id)) {
