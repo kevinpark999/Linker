@@ -53,6 +53,7 @@ jobs:
       - name: Require service connections
         shell: bash
         run: |
+          node -e "if (JSON.parse(require('node:fs').readFileSync('vercel.json')).git?.deploymentEnabled !== false) { console.error('Disable native Vercel Git deployment before enabling pipeline mode.'); process.exit(1); }"
           for key in SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_PROJECT_REF VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID; do
             if [ -z "${!key}" ]; then
               echo "::error::Missing GitHub production configuration: $key"
