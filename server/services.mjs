@@ -72,10 +72,16 @@ export async function askGPT(input, fetcher = fetch) {
   const response = await fetcher('https://api.openai.com/v1/responses', {
     method: 'POST',
     headers: { Authorization: 'Bearer ' + process.env.OPENAI_API_KEY, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...input, model: process.env.OPENAI_MODEL || 'gpt-5-mini', max_output_tokens: 3000, store: false }),
+    body: JSON.stringify({ ...input, model: process.env.OPENAI_MODEL?.trim() || 'gpt-6-luna', max_output_tokens: 3000, store: false }),
     redirect: 'error', signal: AbortSignal.timeout(50000)
   });
-  if (!response.ok) throw new Error('OpenAI request failed');
+  if (!response.ok) {
+    const upstream = await response.json().catch(() => null);
+    const code = upstream?.error?.code;
+    const safeCode = ['model_not_found', 'insufficient_quota', 'invalid_api_key', 'rate_limit_exceeded'].includes(code)
+      ? '_' + code.toUpperCase() : '';
+    throw Object.assign(new Error('OpenAI request failed'), { code: `OPENAI_${response.status}${safeCode}` });
+  }
   const data = await response.json();
   const answer = data.output?.flatMap(item => item.type === 'message' ? item.content ?? [] : [])
     .filter(item => item.type === 'output_text').map(item => item.text).join('\n').trim();

@@ -1,5 +1,5 @@
 import { fromNodeHeaders, toNodeHandler } from 'better-auth/node';
-import { auth, database, availableProviders, authReady } from '../server/auth.mjs';
+import { auth, database, availableProviders, authReady, emailAuthReady } from '../server/auth.mjs';
 import { validateProfile, searchSchools, chatInput, askGPT } from '../server/services.mjs';
 
 const json = (res, status, body) => {
@@ -8,6 +8,10 @@ const json = (res, status, body) => {
   res.setHeader('Cache-Control', 'no-store');
   res.end(JSON.stringify(body));
 };
+
+const emailPostRoutes = new Set([
+  'sign-up/email', 'sign-in/email', 'send-verification-email', 'request-password-reset', 'reset-password'
+]);
 
 async function readBody(req, maxBytes) {
   if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) return null;
@@ -36,14 +40,22 @@ export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   try {
     if (route === '/api/status' && req.method === 'GET') {
-      return json(res, 200, { providers: availableProviders() });
+      return json(res, 200, { providers: availableProviders(), emailAuth: emailAuthReady() });
     }
     if (route.startsWith('/api/auth/')) {
       const suffix = route.slice('/api/auth/'.length);
-      const valid = req.method === 'POST' && ['sign-in/social', 'sign-out'].includes(suffix) ||
+      const emailRoute = req.method === 'POST' && emailPostRoutes.has(suffix) ||
+        req.method === 'GET' && (suffix === 'verify-email' || /^reset-password\/[a-zA-Z0-9]{24}$/.test(suffix));
+      const valid = emailRoute || req.method === 'POST' && ['sign-in/social', 'sign-out'].includes(suffix) ||
         req.method === 'GET' && /^callback\/(kakao|naver|google)$/.test(suffix);
       if (!valid) return json(res, 404, { error: '요청을 찾을 수 없습니다.' });
-      if (!availableProviders().length) return json(res, 503, { error: '로그인 설정 중입니다.' });
+      if (!authReady() || (emailRoute && !emailAuthReady())) {
+        return json(res, 503, { error: '로그인 설정 중입니다.' });
+      }
+      if (req.method === 'POST' && (req.headers.origin !== new URL(process.env.BETTER_AUTH_URL).origin ||
+        !/^application\/json(?:;|$)/i.test(req.headers['content-type'] || ''))) {
+        return json(res, 403, { error: '앱에서 다시 요청해 주세요.' });
+      }
       req.url = route + url.search;
       return await toNodeHandler(auth())(req, res);
     }

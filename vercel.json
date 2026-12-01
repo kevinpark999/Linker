@@ -7,6 +7,9 @@
   "rewrites": [
     { "source": "/api/:action(status|profile|schools|chat)", "destination": "/api/gateway?__linker_route=:action" },
     { "source": "/api/auth/sign-in/social", "destination": "/api/gateway?__linker_route=auth/sign-in/social" },
+    { "source": "/api/auth/:action(sign-in|sign-up)/email", "destination": "/api/gateway?__linker_route=auth/:action/email" },
+    { "source": "/api/auth/:action(verify-email|send-verification-email|request-password-reset|reset-password)", "destination": "/api/gateway?__linker_route=auth/:action" },
+    { "source": "/api/auth/reset-password/:token", "destination": "/api/gateway?__linker_route=auth/reset-password/:token" },
     { "source": "/api/auth/sign-out", "destination": "/api/gateway?__linker_route=auth/sign-out" },
     { "source": "/api/auth/callback/:provider(google|kakao|naver)", "destination": "/api/gateway?__linker_route=auth/callback/:provider" }
   ],

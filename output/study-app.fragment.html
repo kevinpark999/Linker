@@ -121,6 +121,22 @@
 <nav class="bottom" role="tablist" aria-label="화면 선택"><button type="button" class="nav" role="tab" id="tab-think" data-open="think" aria-controls="view-think" aria-selected="true"><i data-lucide="lightbulb" aria-hidden="true"></i><span>사고 모드</span></button><button type="button" class="nav" role="tab" id="tab-solve" data-open="solve" aria-controls="view-solve" aria-selected="false"><i data-lucide="notebook-pen" aria-hidden="true"></i><span>풀이 모드</span></button><button type="button" class="nav" role="tab" id="tab-progress" data-open="progress" aria-controls="view-progress" aria-selected="false"><i data-lucide="chart-no-axes-column-increasing" aria-hidden="true"></i><span>학습 상황</span></button><button type="button" class="nav" role="tab" id="tab-menu" data-open="menu" aria-controls="view-menu" aria-selected="false"><i data-lucide="menu" aria-hidden="true"></i><span>전체 메뉴</span></button></nav>
 </div>
 </div>
+<template id="email-account-template">
+  <details id="email-account" hidden style="margin-top:24px;border-top:1px solid var(--line);padding-top:14px">
+    <summary style="cursor:pointer;font-size:13px;margin-bottom:14px">이메일로 로그인 또는 회원가입</summary>
+    <form method="post" hidden>
+      <label class="field">이메일<input name="email" type="email" maxlength="254" autocomplete="username" required></label>
+      <label class="field">비밀번호<input name="password" type="password" maxlength="128" autocomplete="current-password" required></label>
+      <button type="submit" class="account-primary">로그인</button>
+    </form>
+    <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:5px">
+      <button type="button" class="account-link" data-email-mode="sign-in" hidden>이메일 로그인</button>
+      <button type="button" class="account-link" data-email-mode="sign-up" hidden>이메일 회원가입</button>
+      <button type="button" class="account-link" data-email-mode="verify" hidden>확인 메일 다시 받기</button>
+      <button type="button" class="account-link" data-email-mode="recovery" hidden>비밀번호 찾기</button>
+    </div>
+  </details>
+</template>
 <script>
 (()=>{const root=document.getElementById('study-screens');const pages=['think','solve','progress','menu'];root.querySelectorAll('[data-open]').forEach(button=>button.addEventListener('click',()=>{pages.forEach(page=>{root.querySelector('#view-'+page).hidden=page!==button.dataset.open;root.querySelector('#tab-'+page).setAttribute('aria-selected',String(page===button.dataset.open));});}));let active=false;const timer=root.querySelector('#timer-toggle');timer.addEventListener('click',()=>{active=!active;timer.setAttribute('aria-pressed',String(active));timer.querySelector('span').textContent=active?'학습 종료':'학습 시작';root.querySelector('#session-state').textContent=active?'측정 중':'학습 시간';root.querySelector('#time-note').textContent=active?'종료 버튼을 누를 때까지 자동 측정':'시작을 누르면 종료할 때까지 자동 측정';});if(globalThis.Tweak){const state={radius:10};const app=root.querySelector('.app');const tweak=new Tweak({container:app,onChange:()=>{root.querySelectorAll('.composer').forEach(input=>{input.style.borderRadius=state.radius+'px';});}});tweak.addSlider(state,'radius',{label:'입력창 모서리',min:2,max:22,unit:'px'});}})();
 </script>
@@ -135,6 +151,7 @@
   const live = document.body.hasAttribute('data-live-app');
   const client = window.linkerClient;
   const loginStatus = login.querySelector('.account-footnote');
+  if (live) loginStatus.before(root.querySelector('#email-account-template').content.cloneNode(true));
   loginStatus.setAttribute('role', 'status');
   let saving = false;
   const profiles = new Map();
@@ -437,16 +454,27 @@
     loginStatus.textContent = '로그인 가능 여부를 확인하고 있어요.';
     const buttons = [...root.querySelectorAll('[data-provider]')];
     buttons.forEach(button => { button.disabled = true; });
-    client.request('/api/status').then(async ({providers: ready}) => {
-      buttons.forEach(button => { button.disabled = !ready.includes(providerIds[button.dataset.provider]); });
-      const failed = new URLSearchParams(location.search).has('login') || new URLSearchParams(location.search).has('error');
-      if (failed) history.replaceState(null, '', '/');
-      loginStatus.textContent = ready.length ? (failed ? '로그인을 완료하지 못했습니다. 다시 시도해 주세요.' : '활성화된 로그인 방식으로 계속할 수 있어요.') : '소셜 로그인 연결을 준비하고 있어요.';
-      if (!ready.length) return;
+    const params = new URLSearchParams(location.search);
+    if (['account', 'login', 'error', 'token'].some(key => params.has(key))) history.replaceState(null, '', '/');
+    client.request('/api/status').then(async ({providers: ready, emailAuth}) => {
+      buttons.forEach(button => {
+        button.disabled = !ready.includes(providerIds[button.dataset.provider]);
+        if (button.disabled) button.querySelector('span').textContent = button.dataset.provider + ' 연결 준비 중';
+      });
+      client.setupEmailForm(login, emailAuth, params, loginStatus);
+      loginStatus.textContent = '';
+      if (params.has('account') && params.has('error')) {
+        loginStatus.textContent = '링크를 사용할 수 없습니다. 메일을 다시 요청해 주세요.';
+      } else if (params.get('account') === 'verified') {
+        loginStatus.textContent = '이메일 확인이 끝났습니다. 이메일과 비밀번호로 로그인해 주세요.';
+      } else if (params.has('login') || params.has('error')) {
+        loginStatus.textContent = '로그인을 완료하지 못했습니다. 다시 시도해 주세요.';
+      }
+      if (params.get('account') === 'reset') return;
       try {
         const result = await client.request('/api/profile');
         current = result.profile;
-        provider = Object.keys(providerIds).find(name => providerIds[name] === result.provider) || '';
+        provider = result.provider === 'credential' ? '이메일' : Object.keys(providerIds).find(name => providerIds[name] === result.provider) || '';
         client.setGPT(result.gptEnabled);
         if (current) { renderProfile(); route('app'); root.querySelector('#tab-think').click(); }
         else openSetup(false);
