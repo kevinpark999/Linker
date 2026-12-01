@@ -110,14 +110,17 @@
   }
   window.linkerClient = {
     request, post, setupEmailForm,
+    flushStudy: () => flushStudy(),
     setGPT(enabled) { gptEnabled = enabled; studyConnected = true; refreshGPT(); }
   };
   let studyConnected = false;
+  let flushStudy = () => Promise.resolve();
   document.addEventListener('DOMContentLoaded', () => {
     if (!document.body.hasAttribute('data-live-app')) return;
     const root = document.querySelector('#study-screens');
     const study = window.linkerStudy(root, {request, post});
     refreshGPT = () => study.connect(gptEnabled);
+    flushStudy = study.flush;
     if (studyConnected) refreshGPT();
   });
 })();

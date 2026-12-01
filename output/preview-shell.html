@@ -63,7 +63,7 @@
 [data-live-app] #study-screens .app{height:100dvh;min-height:0}
 [data-live-app] #study-screens :is(.header,.bottom,.mode-line,.composer,.input-note){flex-shrink:0}
 [data-live-app] #study-screens .header{min-height:60px;padding-block:10px}
-[data-live-app] #study-screens .workspace-shell,[data-live-app] #study-screens .body{min-height:0}
+[data-live-app] #study-screens .body{min-height:0}
 [data-live-app] #study-screens .screen{min-height:0;overflow:auto}
 [data-live-app] #study-screens .chat{padding-block:16px 12px}
 [data-live-app] #study-screens .chat-content{min-height:0;padding-top:12px}
@@ -81,10 +81,13 @@
 [data-live-app] #study-screens .tools{margin-top:6px}
 [data-live-app] #study-screens .bottom{padding-block:5px max(5px,env(safe-area-inset-bottom))}
 [data-live-app] #study-screens .nav{min-height:48px;padding-block:5px}
-[data-live-app] #study-screens .sidebar{gap:10px;min-height:0;overflow:auto}
-[data-live-app] #study-screens #history-folders{flex:1;min-height:70px;overflow:auto;overscroll-behavior:contain}
-[data-live-app] #study-screens .classification{margin-top:0;padding-top:8px}
-[data-live-app] #study-screens .history-search{height:36px;width:100%;padding:0 9px;border:1px solid var(--line);border-radius:4px;background:var(--page);color:var(--ink);font:inherit;font-size:12px}
+#study-screens .study-history-list{list-style:none;padding:0;margin:14px 0 0}
+#study-screens .study-history-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;border-top:1px solid var(--line)}
+#study-screens .study-history-row:last-child{border-bottom:1px solid var(--line)}
+#study-screens .study-history-open{display:grid;gap:3px;padding:14px 4px;text-align:left;border:0;background:transparent;color:var(--ink);min-width:0;overflow-wrap:anywhere}
+#study-screens .study-history-open small{font-size:11px;color:var(--secondary)}
+#study-screens .study-history-open:hover{background:var(--soft)}
+#study-screens .study-history-row .rename-form{grid-column:1/-1;padding-bottom:10px}
 #study-screens .material-route[hidden]{display:none}
 @media(max-height:480px){
   [data-live-app] #study-screens .app{height:auto;min-height:100dvh}

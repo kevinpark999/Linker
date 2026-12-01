@@ -1,7 +1,8 @@
 import { fromNodeHeaders, toNodeHandler } from 'better-auth/node';
 import { auth, database, availableProviders, authReady, emailAuthReady } from '../server/auth.mjs';
 import { validateProfile, searchSchools, chatInput, askGPT } from '../server/services.mjs';
-import { studyChat, studyOverview, studyThread, updateStudy } from '../server/study.mjs';
+import { recordStudyTime, studyChat, studyOverview, studyThread, updateStudy } from '../server/study.mjs';
+import { saveLearningProfile, suggestNicknames } from '../server/study-profile.mjs';
 import { validateImage, readMaterial, findProblem } from '../server/materials.mjs';
 
 const json = (res, status, body) => {
@@ -94,6 +95,7 @@ export default async function handler(req, res) {
       return json(res, 200, await studyOverview(db, userId));
     }
     if (route === '/api/profile' && get) {
+      if (url.searchParams.get('suggest') === '1') return json(res, 200, { names: await suggestNicknames(db, userId) });
       const result = await db.query(`select
         (select data from public.learning_profiles where user_id = $1) as profile,
         (select "providerId" from public.account where "userId" = $1 order by "createdAt" limit 1) as provider`, [userId]);
@@ -104,14 +106,22 @@ export default async function handler(req, res) {
     try { body = await readBody(req, route === '/api/material' ? 2850000 : route === '/api/chat' ? 100000 : 16000); } catch { body = null; }
     if (!body) return json(res, 400, { error: '입력 형식이나 길이를 확인해 주세요.' });
     if (route === '/api/study') {
+      if (body.action === 'record-time') {
+        if (!Number.isInteger(body.elapsedMs) || body.elapsedMs < 1 || body.elapsedMs > 30000) {
+          return json(res, 400, {error: '학습시간 범위를 확인해 주세요.'});
+        }
+        await recordStudyTime(db, userId, body.elapsedMs);
+        return json(res, 200, {stored: true});
+      }
       const result = await updateStudy(db, userId, body);
       return json(res, result.status, result.body);
     }
     if (route === '/api/profile') {
       const profile = validateProfile(body);
       if (!profile) return json(res, 400, { error: '학습 프로필 항목을 확인해 주세요.' });
-      await db.query(`insert into public.learning_profiles (user_id, data) values ($1, $2)
-        on conflict (user_id) do update set data = excluded.data, updated_at = now()`, [userId, profile]);
+      if (!await saveLearningProfile(db, userId, profile)) {
+        return json(res, 409, { error: '이미 사용 중인 아이디입니다. 다른 아이디를 선택해 주세요.', code: 'NICKNAME_TAKEN' });
+      }
       return json(res, 200, { profile, gptEnabled: gptConfigured });
     }
     if (!gptConfigured) return json(res, 503, { error: 'GPT 연결을 준비 중입니다.' });

@@ -1,5 +1,6 @@
 import { askGPT, chatInput } from './services.mjs';
 import { displayStudyTitle, studyTitle } from './study-title.mjs';
+import { lockedTransaction } from './study-profile.mjs';
 
 const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 export const isStudyId = value => typeof value === 'string' && uuid.test(value);
@@ -10,7 +11,7 @@ const changed = { status: 409, body: { error: '다른 화면에서 대화가 변
 export async function studyOverview(db, userId) {
   const [folders, threads, timer, activity] = await Promise.all([
     db.query('select id, name from public.study_folders where user_id = $1 order by name, id', [userId]),
-    db.query(`select t.id, t.folder_id as "folderId", t.mode, t.title, s.question
+    db.query(`select t.id, t.folder_id as "folderId", t.mode, t.title, t.updated_at as "updatedAt", s.question
       from public.study_threads t left join public.study_turns s
         on s.thread_id = t.id and s.user_id = t.user_id and s.position = 1
       where t.user_id = $1 and t.turn_count > 0 order by t.updated_at desc, t.id`, [userId]),
@@ -40,6 +41,19 @@ export async function studyOverview(db, userId) {
     ...thread, title: displayStudyTitle(thread.title, question)
   }));
   return { folders: folders.rows, threads: records, timer: timer.rows[0] ?? null, days: activity.rows };
+}
+
+export async function recordStudyTime(db, userId, elapsedMs) {
+  await lockedTransaction(db, 'linker-study-time:' + userId, connection => connection.query(`with
+    boundary as materialized (select clock_timestamp() as finish),
+    span as (select finish, finish - $2::integer * interval '1 millisecond' as start_at from boundary),
+    previous as (select id, ended_at from public.study_sessions where user_id = $1 and ended_at is not null
+      order by ended_at desc limit 1),
+    extended as (update public.study_sessions session set ended_at = greatest(session.ended_at, span.finish)
+      from previous, span where session.id = previous.id and session.user_id = $1
+        and previous.ended_at >= span.start_at returning session.id)
+    insert into public.study_sessions (id, user_id, started_at, ended_at)
+    select gen_random_uuid(), $1, start_at, finish from span where not exists (select 1 from extended)`, [userId, elapsedMs]));
 }
 
 export async function studyThread(db, userId, id) {
@@ -137,13 +151,18 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
   }
   const input = chatInput({ mode, messages });
   if (!input) return bad('대화 입력을 확인해 주세요.');
-  const answer = await askGPT(input);
+  if (turnCount === 0) input.instructions += ' 답변의 마지막 줄에 [학습 제목] 뒤에 문항 출처나 핵심 수학 개념을 28자 이내 한국어 한 줄로 써라.';
+  const response = await askGPT(input);
+  const heading = turnCount === 0 && response.match(/\n+\[학습 제목\]\s*([^\r\n]+)\s*$/u);
+  const answer = heading ? response.slice(0, heading.index).trim() || response : response;
+  const title = heading && Array.from(heading[1].trim()).slice(0, 28).join('');
   const saved = await db.query(`with advanced as (
-    update public.study_threads set turn_count = turn_count + 1, updated_at = now()
+    update public.study_threads set turn_count = turn_count + 1, updated_at = now(),
+      title = case when turn_count = 0 then coalesce($7, title) else title end
     where id = $1 and user_id = $2 and turn_count = $3 returning id, user_id, turn_count
   ) insert into public.study_turns (thread_id, user_id, position, request_id, question, answer)
     select id, user_id, turn_count, $4, $5, $6 from advanced returning position, question, answer`,
-  [id, userId, turnCount, requestId, content, answer]);
+  [id, userId, turnCount, requestId, content, answer, title || null]);
   const turn = saved.rows[0] ?? await previousResult();
   return turn && turn.question === content && turn.position === turnCount + 1 ? { status: 200, body: turn } : changed;
 }

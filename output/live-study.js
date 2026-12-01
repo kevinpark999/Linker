@@ -245,13 +245,8 @@
     const weekly = progress.querySelector('.weekly');
     const progressStatus = element('p', 'metric-note');
     const summary = element('div', 'feedback');
-    const tier = progress.querySelector('.tier-value');
     let lastDate = '';
     progress.querySelector('.sample').remove();
-    progress.querySelector('#score-details').remove();
-    progress.querySelector('#score-detail-toggle').remove();
-    tier.textContent = '산정 기준 미정';
-    tier.nextElementSibling.textContent = '학습 티어와 학교 비교 기준이 정해지면 표시됩니다.';
     progress.querySelector('.subtitle').textContent = '오늘의 학습과 이번 주 활동';
     progress.querySelector('.section-head').after(progressStatus);
     progressStatus.setAttribute('role', 'status');
@@ -309,84 +304,36 @@
       const total = element('div');
       total.append(element('h3', '', '학습 시간'), element('p', '', `${week.length}일 · ${clock(totals.seconds)}`));
       const chat = element('div');
-      chat.append(element('h3', '', '학습 대화'), element('p', '', `사고 모드 ${totals.think}회 · 풀이 모드 ${totals.solve}회`));
+      chat.append(element('h3', '', '학습 대화'), element('p', '', `심층해석 ${totals.think}회 · 간단해설 ${totals.solve}회`));
       summary.replaceChildren(total, chat);
     }
     return {render, progressStatus, dateChanged: () => lastDate !== seoulDate.format(new Date())};
   }
 
   window.linkerStudy = function setupStudy(root, {request, post}) {
-    const history = root.querySelector('#history-folders');
-    const sidebarStatus = root.querySelector('#sidebar-status');
-    const classification = root.querySelector('#history-classification');
-    const folderForm = root.querySelector('#folder-form');
-    const folderName = root.querySelector('#folder-name');
-    const addFolder = root.querySelector('#add-folder');
-    const timerButton = root.querySelector('#timer-toggle');
+    const history = root.querySelector('#study-history-list');
+    const historyStatus = root.querySelector('#study-history-status');
+    const search = root.querySelector('#study-history-search');
     const timerStatus = root.querySelector('#session-state');
     const timerReadout = root.querySelector('.session .digits');
     const progress = setupProgress(root);
-    let data = {folders: [], threads: [], days: [], timer: null};
+    const timeLabel = new Intl.DateTimeFormat('ko-KR', {
+      timeZone: 'Asia/Seoul', month: 'short', day: 'numeric', hour: 'numeric', minute: 'numeric'
+    });
+    let data = {threads: [], days: []};
     let connected = false;
     let loaded = false;
-    let actionPending = false;
-    let refreshRevision = 0;
+    let dataRevision = 0;
     let openRevision = 0;
     let lastRefresh = 0;
-    let refreshInFlight = false;
     let renderedActivity = '';
-    const folderOpen = new Map();
-    const selectedRecords = new Set();
-    const actionsMenu = element('div', 'history-actions-menu');
-    actionsMenu.hidden = true;
-    actionsMenu.setAttribute('role', 'group');
-    actionsMenu.setAttribute('aria-label', '기록 관리');
-    root.append(actionsMenu);
-    let menuTrigger;
-    let menuCloseTimer;
-    let editing;
-    let timerError;
-    root.querySelector('.sidebar-heading small').remove();
-    const historySearch = element('input', 'history-search');
-    historySearch.type = 'search';
-    historySearch.placeholder = '기록 검색';
-    historySearch.setAttribute('aria-label', '학습 기록 검색');
-    root.querySelector('.sidebar-heading').after(historySearch);
-    historySearch.addEventListener('input', () => {
-      editing = null;
-      selectedRecords.clear();
-      sidebarStatus.textContent = '';
-      renderHistory();
-    });
-    timerStatus.setAttribute('role', 'status');
+    let visibleSince;
+    let visibleMs = 0;
+    let editing = null;
     const chats = Object.fromEntries(['think', 'solve'].map(mode => [mode, setupChat(
-      root.querySelector('#view-' + mode), mode, post, () => refresh(), () => { openRevision++; renderHistory(); }
+      root.querySelector('#view-' + mode), mode, post, () => refresh(true), () => { openRevision++; }
     )]));
 
-    function currentMode() {
-      return root.querySelector('#tab-solve').getAttribute('aria-selected') === 'true' ? 'solve' : 'think';
-    }
-    function selectedId() {
-      return chats[currentMode()].getId();
-    }
-    function startInFolder(folder) {
-      openRevision++;
-      editing = null;
-      const mode = currentMode();
-      chats[mode].open(undefined, folder);
-      root.querySelector('#tab-' + mode).click();
-      root.dispatchEvent(new Event('linker:history-open'));
-      root.querySelector('#view-' + mode + ' .message').focus();
-    }
-    function apply(next) {
-      data = next;
-      loaded = true;
-      lastRefresh = Date.now();
-      renderHistory();
-      renderProgress();
-      progress.progressStatus.textContent = '';
-      renderTimer();
-    }
     function renderProgress() {
       if (!loaded || root.querySelector('#view-progress').hidden) return;
       const signature = JSON.stringify(data.days);
@@ -394,318 +341,135 @@
       progress.render(data.days);
       renderedActivity = signature;
     }
-    async function refresh(force = true) {
-      if (!connected || actionPending) return;
-      if (!force && (refreshInFlight || Date.now() - lastRefresh < 30000)) return;
-      const revision = ++refreshRevision;
-      refreshInFlight = true;
-      if (!loaded) progress.progressStatus.textContent = '학습 기록을 불러오고 있어요.';
+    async function refresh(force = false) {
+      if (!connected || (!force && Date.now() - lastRefresh < 10000)) return;
+      const revision = ++dataRevision;
+      lastRefresh = Date.now();
+      if (!loaded) progress.progressStatus.textContent = '학습 내역을 불러오고 있어요.';
       try {
         const next = await request('/api/study');
-        if (refreshRevision === revision) apply(next);
+        if (dataRevision !== revision) return;
+        data = next;
+        loaded = true;
+        progress.progressStatus.textContent = '';
+        if (!editing) renderHistory();
+        renderProgress();
       } catch (error) {
-        if (refreshRevision !== revision) return;
+        if (dataRevision !== revision) return;
         progress.progressStatus.textContent = error.message;
-        sidebarStatus.textContent = error.message;
-      } finally {
-        if (refreshRevision === revision) refreshInFlight = false;
+        historyStatus.textContent = error.message;
       }
-    }
-    async function update(body) {
-      if (actionPending) return false;
-      actionPending = true;
-      refreshRevision++;
-      refreshInFlight = false;
-      sidebarStatus.textContent = '';
-      renderTimer();
-      try {
-        apply(await post('/api/study', body));
-        return true;
-      } catch (error) {
-        sidebarStatus.textContent = error.message;
-        if (body.action.endsWith('-timer')) timerError = error.message;
-        return false;
-      } finally { actionPending = false; renderTimer(); }
     }
     async function openThread(id) {
       const revision = ++openRevision;
-      sidebarStatus.textContent = '대화를 불러오고 있어요.';
+      historyStatus.textContent = '대화를 불러오고 있어요.';
       try {
         const thread = await request('/api/study?' + new URLSearchParams({thread: id}));
         if (revision !== openRevision) return;
         editing = null;
         chats[thread.mode].open(thread);
         root.querySelector('#tab-' + thread.mode).click();
-        root.dispatchEvent(new Event('linker:history-open'));
-        sidebarStatus.textContent = '';
-      } catch (error) { if (revision === openRevision) sidebarStatus.textContent = error.message; }
-    }
-    function editName(type, id, name) {
-      editing = {type, id, name};
-      renderHistory();
-      const input = history.querySelector('.rename-form input');
-      input?.focus();
-      input?.select();
-    }
-    function selectedRows() {
-      for (const row of history.querySelectorAll('[data-record-id]')) {
-        const selected = selectedRecords.has(row.dataset.recordId);
-        row.classList.toggle('is-selected', selected);
-        row.querySelector('.history-item').setAttribute('aria-pressed', String(selected));
+        historyStatus.textContent = '';
+      } catch (error) {
+        if (revision === openRevision) historyStatus.textContent = error.message;
       }
     }
-    function toggleRecordSelection(id) {
-      if (selectedRecords.has(id)) selectedRecords.delete(id);
-      else selectedRecords.add(id);
-      selectedRows();
-      sidebarStatus.textContent = selectedRecords.size ? selectedRecords.size + '개 선택됨' : '';
-    }
-    function closeActions(restoreFocus = false) {
-      clearTimeout(menuCloseTimer);
-      actionsMenu.hidden = true;
-      menuTrigger?.setAttribute('aria-expanded', 'false');
-      if (restoreFocus) menuTrigger?.focus();
-      menuTrigger = null;
-    }
-    function scheduleClose() {
-      clearTimeout(menuCloseTimer);
-      menuCloseTimer = setTimeout(() => {
-        if (!actionsMenu.matches(':hover, :focus-within') && !menuTrigger?.matches(':hover')) closeActions();
-      }, 240);
-    }
-    actionsMenu.addEventListener('pointerenter', () => clearTimeout(menuCloseTimer));
-    actionsMenu.addEventListener('pointerleave', scheduleClose);
-    document.addEventListener('pointerdown', event => {
-      if (!actionsMenu.contains(event.target) && !menuTrigger?.contains(event.target)) closeActions();
-    });
-    root.addEventListener('keydown', event => {
-      if (event.key !== 'Escape' || actionsMenu.hidden) return;
-      event.stopPropagation();
-      closeActions(true);
-    }, true);
-    history.addEventListener('scroll', () => closeActions());
-    window.addEventListener('resize', () => closeActions());
-    function showActions(trigger, {record, folder, multiple = false, point, focus = false}) {
-      closeActions();
-      actionsMenu.replaceChildren();
-      const ids = record ? (multiple && selectedRecords.has(record.id) ? [...selectedRecords] : [record.id]) : [];
-      const add = (label, run) => {
-        const action = button(label, 'history-action');
-        action.addEventListener('click', run);
-        actionsMenu.append(action);
-      };
-      const rename = folder ?? (ids.length === 1 ? record : null);
-      if (rename) add('이름 수정', () => editName(folder ? 'folder' : 'thread', rename.id, folder ? rename.name : rename.title));
-      if (record) {
-        if (ids.length > 1) actionsMenu.prepend(element('p', 'history-action-count', ids.length + '개 선택됨'));
-        if (data.folders.length) {
-          add('폴더로 분류', () => {
-            const select = element('select', 'history-action-select');
-            select.setAttribute('aria-label', '이동할 폴더');
-            for (const folder of data.folders) select.add(new Option(folder.name, folder.id));
-            const move = button('이동', 'history-action');
-            move.addEventListener('click', () => changeRecords(ids, 'move-threads', select.value));
-            actionsMenu.replaceChildren(select, move);
-            positionActions(point, trigger);
-            select.focus();
-          });
-        }
-        if (data.threads.some(item => item.folderId && ids.includes(item.id))) {
-          add('폴더에서 제거', () => changeRecords(ids, 'move-threads', null));
-        }
-        add('삭제', () => {
-          const prompt = ids.length === 1 ? '이 기록을 삭제할까요?' : `선택한 기록 ${ids.length}개를 삭제할까요?`;
-          if (window.confirm(prompt + ' 삭제한 기록은 복구할 수 없습니다.')) changeRecords(ids, 'delete-threads');
-        });
-      }
-      actionsMenu.hidden = false;
-      menuTrigger = trigger;
-      trigger.setAttribute('aria-expanded', 'true');
-      positionActions(point, trigger);
-      if (focus) actionsMenu.querySelector('button')?.focus();
-    }
-    function positionActions(point, trigger) {
-      const anchor = trigger.getBoundingClientRect();
-      const {width, height} = actionsMenu.getBoundingClientRect();
-      const x = point?.x ?? anchor.right - width;
-      const y = point?.y ?? (anchor.bottom + height > window.innerHeight ? anchor.top - height : anchor.bottom);
-      actionsMenu.style.left = Math.max(6, Math.min(x, window.innerWidth - width - 6)) + 'px';
-      actionsMenu.style.top = Math.max(6, Math.min(y, window.innerHeight - height - 6)) + 'px';
-    }
-    function actionTrigger(label, target) {
-      const trigger = button('⋯', 'rename-button history-rename history-more');
-      trigger.setAttribute('aria-label', label + ' 더보기');
-      trigger.setAttribute('aria-expanded', 'false');
-      trigger.addEventListener('pointerenter', event => {
-        if (event.pointerType === 'mouse') showActions(trigger, target);
-      });
-      trigger.addEventListener('pointerleave', scheduleClose);
-      trigger.addEventListener('click', () => showActions(trigger, {...target, focus: true}));
-      return trigger;
-    }
-    async function changeRecords(ids, action, folderId) {
-      closeActions();
-      if (!await update({action, ids, folderId})) return;
-      if (action === 'delete-threads') {
-        for (const chat of Object.values(chats)) if (ids.includes(chat.getId())) chat.open();
-        openRevision++;
-      }
-      selectedRecords.clear();
-      renderHistory();
-      sidebarStatus.textContent = action === 'delete-threads' ? '기록을 삭제했습니다.' :
-        folderId ? '기록을 폴더로 옮겼습니다.' : '기록을 최근으로 옮겼습니다.';
-    }
-    function editor() {
-      const {type, id, name} = editing;
+    function renameForm(record) {
       const form = element('form', 'rename-form');
       form.method = 'post';
       const input = element('input');
-      input.value = name;
+      input.value = record.title;
       input.required = true;
-      input.maxLength = type === 'folder' ? 24 : 120;
-      input.setAttribute('aria-label', '새 이름');
+      input.maxLength = 120;
+      input.setAttribute('aria-label', '대화 제목');
       const save = button('저장');
       save.type = 'submit';
       const cancel = button('취소');
       cancel.addEventListener('click', () => { editing = null; renderHistory(); });
       form.addEventListener('submit', async event => {
         event.preventDefault();
-        const value = input.value.trim();
-        if (!value) { sidebarStatus.textContent = '이름을 입력해 주세요.'; return; }
-        if (await update({action: 'rename-' + type, id, name: value})) { editing = null; renderHistory(); }
+        const name = input.value.trim();
+        if (!name || save.disabled) return;
+        save.disabled = cancel.disabled = true;
+        try {
+          data = await post('/api/study', {action: 'rename-thread', id: record.id, name});
+          dataRevision++;
+          if (editing === record.id) { editing = null; renderHistory(); }
+        } catch (error) { historyStatus.textContent = error.message; }
+        finally { save.disabled = cancel.disabled = false; }
       });
       form.append(input, save, cancel);
       return form;
     }
     function renderHistory() {
-      closeActions();
-      const selected = selectedId();
-      const scroll = history.scrollTop;
-      for (const item of history.querySelectorAll('details:not([data-filtered])')) {
-        folderOpen.set(item.dataset.folder, item.open);
-      }
-      history.replaceChildren();
-      const current = data.threads.find(thread => thread.id === selected);
-      const folders = [...data.folders, {id: null, name: '최근'}];
-      const query = historySearch.value.trim().normalize('NFKC').toLocaleLowerCase('ko-KR');
-      const grouped = new Map();
-      for (const thread of data.threads) {
-        if (!grouped.has(thread.folderId)) grouped.set(thread.folderId, []);
-        grouped.get(thread.folderId).push(thread);
-      }
-      for (const folder of folders) {
-        const entries = grouped.get(folder.id) ?? [];
-        const matches = value => value.normalize('NFKC').toLocaleLowerCase('ko-KR').includes(query);
-        const folderMatches = matches(folder.name);
-        const records = folderMatches ? entries : entries.filter(thread => matches(thread.title));
-        if (!folderMatches && !records.length) continue;
-        const group = element('div', folder.id ? 'folder-group has-actions' : 'folder-group');
-        const details = element('details', 'folder');
-        details.dataset.folder = folder.id ?? '';
-        if (query) details.dataset.filtered = '';
-        details.open = Boolean(query) || (folderOpen.get(details.dataset.folder) ?? true);
-        const title = element('summary');
-        const folderLabel = element('span', 'folder-name', folder.name);
-        folderLabel.title = folder.name;
-        title.append(folderLabel);
-        details.append(title);
-        group.append(details);
-        if (folder.id) {
-          const actions = element('div', 'folder-actions');
-          const create = button('', 'folder-new-chat');
-          const plus = element('i');
-          plus.dataset.lucide = 'plus';
-          plus.setAttribute('aria-hidden', 'true');
-          create.append(plus);
-          create.title = '새 대화';
-          create.setAttribute('aria-label', folder.name + ' 폴더에서 새 대화');
-          create.addEventListener('click', () => startInFolder(folder));
-          actions.append(create, actionTrigger(folder.name, {folder}));
-          group.prepend(actions);
-        }
-        if (editing?.id === folder.id) { details.open = true; details.append(editor()); }
-        for (const record of records) {
-          const row = element('div', 'history-row');
-          row.dataset.recordId = record.id;
-          const link = button('', 'history-item');
-          link.title = record.title;
-          link.setAttribute('aria-current', String(selected === record.id));
-          link.append(element('span', '', record.title), element('small', '', record.mode === 'think' ? '사고 모드' : '풀이 모드'));
-          const more = actionTrigger(record.title, {record});
-          link.addEventListener('click', event => {
-            if (event.ctrlKey || event.metaKey) { toggleRecordSelection(record.id); return; }
-            selectedRecords.clear();
-            selectedRows();
-            openThread(record.id);
-          });
-          row.addEventListener('contextmenu', event => {
-            event.preventDefault();
-            if (!selectedRecords.has(record.id)) {
-              selectedRecords.clear();
-              selectedRows();
-              sidebarStatus.textContent = '';
-            }
-            const point = event.clientX || event.clientY ? {x: event.clientX, y: event.clientY} : undefined;
-            showActions(more, {record, multiple: true, point, focus: true});
-          });
-          row.append(link, more);
-          details.append(row);
-          if (editing?.id === record.id) { details.open = true; details.append(editor()); }
-        }
-        if (!records.length) details.append(element('p', 'folder-empty', loaded ? '기록 없음' : '불러오는 중'));
-        history.append(group);
-      }
-      if (query && !history.childElementCount) history.append(element('p', 'folder-empty', '일치하는 기록이 없습니다.'));
-      history.scrollTop = scroll;
-      selectedRows();
-      classification.replaceChildren();
-      classification.disabled = !current;
-      if (!current) classification.append(new Option('기록을 선택하세요'));
-      else for (const folder of folders) classification.append(new Option(folder.name, folder.id ?? '', false, current.folderId === folder.id));
-      addFolder.disabled = !loaded;
+      const query = search.value.trim().normalize('NFKC').toLowerCase();
+      const records = data.threads.filter(record => record.title.normalize('NFKC').toLowerCase().includes(query));
+      historyStatus.textContent = records.length ? '' : !loaded ? '학습 내역을 불러오고 있어요.' :
+        query ? '일치하는 대화가 없습니다.' : '저장된 대화가 없습니다.';
+      history.replaceChildren(...records.map(record => {
+        const row = element('li', 'study-history-row');
+        const open = button('', 'study-history-open');
+        const label = record.mode === 'think' ? '심층해석' : '간단해설';
+        const date = record.updatedAt ? ' · ' + timeLabel.format(new Date(record.updatedAt)) : '';
+        open.append(element('strong', '', record.title), element('small', '', label + date));
+        open.addEventListener('click', () => openThread(record.id));
+        const rename = button('수정', 'account-secondary');
+        rename.setAttribute('aria-label', record.title + ' 제목 수정');
+        rename.addEventListener('click', () => { editing = record.id; renderHistory(); history.querySelector('.rename-form input')?.focus(); });
+        row.append(open, rename);
+        if (editing === record.id) row.append(renameForm(record));
+        return row;
+      }));
     }
-    function toggleFolder(show) {
-      folderForm.hidden = !show;
-      addFolder.setAttribute('aria-expanded', String(show));
-      if (show) folderName.focus();
-      else { folderForm.reset(); addFolder.focus(); }
+    function resumeTime() {
+      if (connected && !document.hidden && visibleSince === undefined) visibleSince = performance.now();
+    }
+    async function flushTime(pause = false) {
+      if (visibleSince === undefined) return;
+      const now = performance.now();
+      const elapsedMs = Math.min(30000, Math.max(0, Math.round(now - visibleSince)));
+      if (pause) visibleSince = undefined;
+      else visibleSince = now;
+      if (!elapsedMs) return;
+      visibleMs += elapsedMs;
+      try {
+        await post('/api/study', {action: 'record-time', elapsedMs}, {
+          keepalive: true, signal: AbortSignal.timeout(4000)
+        });
+        timerStatus.textContent = '자동 기록 중';
+        if (!pause && !root.querySelector('#view-progress').hidden) void refresh(true);
+      } catch {
+        timerStatus.textContent = '학습시간 연결 확인 필요';
+      }
     }
     function renderTimer() {
-      const timer = data.timer;
-      timerButton.disabled = !loaded || actionPending;
-      timerButton.setAttribute('aria-pressed', String(Boolean(timer)));
-      timerButton.querySelector('span').textContent = timer ? '학습 종료' : '학습 시작';
-      timerStatus.textContent = timerError ?? (timer ? '측정 중' : '학습 시간');
-      timerReadout.textContent = timer ? clock(Math.max(0, Math.floor((Date.now() - Date.parse(timer.startedAt)) / 1000))) : '00:00:00';
+      const elapsed = visibleSince === undefined ? 0 : Math.min(30000, performance.now() - visibleSince);
+      timerReadout.textContent = clock(Math.floor((visibleMs + elapsed) / 1000));
     }
-    classification.addEventListener('change', async () => {
-      await update({action: 'move-thread', id: selectedId(), folderId: classification.value || null});
-      renderHistory();
-    });
-    addFolder.addEventListener('click', () => toggleFolder(folderForm.hidden));
-    root.querySelector('#cancel-folder').addEventListener('click', () => toggleFolder(false));
-    folderForm.addEventListener('submit', async event => {
-      event.preventDefault();
-      if (await update({action: 'create-folder', name: folderName.value})) toggleFolder(false);
-    });
-    timerButton.addEventListener('click', () => {
-      timerError = null;
-      const active = data.timer;
-      update({action: active ? 'stop-timer' : 'start-timer', id: active?.id ?? crypto.randomUUID()});
-    });
+    search.addEventListener('input', () => { editing = null; renderHistory(); });
     for (const node of root.querySelectorAll('[data-open]')) node.addEventListener('click', () => {
       openRevision++;
-      renderHistory();
-      if (node.dataset.open === 'progress') { renderProgress(); refresh(false); }
+      if (node.dataset.open === 'history') { renderHistory(); void refresh(true); }
+      if (node.dataset.open === 'progress') { renderProgress(); void flushTime().then(() => refresh()); }
     });
-    root.querySelector('#sidebar-toggle').addEventListener('click', () => refresh(false));
-    window.addEventListener('focus', () => { renderProgress(); refresh(false); });
-    setInterval(() => {
-      if (data.timer) renderTimer();
-    }, 1000);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) void flushTime(true);
+      else { resumeTime(); void refresh(); }
+    });
+    window.addEventListener('pagehide', () => void flushTime(true));
+    window.addEventListener('focus', resumeTime);
+    setInterval(renderTimer, 1000);
+    setInterval(() => { if (!document.hidden) void flushTime(); }, 15000);
     setInterval(renderProgress, 60000);
-    renderTimer();
     renderHistory();
-    return {connect(gpt) { connected = true; Object.values(chats).forEach(chat => chat.enable(gpt)); refresh(); }};
+    return {
+      flush: () => flushTime(),
+      connect(gpt) {
+        connected = true;
+        Object.values(chats).forEach(chat => chat.enable(gpt));
+        resumeTime();
+        void refresh();
+      }
+    };
   };
 })();
