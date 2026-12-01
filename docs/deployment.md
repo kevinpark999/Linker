@@ -11,13 +11,13 @@ GitHub `kevinpark999/Linker`, Vercel Hobby `linker`, Supabase Free 프로젝트�
    - `DATABASE_URL`에는 Supabase Connect 화면의 Session pooler PostgreSQL 연결 문자열을 넣습니다. DB 비밀번호에 특수 문자가 있으면 URL 인코딩합니다. TLS 인증서 검증을 끄지 마세요.
    - `BETTER_AUTH_URL`은 `https://linker-blush-one.vercel.app`입니다. `BETTER_AUTH_SECRET`은 비밀번호 관리 도구 등으로 생성한 32자 이상의 무작위 값입니다.
    - 각 개발자 콘솔의 client ID·secret을 각각 `GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`, `KAKAO_CLIENT_ID`·`KAKAO_CLIENT_SECRET`, `NAVER_CLIENT_ID`·`NAVER_CLIENT_SECRET`에 넣습니다. 카카오·네이버는 이메일 제공 동의 항목을 사용할 수 있어야 합니다.
-   - `OPENAI_API_KEY`에는 선불 크레딧을 충전한 OpenAI API 계정의 프로젝트 키를 넣습니다. GPT를 이용할 계정의 검증된 이메일을 쉼표로 구분해 `GPT_ALLOWED_EMAILS`에 등록합니다. 이 목록은 접근 권한을 정합니다. 앱에서 일일 요청 횟수는 제한하지 않습니다. 기본 모델은 `gpt-5-mini`이며 `OPENAI_MODEL`로 변경할 수 있습니다.
+   - `OPENAI_API_KEY`에는 선불 크레딧을 충전한 OpenAI API 계정의 프로젝트 키를 넣습니다. 학습 프로필을 저장한 모든 로그인 사용자가 GPT를 이용할 수 있습니다. 앱에서 일일 요청 횟수는 제한하지 않습니다. 기본 모델은 `gpt-5-mini`이며 `OPENAI_MODEL`로 변경할 수 있습니다.
    - `NEIS_API_KEY`는 기본 검색의 호출 한도나 데이터 범위를 확대할 때 등록할 수 있습니다.
 3. 제공자 콘솔에 다음 콜백을 각각 등록합니다.
    - Google `https://linker-blush-one.vercel.app/api/auth/callback/google`
    - 카카오 `https://linker-blush-one.vercel.app/api/auth/callback/kakao`
    - 네이버 `https://linker-blush-one.vercel.app/api/auth/callback/naver`
-4. Vercel에서 다시 배포한 다음, 각 로그인 방식으로 가입 → 학교 검색 → 프로필 저장 → 로그아웃 → 재로그인을 확인합니다. 허용 목록에 있는 계정으로 두 학습 모드에 텍스트를 보내 응답을 확인합니다.
+4. Vercel에서 다시 배포한 다음, 각 로그인 방식으로 가입 → 학교 검색 → 프로필 저장 → 로그아웃 → 재로그인을 확인합니다. 가입한 계정으로 두 학습 모드에 텍스트를 보내 응답을 확인합니다.
 
 운영 테스트에서 미성년 학습자나 실제 개인정보를 받기 전에 가입 동의, 보관 기간, 삭제 방법, AI 처리 고지를 준비합니다. 첨부는 별도 기능입니다.
 

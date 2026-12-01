@@ -58,7 +58,7 @@
       const defaultNote = '문제를 글로 입력하세요. 첨부 연결은 준비 중입니다.';
       function update() {
         send.disabled = !gptEnabled || Boolean(pending);
-        note.textContent = gptEnabled ? defaultNote : '이 계정에는 GPT 이용이 아직 열려 있지 않습니다.';
+        note.textContent = gptEnabled ? defaultNote : 'GPT 연결을 준비 중입니다.';
       }
       statusUpdates.push(update);
       update();

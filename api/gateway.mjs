@@ -26,12 +26,6 @@ async function readBody(req, maxBytes) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
-function gptAllowed(session) {
-  const allowed = (process.env.GPT_ALLOWED_EMAILS || '').toLowerCase().split(',').map(s => s.trim());
-  return Boolean(process.env.OPENAI_API_KEY && session.user.emailVerified &&
-    allowed.includes(session.user.email.toLowerCase()));
-}
-
 export default async function handler(req, res) {
   const url = new URL(req.url, 'http://localhost');
   // Vercel's explicit rewrite covers nested OAuth callback paths as well.
@@ -77,11 +71,13 @@ export default async function handler(req, res) {
       return json(res, 200, { schools });
     }
     const db = database();
+    const gptConfigured = Boolean(process.env.OPENAI_API_KEY?.trim());
     if (route === '/api/profile' && get) {
       const result = await db.query(`select
         (select data from public.learning_profiles where user_id = $1) as profile,
         (select "providerId" from public.account where "userId" = $1 order by "createdAt" limit 1) as provider`, [userId]);
-      return json(res, 200, { ...result.rows[0], gptEnabled: gptAllowed(session) });
+      const account = result.rows[0];
+      return json(res, 200, { ...account, gptEnabled: gptConfigured && Boolean(account.profile) });
     }
     let body;
     try { body = await readBody(req, route === '/api/chat' ? 100000 : 5000); } catch { body = null; }
@@ -91,11 +87,13 @@ export default async function handler(req, res) {
       if (!profile) return json(res, 400, { error: '학습 프로필 항목을 확인해 주세요.' });
       await db.query(`insert into public.learning_profiles (user_id, data) values ($1, $2)
         on conflict (user_id) do update set data = excluded.data, updated_at = now()`, [userId, profile]);
-      return json(res, 200, { profile, gptEnabled: gptAllowed(session) });
+      return json(res, 200, { profile, gptEnabled: gptConfigured });
     }
-    if (!gptAllowed(session)) return json(res, 403, { error: '이 계정에는 GPT 이용이 아직 열려 있지 않습니다.' });
+    if (!gptConfigured) return json(res, 503, { error: 'GPT 연결을 준비 중입니다.' });
     const input = chatInput(body);
     if (!input) return json(res, 400, { error: '대화가 너무 길거나 입력 형식이 맞지 않습니다. 새 질문을 시작해 주세요.' });
+    const profile = await db.query('select 1 from public.learning_profiles where user_id = $1', [userId]);
+    if (!profile.rowCount) return json(res, 403, { error: '학습 프로필을 먼저 설정해 주세요.' });
     return json(res, 200, { answer: await askGPT(input) });
   } catch (error) {
     // Log only a machine-readable code, never connection strings or raw errors.
