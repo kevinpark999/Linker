@@ -1,5 +1,6 @@
 import { betterAuth } from 'better-auth';
 import { Pool } from 'pg';
+import supabaseCA from './supabase-ca.mjs';
 
 export const providers = { google: 'GOOGLE', kakao: 'KAKAO', naver: 'NAVER' };
 
@@ -17,10 +18,17 @@ let pool;
 export function database() {
   if (!pool) {
     const connection = new URL(process.env.DATABASE_URL);
-    if (process.env.BETTER_AUTH_URL.startsWith('https://')) {
+    let ssl;
+    if (/(^|\.)pooler\.supabase\.com$|\.supabase\.co$/.test(connection.hostname)) {
+      // pg treats TLS parameters in the URL as overriding the explicit options.
+      for (const option of ['ssl', 'sslmode', 'sslcert', 'sslkey', 'sslrootcert']) {
+        connection.searchParams.delete(option);
+      }
+      ssl = { ca: supabaseCA, rejectUnauthorized: true };
+    } else if (process.env.BETTER_AUTH_URL.startsWith('https://')) {
       connection.searchParams.set('sslmode', 'verify-full');
     }
-    pool = new Pool({ connectionString: connection.href, max: 2, connectionTimeoutMillis: 4000 });
+    pool = new Pool({ connectionString: connection.href, ssl, max: 2, connectionTimeoutMillis: 4000 });
     pool.on('error', error => console.error('Linker database idle connection', error?.code ?? error?.name));
   }
   return pool;
