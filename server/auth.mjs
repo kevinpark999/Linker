@@ -15,7 +15,14 @@ export function availableProviders() {
 
 let pool;
 export function database() {
-  pool ??= new Pool({ connectionString: process.env.DATABASE_URL, max: 2, connectionTimeoutMillis: 4000 });
+  if (!pool) {
+    const connection = new URL(process.env.DATABASE_URL);
+    if (process.env.BETTER_AUTH_URL.startsWith('https://')) {
+      connection.searchParams.set('sslmode', 'verify-full');
+    }
+    pool = new Pool({ connectionString: connection.href, max: 2, connectionTimeoutMillis: 4000 });
+    pool.on('error', error => console.error('Linker database idle connection', error?.code ?? error?.name));
+  }
   return pool;
 }
 
