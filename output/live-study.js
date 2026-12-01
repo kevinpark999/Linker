@@ -48,7 +48,16 @@
       note.textContent = message ?? (enabled ? defaultNote : 'GPT 연결을 준비 중입니다.');
     }
     function message(role, text) {
-      const node = element('p', 'live-message ' + role, text);
+      const node = element('p', 'live-message ' + role);
+      let cursor = 0;
+      for (const match of text.matchAll(/https:\/\/[^\s<>()[\]]+/g)) {
+        node.append(document.createTextNode(text.slice(cursor, match.index)));
+        const link = element('a', '', match[0]);
+        link.href = match[0]; link.target = '_blank'; link.rel = 'noopener noreferrer';
+        link.style.color = 'inherit'; link.style.textDecoration = 'underline';
+        node.append(link); cursor = match.index + match[0].length;
+      }
+      node.append(document.createTextNode(text.slice(cursor)));
       transcript.append(node);
       transcript.hidden = false;
       empty.hidden = true;
