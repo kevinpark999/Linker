@@ -151,7 +151,7 @@
   const live = document.body.hasAttribute('data-live-app');
   const client = window.linkerClient;
   const loginStatus = login.querySelector('.account-footnote');
-  if (live) loginStatus.before(root.querySelector('#email-account-template').content.cloneNode(true));
+  if (live) loginStatus.before(document.querySelector('#email-account-template').content.cloneNode(true));
   loginStatus.setAttribute('role', 'status');
   let saving = false;
   const profiles = new Map();
