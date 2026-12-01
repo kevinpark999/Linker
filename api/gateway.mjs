@@ -96,8 +96,6 @@ export default async function handler(req, res) {
     if (!gptAllowed(session)) return json(res, 403, { error: '이 계정에는 GPT 이용이 아직 열려 있지 않습니다.' });
     const input = chatInput(body);
     if (!input) return json(res, 400, { error: '대화가 너무 길거나 입력 형식이 맞지 않습니다. 새 질문을 시작해 주세요.' });
-    const result = await db.query('select public.claim_gpt_request($1) as allowed', [userId]);
-    if (!result.rows[0]?.allowed) return json(res, 429, { error: '오늘의 GPT 이용 한도에 도달했습니다.' });
     return json(res, 200, { answer: await askGPT(input) });
   } catch (error) {
     console.error('Linker API failure', route.startsWith('/api/auth/') ? 'auth' : route, error?.name);

@@ -11,7 +11,7 @@ GitHub `kevinpark999/Linker`, Vercel Hobby `linker`, Supabase Free 프로젝트�
    - `DATABASE_URL`에는 Supabase Connect 화면의 Session pooler PostgreSQL 연결 문자열을 넣습니다. DB 비밀번호에 특수 문자가 있으면 URL 인코딩합니다. TLS 인증서 검증을 끄지 마세요.
    - `BETTER_AUTH_URL`은 `https://linker-blush-one.vercel.app`입니다. `BETTER_AUTH_SECRET`은 비밀번호 관리 도구 등으로 생성한 32자 이상의 무작위 값입니다.
    - 각 개발자 콘솔의 client ID·secret을 각각 `GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`, `KAKAO_CLIENT_ID`·`KAKAO_CLIENT_SECRET`, `NAVER_CLIENT_ID`·`NAVER_CLIENT_SECRET`에 넣습니다. 카카오·네이버는 이메일 제공 동의 항목을 사용할 수 있어야 합니다.
-   - `OPENAI_API_KEY`에는 결제가 설정된 OpenAI API 프로젝트 키를 넣습니다. 테스트 계정의 검증된 이메일을 쉼표로 구분해 `GPT_ALLOWED_EMAILS`에 등록합니다. 기본 모델은 `gpt-5-mini`이며 `OPENAI_MODEL`로 변경할 수 있습니다. 요청은 한국 시간 기준 계정당 15회, 전체 50회/일로 제한합니다.
+   - `OPENAI_API_KEY`에는 선불 크레딧을 충전한 OpenAI API 계정의 프로젝트 키를 넣습니다. GPT를 이용할 계정의 검증된 이메일을 쉼표로 구분해 `GPT_ALLOWED_EMAILS`에 등록합니다. 이 목록은 접근 권한을 정합니다. 앱에서 일일 요청 횟수는 제한하지 않습니다. 기본 모델은 `gpt-5-mini`이며 `OPENAI_MODEL`로 변경할 수 있습니다.
    - `NEIS_API_KEY`는 기본 검색의 호출 한도나 데이터 범위를 확대할 때 등록할 수 있습니다.
 3. 제공자 콘솔에 다음 콜백을 각각 등록합니다.
    - Google `https://linker-blush-one.vercel.app/api/auth/callback/google`
