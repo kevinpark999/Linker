@@ -1,8 +1,24 @@
+import { createHash } from 'node:crypto';
 import { betterAuth } from 'better-auth';
+import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { Pool } from 'pg';
 import supabaseCA from './supabase-ca.mjs';
 
 export const providers = { google: 'GOOGLE', kakao: 'KAKAO', naver: 'NAVER' };
+
+const socialAccountDomain = '@oauth.linker.invalid';
+
+function portalIdentity(provider, subject, name) {
+  if (!subject || !['string', 'number'].includes(typeof subject)) throw new Error('Portal account ID missing');
+  // Better Auth requires a unique email column. This internal value has no mailbox.
+  const digest = createHash('sha256').update(String(subject)).digest('hex').slice(0, 48);
+  return { name, email: `${provider}-${digest}${socialAccountDomain}`, emailVerified: false, image: null };
+}
+
+const portalOptions = {
+  kakao: { disableDefaultScope: true, mapProfileToUser: profile => portalIdentity('kakao', profile.id, '카카오 회원') },
+  naver: { disableDefaultScope: true, mapProfileToUser: profile => portalIdentity('naver', profile.response?.id, '네이버 회원') }
+};
 
 export function authReady() {
   return Boolean(process.env.DATABASE_URL && process.env.BETTER_AUTH_URL &&
@@ -57,9 +73,18 @@ export function auth() {
     secret: process.env.BETTER_AUTH_SECRET,
     database: database(),
     socialProviders: Object.fromEntries(availableProviders().map(id => [id, {
+      ...portalOptions[id],
       clientId: process.env[providers[id] + '_CLIENT_ID'],
       clientSecret: process.env[providers[id] + '_CLIENT_SECRET']
     }])),
+    hooks: {
+      before: createAuthMiddleware(async ctx => {
+        const email = ctx.body?.email;
+        if (ctx.path === '/sign-up/email' && typeof email === 'string' && email.toLowerCase().endsWith(socialAccountDomain)) {
+          throw new APIError('BAD_REQUEST', { code: 'INVALID_EMAIL', message: 'Invalid email address' });
+        }
+      })
+    },
     emailAndPassword: {
       enabled: emailAuthReady(), requireEmailVerification: true, minPasswordLength: 12,
       resetPasswordTokenExpiresIn: 1800, revokeSessionsOnPasswordReset: true,
