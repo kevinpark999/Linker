@@ -34,7 +34,11 @@ function gptAllowed(session) {
 
 export default async function handler(req, res) {
   const url = new URL(req.url, 'http://localhost');
-  const route = url.pathname.replace(/\/$/, '');
+  // Vercel's explicit rewrite covers nested OAuth callback paths as well.
+  const forwardedRoute = url.searchParams.get('__linker_route');
+  url.searchParams.delete('__linker_route');
+  const route = url.pathname === '/api/gateway' && forwardedRoute
+    ? '/api/' + forwardedRoute : url.pathname.replace(/\/$/, '');
   res.setHeader('Cache-Control', 'no-store');
   try {
     if (route === '/api/status' && req.method === 'GET') {
@@ -46,6 +50,7 @@ export default async function handler(req, res) {
         req.method === 'GET' && /^callback\/(kakao|naver|google)$/.test(suffix);
       if (!valid) return json(res, 404, { error: '요청을 찾을 수 없습니다.' });
       if (!availableProviders().length) return json(res, 503, { error: '로그인 설정 중입니다.' });
+      req.url = route + url.search;
       return await toNodeHandler(auth())(req, res);
     }
     if (!new Set(['/api/profile', '/api/chat', '/api/schools']).has(route)) {

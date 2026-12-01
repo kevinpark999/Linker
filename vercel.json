@@ -4,6 +4,12 @@
   "buildCommand": "node scripts/check.cjs && node --test tests/deployment.test.cjs",
   "outputDirectory": "dist",
   "functions": { "api/*.mjs": { "maxDuration": 60 } },
+  "rewrites": [
+    { "source": "/api/:action(status|profile|schools|chat)", "destination": "/api/gateway?__linker_route=:action" },
+    { "source": "/api/auth/sign-in/social", "destination": "/api/gateway?__linker_route=auth/sign-in/social" },
+    { "source": "/api/auth/sign-out", "destination": "/api/gateway?__linker_route=auth/sign-out" },
+    { "source": "/api/auth/callback/:provider(google|kakao|naver)", "destination": "/api/gateway?__linker_route=auth/callback/:provider" }
+  ],
   "git": { "deploymentEnabled": true },
   "headers": [{
     "source": "/(.*)",
