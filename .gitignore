@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.vercel/
+.env
+.env.*
+!.env.example
+supabase/.temp/
+supabase/.branches/
+*.log
+output/app-preview.html
+deployment-url.txt
+# Local planning documents are not part of the public application repository.
+AGENTS.md
+콴다 조사 메모.md
