@@ -1,0 +1,117 @@
+import { askGPT, chatInput } from './services.mjs';
+
+const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
+export const isStudyId = value => typeof value === 'string' && uuid.test(value);
+const bad = error => ({ status: 400, body: { error } });
+const missing = { status: 404, body: { error: '학습 기록을 찾을 수 없습니다.' } };
+const changed = { status: 409, body: { error: '다른 화면에서 대화가 변경됐습니다. 학습 기록에서 다시 열어 주세요.' } };
+
+export async function studyOverview(db, userId) {
+  const [folders, threads, timer, activity] = await Promise.all([
+    db.query('select id, name from public.study_folders where user_id = $1 order by name, id', [userId]),
+    db.query(`select id, folder_id as "folderId", mode, title from public.study_threads
+      where user_id = $1 and turn_count > 0 order by updated_at desc, id`, [userId]),
+    db.query(`select id, started_at as "startedAt" from public.study_sessions
+      where user_id = $1 and ended_at is null`, [userId]),
+    db.query(`with intervals as (
+      select started_at at time zone 'Asia/Seoul' as start_local, ended_at at time zone 'Asia/Seoul' as end_local
+      from public.study_sessions where user_id = $1 and ended_at is not null
+    ), time_by_day as (
+      select day::date as date, floor(sum(extract(epoch from
+        least(end_local, day + interval '1 day') - greatest(start_local, day))))::integer as seconds
+      from intervals cross join lateral generate_series(date_trunc('day', start_local),
+        date_trunc('day', end_local - interval '1 microsecond'), interval '1 day') day
+      group by day
+    ), chats_by_day as (
+      select (turn.created_at at time zone 'Asia/Seoul')::date as date,
+        count(*) filter (where thread.mode = 'think')::integer as think,
+        count(*) filter (where thread.mode = 'solve')::integer as solve
+      from public.study_turns turn join public.study_threads thread on thread.id = turn.thread_id
+      where turn.user_id = $1 group by 1
+    )
+    select to_char(coalesce(t.date, c.date), 'YYYY-MM-DD') as date, coalesce(t.seconds, 0) as seconds,
+      coalesce(c.think, 0) as think, coalesce(c.solve, 0) as solve
+    from time_by_day t full join chats_by_day c on t.date = c.date order by date`, [userId])
+  ]);
+  return { folders: folders.rows, threads: threads.rows, timer: timer.rows[0] ?? null, days: activity.rows };
+}
+
+export async function studyThread(db, userId, id) {
+  if (!isStudyId(id)) return missing;
+  const { rows } = await db.query(`select t.id, t.mode, t.title,
+    (select coalesce(jsonb_agg(jsonb_build_object('question', s.question, 'answer', s.answer) order by s.position), '[]'::jsonb)
+     from public.study_turns s where s.user_id = t.user_id and s.thread_id = t.id) as turns
+    from public.study_threads t where t.user_id = $1 and t.id = $2 and t.turn_count > 0`, [userId, id]);
+  return rows.length ? { status: 200, body: rows[0] } : missing;
+}
+
+export async function updateStudy(db, userId, { action, id, name, folderId }) {
+  const value = typeof name === 'string' ? name.trim() : '';
+  let result;
+  try {
+    if (action === 'create-folder' && value && value.length <= 24) {
+      await db.query('insert into public.study_folders (user_id, name) values ($1, $2)', [userId, value]);
+    } else if (action === 'rename-folder' && isStudyId(id) && value && value.length <= 24) {
+      result = await db.query('update public.study_folders set name = $3 where user_id = $1 and id = $2', [userId, id, value]);
+    } else if (action === 'rename-thread' && isStudyId(id) && value && value.length <= 120) {
+      result = await db.query('update public.study_threads set title = $3 where user_id = $1 and id = $2 and turn_count > 0', [userId, id, value]);
+    } else if (action === 'move-thread' && isStudyId(id) && (folderId === null || isStudyId(folderId))) {
+      result = await db.query(`update public.study_threads set folder_id = $3
+        where user_id = $1 and id = $2 and turn_count > 0 and
+          ($3::uuid is null or exists (select 1 from public.study_folders where user_id = $1 and id = $3))`, [userId, id, folderId]);
+    } else if (action === 'start-timer' && isStudyId(id)) {
+      await db.query('insert into public.study_sessions (user_id, id) values ($1, $2) on conflict do nothing', [userId, id]);
+    } else if (action === 'stop-timer' && isStudyId(id)) {
+      await db.query('update public.study_sessions set ended_at = greatest(now(), started_at) where user_id = $1 and id = $2 and ended_at is null', [userId, id]);
+    } else {
+      return bad('학습 기록의 입력값을 확인해 주세요.');
+    }
+  } catch (error) {
+    if (error.code === '23505' && ['create-folder', 'rename-folder'].includes(action)) {
+      return { status: 409, body: { error: '같은 이름의 폴더가 있습니다.' } };
+    }
+    throw error;
+  }
+  if (result && !result.rowCount) return missing;
+  return { status: 200, body: await studyOverview(db, userId) };
+}
+
+export async function studyChat(db, userId, { id, requestId, mode, question, turnCount }) {
+  const content = typeof question === 'string' ? question.trim() : '';
+  if (!isStudyId(id) || !isStudyId(requestId) || !['think', 'solve'].includes(mode) ||
+      !Number.isSafeInteger(turnCount) || turnCount < 0 || turnCount > 2147483646 || !content || content.length > 4000) {
+    return bad('질문 입력을 확인해 주세요.');
+  }
+  if (turnCount === 0) {
+    const title = Array.from(content.replace(/\s+/g, ' ')).slice(0, 100).join('');
+    await db.query(`insert into public.study_threads (id, user_id, mode, title) values ($1, $2, $3, $4)
+      on conflict (id) do nothing`, [id, userId, mode, title]);
+  }
+  const thread = (await db.query(`select mode, turn_count from public.study_threads
+    where id = $1 and user_id = $2`, [id, userId])).rows[0];
+  if (!thread || thread.mode !== mode) return missing;
+  const previousResult = async () => (await db.query(`select position, question, answer from public.study_turns
+    where thread_id = $1 and user_id = $2 and request_id = $3`, [id, userId, requestId])).rows[0];
+  const repeated = await previousResult();
+  if (repeated) return repeated.question === content && repeated.position === turnCount + 1 ? { status: 200, body: repeated } : changed;
+  if (thread.turn_count !== turnCount) return changed;
+  const { rows } = await db.query(`select question, answer from public.study_turns
+    where user_id = $1 and thread_id = $2 and position <= $3
+      and (position = 1 or position > $3 - 7) order by position`, [userId, id, turnCount]);
+  const messages = rows.flatMap(row => [{ role: 'user', content: row.question }, { role: 'assistant', content: row.answer }]);
+  messages.push({ role: 'user', content });
+  while (messages.length > 3 && messages.reduce((sum, message) => sum + message.content.length, 0) > 24000) {
+    messages.splice(2, 2);
+  }
+  const input = chatInput({ mode, messages });
+  if (!input) return bad('대화 입력을 확인해 주세요.');
+  const answer = await askGPT(input);
+  const saved = await db.query(`with advanced as (
+    update public.study_threads set turn_count = turn_count + 1, updated_at = now()
+    where id = $1 and user_id = $2 and turn_count = $3 returning id, user_id, turn_count
+  ) insert into public.study_turns (thread_id, user_id, position, request_id, question, answer)
+    select id, user_id, turn_count, $4, $5, $6 from advanced returning position, question, answer`,
+  [id, userId, turnCount, requestId, content, answer]);
+  const turn = saved.rows[0] ?? await previousResult();
+  return turn && turn.question === content && turn.position === turnCount + 1 ? { status: 200, body: turn } : changed;
+}

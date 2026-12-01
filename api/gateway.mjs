@@ -1,6 +1,7 @@
 import { fromNodeHeaders, toNodeHandler } from 'better-auth/node';
 import { auth, database, availableProviders, authReady, emailAuthReady } from '../server/auth.mjs';
 import { validateProfile, searchSchools, chatInput, askGPT } from '../server/services.mjs';
+import { studyChat, studyOverview, studyThread, updateStudy } from '../server/study.mjs';
 
 const json = (res, status, body) => {
   res.statusCode = status;
@@ -59,7 +60,7 @@ export default async function handler(req, res) {
       req.url = route + url.search;
       return await toNodeHandler(auth())(req, res);
     }
-    if (!new Set(['/api/profile', '/api/chat', '/api/schools']).has(route)) {
+    if (!new Set(['/api/profile', '/api/chat', '/api/schools', '/api/study']).has(route)) {
       return json(res, 404, { error: '요청을 찾을 수 없습니다.' });
     }
     const get = req.method === 'GET';
@@ -84,6 +85,13 @@ export default async function handler(req, res) {
     }
     const db = database();
     const gptConfigured = Boolean(process.env.OPENAI_API_KEY?.trim());
+    if (route === '/api/study' && get) {
+      if (url.searchParams.has('thread')) {
+        const result = await studyThread(db, userId, url.searchParams.get('thread'));
+        return json(res, result.status, result.body);
+      }
+      return json(res, 200, await studyOverview(db, userId));
+    }
     if (route === '/api/profile' && get) {
       const result = await db.query(`select
         (select data from public.learning_profiles where user_id = $1) as profile,
@@ -94,6 +102,10 @@ export default async function handler(req, res) {
     let body;
     try { body = await readBody(req, route === '/api/chat' ? 100000 : 5000); } catch { body = null; }
     if (!body) return json(res, 400, { error: '입력 형식이나 길이를 확인해 주세요.' });
+    if (route === '/api/study') {
+      const result = await updateStudy(db, userId, body);
+      return json(res, result.status, result.body);
+    }
     if (route === '/api/profile') {
       const profile = validateProfile(body);
       if (!profile) return json(res, 400, { error: '학습 프로필 항목을 확인해 주세요.' });
@@ -102,10 +114,14 @@ export default async function handler(req, res) {
       return json(res, 200, { profile, gptEnabled: gptConfigured });
     }
     if (!gptConfigured) return json(res, 503, { error: 'GPT 연결을 준비 중입니다.' });
-    const input = chatInput(body);
-    if (!input) return json(res, 400, { error: '대화가 너무 길거나 입력 형식이 맞지 않습니다. 새 질문을 시작해 주세요.' });
     const profile = await db.query('select 1 from public.learning_profiles where user_id = $1', [userId]);
     if (!profile.rowCount) return json(res, 403, { error: '학습 프로필을 먼저 설정해 주세요.' });
+    if (Object.hasOwn(body, 'id')) {
+      const result = await studyChat(db, userId, body);
+      return json(res, result.status, result.body);
+    }
+    const input = chatInput(body);
+    if (!input) return json(res, 400, { error: '대화가 너무 길거나 입력 형식이 맞지 않습니다. 새 질문을 시작해 주세요.' });
     return json(res, 200, { answer: await askGPT(input) });
   } catch (error) {
     // Log only a machine-readable code, never connection strings or raw errors.

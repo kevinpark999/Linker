@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { render, root } = require('./render.cjs');
-const inputs = ['output/study-app.fragment.html', 'output/preview-shell.html', 'output/thinking-mode.html', 'output/thinking-mode.js', 'output/study-concepts.html'];
+const inputs = ['output/study-app.fragment.html', 'output/preview-shell.html', 'output/thinking-mode.html', 'output/thinking-mode.js', 'output/study-concepts.html', 'output/live-app.js', 'output/live-study.js'];
 for (const relative of inputs) {
   const source = fs.readFileSync(path.join(root, relative), 'utf8');
   if (/[A-Z]:[\\/](?:Users|Program Files)[\\/]/i.test(source)) throw new Error(`Local absolute path in ${relative}`);
