@@ -1,6 +1,6 @@
 (() => {
   const make = (tag, text) => { const node = document.createElement(tag); if (text) node.textContent = text; return node; };
-  window.linkerMaterial = function(view, post, {status, confirm, busy}) {
+  window.linkerMaterial = function(view, post, {status, confirm, busy, stage}) {
     const input = view.querySelector('.message');
     const composer = view.querySelector('.composer');
     const buttons = [...view.querySelectorAll('.attach')];
@@ -68,18 +68,28 @@
           const text = await selected.text();
           if (mine !== version) return;
           if (text.length > 3000) throw new Error('텍스트 파일 내용은 3000자 이내로 선택해 주세요.');
-          clear(); input.value = text; direct.checked = true; status('파일 내용을 확인하고 보내 주세요.'); return;
+          if (stage) {
+            showAttachment({file: selected, text, name: selected.name});
+          } else {
+            clear(); input.value = text; direct.checked = true; status('파일 내용을 확인하고 보내 주세요.');
+          }
+          return;
         }
         if (!['image/jpeg', 'image/png', 'image/webp'].includes(selected.type)) throw new Error('JPG·PNG·WebP 사진을 선택해 주세요.');
         const image = await uploadImage(selected);
         if (mine !== version) return;
-        attachment = {image, name: selected.name}; preview.replaceChildren();
-        const thumbnail = make('img'); thumbnail.src = image; thumbnail.alt = '첨부한 문제 사진';
-        const name = make('span', selected.name);
-        const remove = make('button', '첨부 삭제'); remove.type = 'button'; remove.addEventListener('click', clear);
-        preview.append(thumbnail, name, remove); preview.hidden = false; result.hidden = true;
-        status('사진을 첨부했어요. 보내기를 누르면 내용을 읽습니다.');
+        showAttachment({image, file: selected, name: selected.name});
       } catch (error) { if (mine === version) status(error.message); }
+    }
+    function showAttachment(item) {
+      attachment = item; preview.replaceChildren();
+      if (item.image) {
+        const thumbnail = make('img'); thumbnail.src = item.image; thumbnail.alt = '첨부한 문제 사진';
+        preview.append(thumbnail);
+      }
+      const remove = make('button', '첨부 삭제'); remove.type = 'button'; remove.addEventListener('click', clear);
+      preview.append(make('span', item.name), remove); preview.hidden = false; result.hidden = true;
+      status('자료를 첨부했어요. 보내기를 눌러 주세요.');
     }
     for (const node of [library, lens, files]) node.addEventListener('change', () => { const selected = node.files[0]; node.value = ''; select(selected); });
     composer.addEventListener('paste', event => {
@@ -90,25 +100,41 @@
       hasImage: () => Boolean(attachment),
       enable(value) { enabled = value; },
       reset() { version++; clear(); close(); result.hidden = true; result.replaceChildren(); direct.checked = false; bypass = false; setActive(false); },
-      async prepare(question, first) {
+      async prepare(question, first, signal) {
         if (active) return null;
         if (!enabled) { status('로그인과 GPT 연결 후 자료를 읽고 문제를 찾을 수 있어요.'); return null; }
         if (bypass) { bypass = false; return question; }
         const mine = version;
         if (attachment) {
+          if (first && stage) {
+            const item = attachment;
+            clear();
+            stage({description: question, file: item.file, image: Boolean(item.image),
+              read: item.image ? options => post('/api/material', {image: item.image}, options).then(result => result.text) : async () => item.text});
+            return null;
+          }
+          if (!attachment.image) {
+            const content = [question, attachment.text].filter(Boolean).join('\n\n');
+            if (content.length > 4000) { status('파일과 입력 내용이 너무 깁니다.'); return null; }
+            clear(); return content;
+          }
           setActive(true); status('사진의 조건과 수식을 읽고 있어요.');
           try {
-            const {text} = await post('/api/material', {image: attachment.image});
+            const {text} = await post('/api/material', {image: attachment.image}, {signal});
             if (mine !== version) return null;
             const combined = [question, '[사진에서 읽은 내용 · 기호와 조건을 확인해 주세요]', text].filter(Boolean).join('\n\n');
             if (combined.length > 4000) throw new Error('사진 내용과 설명이 너무 깁니다. 한 문제씩 나눠 주세요.');
+            if (stage) { clear(); return combined; }
             input.value = combined; clear(); direct.checked = true;
             status('읽은 내용을 입력란에 옮겼어요. 잘못 읽은 기호를 수정한 뒤 다시 보내 주세요.'); input.focus();
           } catch (error) { if (mine === version) status(error.message); }
           finally { if (mine === version) setActive(false); }
           return null;
         }
-        if (!first || direct.checked) return question;
+        if (!first || direct.checked) {
+          result.hidden = true;
+          return question;
+        }
         setActive(true); status('설명에 해당하는 문제를 찾고 있어요.'); result.hidden = true;
         try {
           const found = await post('/api/problem-search', {description: question});
@@ -117,18 +143,22 @@
           if (!found.found) {
             result.append(make('p', found.message)); status('문제를 찾지 못했어요. 설명을 보완하거나 사진을 첨부해 주세요.'); return null;
           }
-          result.append(make('h3', '찾은 문제가 맞는지 확인해 주세요.'), make('p', found.problem));
+          const problemText = make('p');
+          window.linkerMathText(problemText, found.problem);
+          result.append(make('h3', '찾은 문제가 맞는지 확인해 주세요.'), problemText);
           const sources = make('div'); sources.className = 'material-sources';
           for (const source of found.sources) {
             const link = make('a', source.title); link.href = source.url; link.target = '_blank'; link.rel = 'noopener noreferrer'; sources.append(link);
           }
-          const start = make('button', '이 문제로 시작'); start.type = 'button';
+          const start = make('button', stage ? '이 문제가 맞아요' : '이 문제로 시작'); start.type = 'button';
           start.addEventListener('click', () => {
             if (active) return;
-            result.hidden = true; bypass = true;
-            confirm('[검색으로 찾은 문제]\n' + found.problem + '\n\n출처: ' + found.sources[0].url);
+            result.hidden = true;
+            const problem = found.problem + '\n\n출처: ' + found.sources[0].url;
+            if (stage) stage({description: problem});
+            else { bypass = true; confirm('[검색으로 찾은 문제]\n' + problem); }
           });
-          result.append(sources, start); status('조건과 수치가 맞으면 ‘이 문제로 시작’을 눌러 주세요.');
+          result.append(sources, start); status(stage ? '찾은 문제가 맞는지 확인해 주세요.' : '조건과 수치가 맞으면 ‘이 문제로 시작’을 눌러 주세요.');
         } catch (error) { if (mine === version) status('문제 검색을 완료하지 못했어요. ' + error.message); }
         finally { if (mine === version) setActive(false); }
         return null;

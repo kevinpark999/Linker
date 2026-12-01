@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { build, assets } = require('../scripts/build.cjs');
+const { build, assets, vendorAssets } = require('../scripts/build.cjs');
 const { root } = require('../scripts/render.cjs');
 test('Vercel upload rules retain every input needed by the build command', () => {
   const rules = fs.readFileSync(path.join(root, '.vercelignore'), 'utf8')
@@ -26,7 +26,7 @@ test('Vercel upload rules retain every input needed by the build command', () =>
 });
 test('deployment contains the assembled app and only public allowlisted assets', () => {
   build();
-  const expected = [...assets, 'index.html', 'app-preview.html', 'robots.txt'].sort();
+  const expected = [...assets, ...Object.keys(vendorAssets), 'index.html', 'app-preview.html', 'robots.txt'].sort();
   for (const directory of ['dist', '.vercel/output/static']) {
     const target = path.join(root, directory);
     const referencedScripts = new Set();

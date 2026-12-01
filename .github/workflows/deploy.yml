@@ -25,6 +25,7 @@ jobs:
         with:
           node-version: '24'
       - run: node scripts/check.cjs
+      - run: npm ci
       - run: npm test
 
   production:

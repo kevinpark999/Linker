@@ -76,16 +76,26 @@ export async function updateStudy(db, userId, { action, id, name, folderId }) {
   return { status: 200, body: await studyOverview(db, userId) };
 }
 
-export async function studyChat(db, userId, { id, requestId, mode, question, turnCount }) {
+export async function studyChat(db, userId, { id, requestId, mode, question, turnCount, folderId = null }) {
   const content = typeof question === 'string' ? question.trim() : '';
   if (!isStudyId(id) || !isStudyId(requestId) || !['think', 'solve'].includes(mode) ||
       !Number.isSafeInteger(turnCount) || turnCount < 0 || turnCount > 2147483646 || !content || content.length > 4000) {
     return bad('질문 입력을 확인해 주세요.');
   }
   if (turnCount === 0) {
-    const title = Array.from(content.replace(/\s+/g, ' ')).slice(0, 100).join('');
-    await db.query(`insert into public.study_threads (id, user_id, mode, title) values ($1, $2, $3, $4)
-      on conflict (id) do nothing`, [id, userId, mode, title]);
+    if (folderId !== null && !isStudyId(folderId)) return bad('폴더를 확인해 주세요.');
+    let titleText = content;
+    if (mode === 'think' && content.startsWith('[사고 모드 시작]\n')) {
+      try {
+        const {description, fileName} = JSON.parse(content.slice('[사고 모드 시작]\n'.length));
+        titleText = [description, fileName].find(value => typeof value === 'string' && value.trim()) || '사고 모드 문제';
+      } catch { /* Ordinary text also remains valid. */ }
+    }
+    const title = Array.from(titleText.trim().replace(/\s+/g, ' ')).slice(0, 100).join('');
+    await db.query(`insert into public.study_threads (id, user_id, mode, title, folder_id)
+      select $1, $2, $3, $4, $5::uuid where $5::uuid is null or exists (
+        select 1 from public.study_folders where id = $5 and user_id = $2
+      ) on conflict (id) do nothing`, [id, userId, mode, title, folderId]);
   }
   const thread = (await db.query(`select mode, turn_count from public.study_threads
     where id = $1 and user_id = $2`, [id, userId])).rows[0];

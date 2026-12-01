@@ -4,7 +4,11 @@ const { createHash } = require('node:crypto');
 const { render, root } = require('./render.cjs');
 const { headers } = require('../vercel.json');
 // Only these public files may enter deployment output. Never copy the workspace.
-const assets = ['thinking-mode.html', 'thinking-mode.js', 'study-concepts.html', 'live-app.js', 'live-study.js', 'material-input.js'];
+const assets = ['thinking-mode.html', 'thinking-mode.js', 'study-concepts.html', 'live-app.js', 'live-study.js', 'material-input.js', 'math-text.js'];
+const vendorAssets = {
+  'katex.min.js': path.join(path.dirname(require.resolve('katex')), 'katex.min.js'),
+  'katex-license.txt': path.join(path.dirname(require.resolve('katex')), '..', 'LICENSE')
+};
 function build() {
   const files = new Map();
   function externalizeScripts(html) {
@@ -23,6 +27,7 @@ function build() {
     files.set(asset, asset.endsWith('.html') ? externalizeScripts(source) : source);
   }
   files.set('robots.txt', 'User-agent: *\nDisallow: /\n');
+  for (const [name, source] of Object.entries(vendorAssets)) files.set(name, fs.readFileSync(source));
 
   for (const relative of ['dist', '.vercel/output/static']) {
     const target = path.resolve(root, relative);
@@ -45,4 +50,4 @@ function build() {
   console.log('Built the app frontend in dist/ and .vercel/output/.');
 }
 if (require.main === module) build();
-module.exports = { build, assets };
+module.exports = { build, assets, vendorAssets };
