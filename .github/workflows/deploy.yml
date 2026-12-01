@@ -25,7 +25,7 @@ jobs:
         with:
           node-version: '24'
       - run: node scripts/check.cjs
-      - run: node --test tests/deployment.test.cjs
+      - run: npm test
 
   production:
     # Optional full DB + app pipeline. Native Vercel Git deployment is the

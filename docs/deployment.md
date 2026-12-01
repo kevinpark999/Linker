@@ -6,7 +6,7 @@ GitHub `kevinpark999/Linker`, Vercel Hobby `linker`, Supabase Free 프로젝트�
 
 ## 실제 기능 활성화
 
-1. Supabase SQL Editor에서 `supabase/migrations/20261201010000_linker_accounts.sql`을 한 번 적용합니다. 마이그레이션 CLI를 사용하는 환경에서는 동일 SQL을 CLI로 적용하고 이력을 관리합니다.
+1. 현재 Supabase 운영 프로젝트의 초기 인증 테이블은 SQL Editor에서 적용했습니다. 다른 환경에는 `supabase/migrations/20261201010000_linker_accounts.sql`을 한 번 적용합니다. 운영에서 CLI 자동 적용을 켤 때에는 이미 적용한 저장소·인증 초기 변경을 확인해 마이그레이션 이력을 동기화합니다.
 2. [Vercel 환경 변수](https://vercel.com/kevinpark999-8233/linker/settings/environment-variables)에서 **Production**에 값을 등록합니다. DB 비밀번호와 키는 환경 변수에만 입력하세요.
    - `DATABASE_URL`에는 Supabase Connect 화면의 Session pooler PostgreSQL 연결 문자열을 넣습니다. DB 비밀번호에 특수 문자가 있으면 URL 인코딩합니다. TLS 인증서 검증을 끄지 마세요.
    - `BETTER_AUTH_URL`은 `https://linker-blush-one.vercel.app`입니다. `BETTER_AUTH_SECRET`은 비밀번호 관리 도구 등으로 생성한 32자 이상의 무작위 값입니다.
