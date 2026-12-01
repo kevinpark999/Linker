@@ -1,0 +1,102 @@
+import { fromNodeHeaders, toNodeHandler } from 'better-auth/node';
+import { auth, database, availableProviders, authReady } from '../server/auth.mjs';
+import { validateProfile, searchSchools, chatInput, askGPT } from '../server/services.mjs';
+
+const json = (res, status, body) => {
+  res.statusCode = status;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.end(JSON.stringify(body));
+};
+
+async function readBody(req, maxBytes) {
+  if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) return null;
+  if (Number(req.headers['content-length']) > maxBytes) return null;
+  if (req.body !== undefined) {
+    const raw = typeof req.body === 'string' ? req.body : JSON.stringify(req.body);
+    return Buffer.byteLength(raw) <= maxBytes ? JSON.parse(raw) : null;
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += Buffer.byteLength(chunk);
+    if (size > maxBytes) return null;
+    chunks.push(Buffer.from(chunk));
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
+function gptAllowed(session) {
+  const allowed = (process.env.GPT_ALLOWED_EMAILS || '').toLowerCase().split(',').map(s => s.trim());
+  return Boolean(process.env.OPENAI_API_KEY && session.user.emailVerified &&
+    allowed.includes(session.user.email.toLowerCase()));
+}
+
+export default async function handler(req, res) {
+  const url = new URL(req.url, 'http://localhost');
+  const route = url.pathname.replace(/\/$/, '');
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    if (route === '/api/status' && req.method === 'GET') {
+      return json(res, 200, { providers: availableProviders() });
+    }
+    if (route.startsWith('/api/auth/')) {
+      const suffix = route.slice('/api/auth/'.length);
+      const valid = req.method === 'POST' && ['sign-in/social', 'sign-out'].includes(suffix) ||
+        req.method === 'GET' && /^callback\/(kakao|naver|google)$/.test(suffix);
+      if (!valid) return json(res, 404, { error: '요청을 찾을 수 없습니다.' });
+      if (!availableProviders().length) return json(res, 503, { error: '로그인 설정 중입니다.' });
+      return await toNodeHandler(auth())(req, res);
+    }
+    if (!new Set(['/api/profile', '/api/chat', '/api/schools']).has(route)) {
+      return json(res, 404, { error: '요청을 찾을 수 없습니다.' });
+    }
+    const get = req.method === 'GET';
+    const post = req.method === 'POST';
+    if (route === '/api/schools' ? !get : route === '/api/chat' ? !post : !get && !post) {
+      return json(res, 405, { error: '허용되지 않는 요청입니다.' });
+    }
+    if (!authReady()) return json(res, 503, { error: '로그인 설정 중입니다.' });
+    if (post && req.headers.origin !== new URL(process.env.BETTER_AUTH_URL).origin) {
+      return json(res, 403, { error: '앱에서 다시 요청해 주세요.' });
+    }
+    const session = await auth().api.getSession({ headers: fromNodeHeaders(req.headers) });
+    if (!session) return json(res, 401, { error: '로그인 후 이용할 수 있습니다.' });
+    const userId = session.user.id;
+    if (route === '/api/schools') {
+      const query = (url.searchParams.get('q') || '').trim();
+      if (query.length < 2 || query.length > 50 || !/^[\p{L}\p{N} .()·-]+$/u.test(query)) {
+        return json(res, 400, { error: '학교 이름을 2~50자로 입력해 주세요.' });
+      }
+      const schools = await searchSchools(query, url.searchParams.get('type'));
+      return json(res, 200, { schools });
+    }
+    const db = database();
+    if (route === '/api/profile' && get) {
+      const result = await db.query(`select
+        (select data from public.learning_profiles where user_id = $1) as profile,
+        (select "providerId" from public.account where "userId" = $1 order by "createdAt" limit 1) as provider`, [userId]);
+      return json(res, 200, { ...result.rows[0], gptEnabled: gptAllowed(session) });
+    }
+    let body;
+    try { body = await readBody(req, route === '/api/chat' ? 100000 : 5000); } catch { body = null; }
+    if (!body) return json(res, 400, { error: '입력 형식이나 길이를 확인해 주세요.' });
+    if (route === '/api/profile') {
+      const profile = validateProfile(body);
+      if (!profile) return json(res, 400, { error: '학습 프로필 항목을 확인해 주세요.' });
+      await db.query(`insert into public.learning_profiles (user_id, data) values ($1, $2)
+        on conflict (user_id) do update set data = excluded.data, updated_at = now()`, [userId, profile]);
+      return json(res, 200, { profile, gptEnabled: gptAllowed(session) });
+    }
+    if (!gptAllowed(session)) return json(res, 403, { error: '이 계정에는 GPT 이용이 아직 열려 있지 않습니다.' });
+    const input = chatInput(body);
+    if (!input) return json(res, 400, { error: '대화가 너무 길거나 입력 형식이 맞지 않습니다. 새 질문을 시작해 주세요.' });
+    const result = await db.query('select public.claim_gpt_request($1) as allowed', [userId]);
+    if (!result.rows[0]?.allowed) return json(res, 429, { error: '오늘의 GPT 이용 한도에 도달했습니다.' });
+    return json(res, 200, { answer: await askGPT(input) });
+  } catch (error) {
+    console.error('Linker API failure', route.startsWith('/api/auth/') ? 'auth' : route, error?.name);
+    if (!res.headersSent) return json(res, 503, { error: '서비스 연결에 문제가 있습니다. 잠시 뒤 다시 시도해 주세요.' });
+    if (!res.writableEnded) res.end();
+  }
+}

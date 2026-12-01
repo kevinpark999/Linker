@@ -4,7 +4,7 @@ const { createHash } = require('node:crypto');
 const { render, root } = require('./render.cjs');
 const { headers } = require('../vercel.json');
 // Only these public files may enter deployment output. Never copy the workspace.
-const assets = ['thinking-mode.html', 'thinking-mode.js', 'study-concepts.html'];
+const assets = ['thinking-mode.html', 'thinking-mode.js', 'study-concepts.html', 'live-app.js'];
 function build() {
   const files = new Map();
   function externalizeScripts(html) {
@@ -15,7 +15,7 @@ function build() {
       return `<script src="${name}"></script>`;
     });
   }
-  const html = externalizeScripts(render());
+  const html = externalizeScripts(render().replace('<body>', '<body data-live-app>'));
   files.set('index.html', html);
   files.set('app-preview.html', html);
   for (const asset of assets) {
@@ -42,7 +42,7 @@ function build() {
       { handle: 'filesystem' }
     ]
   }, null, 2) + '\n');
-  console.log('Built dist/ and .vercel/output/ (static prototype; no live authentication or AI).');
+  console.log('Built the app frontend in dist/ and .vercel/output/.');
 }
 if (require.main === module) build();
 module.exports = { build, assets };

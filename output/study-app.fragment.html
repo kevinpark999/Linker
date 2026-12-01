@@ -132,6 +132,11 @@
   const setup = root.querySelector('#account-setup');
   const form = root.querySelector('#learning-profile-form');
   const status = root.querySelector('#setup-status');
+  const live = document.body.hasAttribute('data-live-app');
+  const client = window.linkerClient;
+  const loginStatus = login.querySelector('.account-footnote');
+  loginStatus.setAttribute('role', 'status');
+  let saving = false;
   const profiles = new Map();
   let provider = '';
   let current = null;
@@ -175,24 +180,45 @@
     root.querySelector('#school-search').value = selected && selected !== '미입력' ? selected : '';
     renderSchools();
   }
-  function renderSchools() {
+  let schoolLookup;
+  async function renderSchools() {
     const list = root.querySelector('#wizard-schools');
     list.replaceChildren();
+    schoolLookup?.abort();
+    const lookup = new AbortController();
+    schoolLookup = lookup;
     const prefix = get('schoolType') === '중학교' ? '예시중학교' : get('schoolType') === '고등학교' ? '예시고등학교' : '예시학교';
     const query = root.querySelector('#school-search').value.trim().toLocaleLowerCase('ko-KR');
-    const matches = query ? [prefix + ' A', prefix + ' B', prefix + ' C'].filter(value => value.toLocaleLowerCase('ko-KR').includes(query)) : [];
-    text('#school-search-help', '학교 목록 예시 · 검색 예시: ' + prefix);
+    text('#school-search-help', live ? '교육부 나이스 학교 정보에서 검색합니다.' : '학교 목록 예시 · 검색 예시: ' + prefix);
+    let matches;
+    if (live) {
+      if (query.length < 2) { text('#school-search-status', '학교 이름을 두 글자 이상 입력해 주세요.'); return; }
+      text('#school-search-status', '학교를 검색하고 있어요.');
+      try {
+        await new Promise(resolve => setTimeout(resolve, 300));
+        if (lookup.signal.aborted) return;
+        const results = await client.request('/api/schools?' + new URLSearchParams({q: query, type: get('schoolType')}), {signal: lookup.signal});
+        if (lookup.signal.aborted) return;
+        matches = results.schools;
+      } catch (error) {
+        if (!lookup.signal.aborted) text('#school-search-status', error.message);
+        return;
+      }
+    } else {
+      matches = query ? [' A', ' B', ' C'].map(suffix => ({name: prefix + suffix}))
+        .filter(school => school.name.toLocaleLowerCase('ko-KR').includes(query)) : [];
+    }
     text('#school-search-status', query ? (matches.length ? matches.length + '개 학교' : '검색 결과가 없습니다. 이름을 다시 확인해 주세요.') : '학교 이름을 입력해 주세요.');
-    matches.forEach(value => {
+    matches.forEach(school => {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'school-result';
       const caption = document.createElement('span');
-      caption.textContent = value;
+      caption.textContent = school.name;
       const cue = document.createElement('small');
-      cue.textContent = '선택 →';
+      cue.textContent = school.region || '선택 →';
       button.append(caption, cue);
-      button.addEventListener('click', () => { put('school', value); advanceStep(); });
+      button.addEventListener('click', () => { put('school', school.name); advanceStep(); });
       list.append(button);
     });
   }
@@ -275,7 +301,8 @@
   function renderProfile() {
     if (!current) return;
     text('#profile-nickname', current.nickname);
-    text('#profile-provider', provider + '로 계속하기 · 화면 미리보기');
+    text('#profile-provider', provider ? provider + '로 로그인' : '소셜 로그인');
+    if (live) mypage.querySelector('.account-footnote').textContent = '학습 프로필과 설정은 계정에 저장됩니다.';
     text('#profile-age', '만 ' + current.age + '세');
     text('#profile-stage', current.schoolStage);
     text('#profile-school', current.school || '선택하지 않음');
@@ -318,21 +345,51 @@
     renderStep();
     route('setup');
   }
-  root.querySelectorAll('[data-provider]').forEach(button => button.addEventListener('click', () => {
+  const providerIds = {'카카오': 'kakao', Google: 'google', '네이버': 'naver'};
+  root.querySelectorAll('[data-provider]').forEach(button => button.addEventListener('click', async () => {
+    if (live) {
+      button.disabled = true;
+      try {
+        const result = await client.post('/api/auth/sign-in/social', {
+          provider: providerIds[button.dataset.provider], callbackURL: '/', errorCallbackURL: '/?login=failed'
+        });
+        const redirect = new URL(result.url);
+        const hosts = {kakao: 'kauth.kakao.com', google: 'accounts.google.com', naver: 'nid.naver.com'};
+        if (redirect.protocol !== 'https:' || redirect.hostname !== hosts[providerIds[button.dataset.provider]]) {
+          throw new Error('로그인 주소를 확인할 수 없습니다.');
+        }
+        location.assign(redirect.href);
+      } catch (error) { loginStatus.textContent = error.message; button.disabled = false; }
+      return;
+    }
     provider = button.dataset.provider;
     current = profiles.get(provider) || null;
     if (current) { renderProfile(); route('app'); mypage.hidden = true; root.querySelector('#tab-think').click(); }
     else openSetup(false);
   }));
-  root.querySelector('#setup-back').addEventListener('click', () => editing ? showProfile() : route('login'));
+  async function logout() {
+    if (live) {
+      try { await client.post('/api/auth/sign-out', {}); location.replace('/'); }
+      catch (error) { (editing || !setup.hidden ? status : preferences.querySelector('#preferences-status')).textContent = error.message; }
+      return;
+    }
+    const timer = root.querySelector('#timer-toggle');
+    if (timer.getAttribute('aria-pressed') === 'true') timer.click();
+    current = null; provider = ''; mypage.hidden = true; route('login');
+  }
+  root.querySelector('#setup-back').addEventListener('click', () => {
+    if (saving) return;
+    if (editing) showProfile(); else if (live) logout(); else route('login');
+  });
   root.querySelector('#edit-profile').addEventListener('click', () => openSetup(true));
-  form.addEventListener('submit', event => {
+  form.addEventListener('submit', async event => {
     event.preventDefault();
+    if (saving) return;
     const sequence = steps();
     if (sequence[stepIndex] !== 'learningStyle') { if (sequence[stepIndex] === 'nickname') advanceStep(); return; }
     const missing = sequence.findIndex(key => key !== 'learningStyle' && !get(key).trim());
     if (missing !== -1) { stepIndex = missing; renderStep(); status.textContent = '항목을 선택해 주세요.'; return; }
-    current = {
+    const next = {
       nickname: get('nickname').trim(), age: Number(get('age')), schoolType: get('schoolType'),
       schoolGrade: enrolled() ? get('schoolGrade') : '',
       schoolStage: get('schoolType') + (enrolled() ? ' ' + get('schoolGrade') : ''),
@@ -340,29 +397,64 @@
       learningStyle: get('learningStyle').trim(),
       preferences: current?.preferences || { targetGrade: '', dailyGoal: '정하지 않음', explanation: '핵심 위주로 간결하게', textSize: 'normal' }
     };
-    profiles.set(provider, current);
+    saving = true;
+    try {
+      if (live) {
+        const result = await client.post('/api/profile', next);
+        current = result.profile;
+        client.setGPT(result.gptEnabled);
+      } else {
+        current = next;
+        profiles.set(provider, current);
+      }
+    } catch (error) { status.textContent = error.message; return; }
+    finally { saving = false; }
     renderProfile();
     if (editing) { showProfile(); text('#preferences-status', '학습 정보를 반영했습니다.'); }
     else { route('app'); mypage.hidden = true; root.querySelector('#tab-think').click(); }
   });
-  preferences.addEventListener('submit', event => {
+  preferences.addEventListener('submit', async event => {
     event.preventDefault();
-    if (!current) return;
+    if (!current || saving) return;
     const data = new FormData(preferences);
-    current.learningStyle = String(data.get('learningStylePreference') || '').trim();
-    current.preferences = Object.fromEntries(['targetGrade', 'dailyGoal', 'explanation', 'textSize'].map(name => [name, data.get(name)]));
+    const next = {...current, learningStyle: String(data.get('learningStylePreference') || '').trim(),
+      preferences: Object.fromEntries(['targetGrade', 'dailyGoal', 'explanation', 'textSize'].map(name => [name, data.get(name)]))};
+    saving = true;
+    try { current = live ? (await client.post('/api/profile', next)).profile : next; }
+    catch (error) { text('#preferences-status', error.message); return; }
+    finally { saving = false; }
+    if (!live) profiles.set(provider, current);
     renderProfile();
-    text('#preferences-status', '이 미리보기에 설정을 반영했습니다.');
+    text('#preferences-status', '설정을 반영했습니다.');
     root.querySelector('#tab-menu').click();
   });
   root.querySelector('#profile-open-progress').addEventListener('click', () => root.querySelector('#tab-progress').click());
-  root.querySelector('#preview-logout').addEventListener('click', () => {
-    const timer = root.querySelector('#timer-toggle');
-    if (timer.getAttribute('aria-pressed') === 'true') timer.click();
-    current = null; provider = ''; mypage.hidden = true; route('login');
-  });
+  root.querySelector('#preview-logout').addEventListener('click', logout);
   schoolChoices();
   route('login');
+  if (live) {
+    login.querySelector('.account-preview').textContent = '';
+    loginStatus.textContent = '로그인 가능 여부를 확인하고 있어요.';
+    const buttons = [...root.querySelectorAll('[data-provider]')];
+    buttons.forEach(button => { button.disabled = true; });
+    client.request('/api/status').then(async ({providers: ready}) => {
+      buttons.forEach(button => { button.disabled = !ready.includes(providerIds[button.dataset.provider]); });
+      const failed = new URLSearchParams(location.search).has('login') || new URLSearchParams(location.search).has('error');
+      if (failed) history.replaceState(null, '', '/');
+      loginStatus.textContent = ready.length ? (failed ? '로그인을 완료하지 못했습니다. 다시 시도해 주세요.' : '활성화된 로그인 방식으로 계속할 수 있어요.') : '소셜 로그인 연결을 준비하고 있어요.';
+      if (!ready.length) return;
+      try {
+        const result = await client.request('/api/profile');
+        current = result.profile;
+        provider = Object.keys(providerIds).find(name => providerIds[name] === result.provider) || '';
+        client.setGPT(result.gptEnabled);
+        if (current) { renderProfile(); route('app'); root.querySelector('#tab-think').click(); }
+        else openSetup(false);
+      } catch (error) {
+        if (error.status !== 401) loginStatus.textContent = error.message;
+      }
+    }).catch(error => { loginStatus.textContent = error.message; });
+  }
   if (globalThis.lucide) globalThis.lucide.createIcons();
 })();
 

@@ -26,12 +26,6 @@ jobs:
           node-version: '24'
       - run: node scripts/check.cjs
       - run: node --test tests/deployment.test.cjs
-      - uses: actions/upload-artifact@v4
-        with:
-          name: vercel-output
-          path: .vercel/output/
-          include-hidden-files: true
-          retention-days: 3
 
   production:
     # Optional full DB + app pipeline. Native Vercel Git deployment is the
@@ -68,10 +62,6 @@ jobs:
             echo "::error::SUPABASE_PROJECT_REF must be the project reference, not a URL."
             exit 1
           fi
-      - uses: actions/download-artifact@v4
-        with:
-          name: vercel-output
-          path: .vercel/output/
       - uses: supabase/setup-cli@v3
         with:
           version: '3.4.0'
@@ -90,6 +80,6 @@ jobs:
           VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
         shell: bash
         run: |
-          npx --yes vercel@68.0.0 deploy --prebuilt --prod --yes --token="$VERCEL_TOKEN" > deployment-url.txt
+          npx --yes vercel@68.0.0 deploy --prod --yes --token="$VERCEL_TOKEN" > deployment-url.txt
           printf '### Deployment\n\n' >> "$GITHUB_STEP_SUMMARY"
           cat deployment-url.txt >> "$GITHUB_STEP_SUMMARY"

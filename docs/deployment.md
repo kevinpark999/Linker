@@ -2,7 +2,24 @@
 
 ## 준비된 것과 남은 것
 
-GitHub `kevinpark999/Linker`, Vercel Hobby `linker`, Supabase Free 프로젝트를 연결 준비했고, 첫 Vercel 운영 배포와 로그인 시안 표시를 확인했습니다. Supabase에는 `study-materials` 비공개 보관함이 있습니다. 화면의 실제 인증·AI·데이터 저장은 후속 구현입니다.
+GitHub `kevinpark999/Linker`, Vercel Hobby `linker`, Supabase Free 프로젝트를 사용합니다. 소셜 로그인, 프로필 저장, 나이스 학교 검색, 텍스트 GPT 대화는 서버 환경 변수와 DB 마이그레이션을 적용하면 활성화됩니다.
+
+## 실제 기능 활성화
+
+1. Supabase SQL Editor에서 `supabase/migrations/20261201010000_linker_accounts.sql`을 한 번 적용합니다. 마이그레이션 CLI를 사용하는 환경에서는 동일 SQL을 CLI로 적용하고 이력을 관리합니다.
+2. [Vercel 환경 변수](https://vercel.com/kevinpark999-8233/linker/settings/environment-variables)에서 **Production**에 값을 등록합니다. DB 비밀번호와 키는 환경 변수에만 입력하세요.
+   - `DATABASE_URL`에는 Supabase Connect 화면의 Session pooler PostgreSQL 연결 문자열을 넣습니다. DB 비밀번호에 특수 문자가 있으면 URL 인코딩합니다. TLS 인증서 검증을 끄지 마세요.
+   - `BETTER_AUTH_URL`은 `https://linker-blush-one.vercel.app`입니다. `BETTER_AUTH_SECRET`은 비밀번호 관리 도구 등으로 생성한 32자 이상의 무작위 값입니다.
+   - 각 개발자 콘솔의 client ID·secret을 각각 `GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`, `KAKAO_CLIENT_ID`·`KAKAO_CLIENT_SECRET`, `NAVER_CLIENT_ID`·`NAVER_CLIENT_SECRET`에 넣습니다. 카카오·네이버는 이메일 제공 동의 항목을 사용할 수 있어야 합니다.
+   - `OPENAI_API_KEY`에는 결제가 설정된 OpenAI API 프로젝트 키를 넣습니다. 테스트 계정의 검증된 이메일을 쉼표로 구분해 `GPT_ALLOWED_EMAILS`에 등록합니다. 기본 모델은 `gpt-5-mini`이며 `OPENAI_MODEL`로 변경할 수 있습니다. 요청은 한국 시간 기준 계정당 15회, 전체 50회/일로 제한합니다.
+   - `NEIS_API_KEY`는 기본 검색의 호출 한도나 데이터 범위를 확대할 때 등록할 수 있습니다.
+3. 제공자 콘솔에 다음 콜백을 각각 등록합니다.
+   - Google `https://linker-blush-one.vercel.app/api/auth/callback/google`
+   - 카카오 `https://linker-blush-one.vercel.app/api/auth/callback/kakao`
+   - 네이버 `https://linker-blush-one.vercel.app/api/auth/callback/naver`
+4. Vercel에서 다시 배포한 다음, 각 로그인 방식으로 가입 → 학교 검색 → 프로필 저장 → 로그아웃 → 재로그인을 확인합니다. 허용 목록에 있는 계정으로 두 학습 모드에 텍스트를 보내 응답을 확인합니다.
+
+운영 테스트에서 미성년 학습자나 실제 개인정보를 받기 전에 가입 동의, 보관 기간, 삭제 방법, AI 처리 고지를 준비합니다. 첨부는 별도 기능입니다.
 
 운영 주소는 https://linker-blush-one.vercel.app/ 입니다. 현재 모드는 Vercel Git 자동 배포입니다. `main` push 시 Vercel이 검사와 테스트를 통과한 화면을 배포하며, 별도 배포 토큰은 필요하지 않습니다. 로컬 저장만으로 배포하지 않습니다.
 
@@ -62,7 +79,7 @@ Variables:
 | `VERCEL_ORG_ID` | Vercel Team/Account ID |
 | `VERCEL_PROJECT_ID` | Vercel Project ID |
 
-현재 정적 시안은 Supabase URL/키를 읽지 않습니다. 따라서 인증용 비밀 키를 Vercel의 브라우저 환경변수에 넣지 마세요. 후속 서버 구현에서 `.env.example`의 서버 전용 값을 연결합니다.
+이 자동 배포 설정의 비밀 값은 런타임 환경 변수와 별개입니다. 런타임 키는 Vercel Production의 서버 전용 값으로 등록합니다.
 
 ## 5. 전체 파이프라인 전환 후 확인
 
@@ -88,7 +105,7 @@ DB 변경은 새 SQL 파일을 `supabase/migrations/`에 추가합니다. 이미
 
 ## 참고
 
-공개 시안은 같은 사이트의 JavaScript만 실행하도록 제한합니다. 브라우저에서 API 요청과 폼의 실제 전송을 막고 외부 페이지의 프레임 삽입을 차단합니다. 다음 단계에서 서버 기능을 연결하면 필요한 경로별로 정책을 조정합니다.
+브라우저는 같은 사이트의 JavaScript와 API만 사용하며 일반 폼 전송과 외부 페이지의 프레임 삽입은 차단합니다. OAuth·나이스·GPT 연결은 서버 경로에서 처리합니다.
 
 실제 학습 자료를 받기 전에는 가입·세션을 서버에서 검증하고, 모든 기록 및 파일 요청에서 사용자 소유권을 확인합니다. 비공개 보관함 접근은 짧은 만료 시간을 둔 서명 URL로 제공하고, 서버에서 파일 크기와 형식을 검증합니다. 계정과 자료를 지우는 경로, 서버 전용 키의 보관, 개인정보를 제외한 로그를 함께 구현합니다.
 

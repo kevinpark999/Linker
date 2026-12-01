@@ -7,8 +7,18 @@
 <style>
 :root{color-scheme:light dark}body{margin:0;background:light-dark(#f3f3f3,#151515)}#preview-host{max-width:1280px;margin:auto}i[data-lucide]{font-style:normal;display:inline-flex;align-items:center;justify-content:center;line-height:1;min-width:14px}#study-screens.profile-large .message{font-size:17px}#study-screens.profile-large .empty p,#study-screens.profile-large .history-preview p{font-size:14px}
 </style>
+<style>
+#study-screens .live-transcript{flex:1;min-height:260px;max-height:50vh;overflow-y:auto;padding:12px 0}
+#study-screens .live-message{white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 14px;padding:12px 15px;border-radius:8px}
+#study-screens .live-message.user{background:var(--soft);margin-left:auto;width:fit-content;max-width:90%}
+#study-screens .live-message.assistant{border:1px solid var(--line)}
+#study-screens .live-choices{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:10px}
+#study-screens .live-choices button{padding:7px 10px;border:1px solid var(--line);border-radius:6px;background:var(--soft);color:var(--ink)}
+#study-screens .attach:disabled,#study-screens .send:disabled{opacity:.45;cursor:default}
+</style>
 </head>
 <body>
+<script src="live-app.js"></script>
 <div id="preview-host"><!--APP--></div>
 <script>
 (()=>{const symbols={'panel-left':'☰','play':'▷','plus':'+','arrow-up':'↑','user-round':'○','folder':'▱','folder-plus':'⊞','lightbulb':'◉','notebook-pen':'✎','chart-no-axes-column-increasing':'▥','menu':'≡','paperclip':'⌁','image':'▧','pencil':'✎','arrow-up-right':'↗'};const fill=()=>{document.querySelectorAll('i[data-lucide]').forEach(icon=>{if(!icon.textContent)icon.textContent=symbols[icon.dataset.lucide]||'·';});};fill();new MutationObserver(fill).observe(document.getElementById('preview-host'),{childList:true,subtree:true});})();
