@@ -19,7 +19,9 @@ function build() {
       return `<script src="${name}"></script>`;
     });
   }
-  const html = externalizeScripts(render().replace('<body>', '<body data-live-app>'));
+  const html = externalizeScripts(render()
+    .replace('<body>', '<body data-live-app>')
+    .replace('id="account-login"', 'id="account-login" hidden'));
   files.set('index.html', html);
   files.set('app-preview.html', html);
   for (const asset of assets) {

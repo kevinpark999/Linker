@@ -448,7 +448,7 @@
   root.querySelector('#profile-open-progress').addEventListener('click', () => root.querySelector('#tab-progress').click());
   root.querySelector('#preview-logout').addEventListener('click', logout);
   schoolChoices();
-  route('login');
+  route(live ? 'loading' : 'login');
   if (live) {
     login.querySelector('.account-preview').textContent = '';
     loginStatus.textContent = '로그인 가능 여부를 확인하고 있어요.';
@@ -456,7 +456,28 @@
     buttons.forEach(button => { button.disabled = true; });
     const params = new URLSearchParams(location.search);
     if (['account', 'login', 'error', 'token'].some(key => params.has(key))) history.replaceState(null, '', '/');
-    client.request('/api/status').then(async ({providers: ready, emailAuth}) => {
+    async function restoreSession() {
+      if (params.get('account') === 'reset') return false;
+      try {
+        const result = await client.request('/api/profile');
+        current = result.profile;
+        provider = result.provider === 'credential' ? '이메일' : Object.keys(providerIds).find(name => providerIds[name] === result.provider) || '';
+        client.setGPT(result.gptEnabled);
+        if (current) { renderProfile(); route('app'); root.querySelector('#tab-think').click(); }
+        else openSetup(false);
+        return true;
+      } catch (error) {
+        if (error.status !== 401) loginStatus.textContent = error.message;
+        return false;
+      }
+    }
+    restoreSession().then(restored => {
+      if (restored) return;
+      route('login');
+      return client.request('/api/status');
+    }).then(availability => {
+      if (!availability) return;
+      const {providers: ready, emailAuth} = availability;
       buttons.forEach(button => {
         button.disabled = !ready.includes(providerIds[button.dataset.provider]);
         if (button.disabled) button.querySelector('span').textContent = button.dataset.provider + ' 연결 준비 중';
@@ -469,17 +490,6 @@
         loginStatus.textContent = '이메일 확인이 끝났습니다. 이메일과 비밀번호로 로그인해 주세요.';
       } else if (params.has('login') || params.has('error')) {
         loginStatus.textContent = '로그인을 완료하지 못했습니다. 다시 시도해 주세요.';
-      }
-      if (params.get('account') === 'reset') return;
-      try {
-        const result = await client.request('/api/profile');
-        current = result.profile;
-        provider = result.provider === 'credential' ? '이메일' : Object.keys(providerIds).find(name => providerIds[name] === result.provider) || '';
-        client.setGPT(result.gptEnabled);
-        if (current) { renderProfile(); route('app'); root.querySelector('#tab-think').click(); }
-        else openSetup(false);
-      } catch (error) {
-        if (error.status !== 401) loginStatus.textContent = error.message;
       }
     }).catch(error => { loginStatus.textContent = error.message; });
   }

@@ -72,7 +72,7 @@
       const submittedMode = mode;
       const body = mode === 'reset' ? { token: resetToken, newPassword: password.value } : { email: email.value.trim() };
       if (mode === 'sign-up') Object.assign(body, { name: 'Linker 회원', password: password.value, callbackURL: '/?account=verified' });
-      if (mode === 'sign-in') body.password = password.value;
+      if (mode === 'sign-in') Object.assign(body, {password: password.value, rememberMe: true});
       if (mode === 'verify') body.callbackURL = '/?account=verified';
       if (mode === 'recovery') body.redirectTo = '/?account=reset';
       submit.disabled = true;

@@ -105,7 +105,7 @@ export function auth() {
       }
     },
     account: { accountLinking: { enabled: false }, encryptOAuthTokens: true },
-    session: { expiresIn: 60 * 60 * 24 * 7 },
+    session: { expiresIn: 60 * 60 * 24 * 30 },
     advanced: { useSecureCookies: process.env.BETTER_AUTH_URL.startsWith('https://'),
       ipAddress: { ipAddressHeaders: ['x-vercel-forwarded-for'] } }
   });
