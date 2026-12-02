@@ -88,6 +88,29 @@ test('one inspection returns either the transcript or the list of independent pa
   assert.deepEqual(await readMaterial(image, mock(JSON.stringify({text: '', subject: '수학', sections})), {inspect: true}),
     {subject: '수학', sections: sections.map((section, index) => ({...section, number: index + 1}))});
 });
+
+test('Luna reduces attachment reasoning and retries unclear transcription at default effort', async t => {
+  const previous = process.env.OPENAI_MODEL;
+  process.env.OPENAI_MODEL = 'gpt-6-luna';
+  t.after(() => {
+    if (previous === undefined) delete process.env.OPENAI_MODEL;
+    else process.env.OPENAI_MODEL = previous;
+  });
+  const efforts = [];
+  const input = 'data:image/png;base64,example';
+  const result = await readMaterial(input, async (url, options) => {
+    const payload = JSON.parse(options.body);
+    efforts.push(payload.reasoning?.effort);
+    return mock(payload.reasoning ? '새가 [판독 불가].' : '새가 날았다.')(url, options);
+  });
+  assert.deepEqual(result, {text: '새가 날았다.'});
+  assert.deepEqual(efforts, ['low', undefined]);
+
+  await classifyTextMaterial('다음 글을 읽으시오.', async (url, options) => {
+    assert.equal(JSON.parse(options.body).reasoning.effort, 'none');
+    return mock('{"subject":"국어","genre":"비문학"}')(url, options);
+  });
+});
 test('a transcript above the chat limit provides a marked excerpt instead of a retry error', async () => {
   const result = await readMaterial('data:image/png;base64,example', mock('가'.repeat(3001)));
   assert.equal(result.text.length, 3000);

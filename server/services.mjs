@@ -110,11 +110,13 @@ export function chatInput(body) {
   };
 }
 
+export const configuredGPTModel = () => process.env.OPENAI_MODEL?.trim() || 'gpt-6-luna';
+
 export async function askGPTResponse(input, fetcher = fetch, timeout = 50000) {
   const response = await fetcher('https://api.openai.com/v1/responses', {
     method: 'POST',
     headers: { Authorization: 'Bearer ' + process.env.OPENAI_API_KEY, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: process.env.OPENAI_MODEL?.trim() || 'gpt-6-luna', max_output_tokens: 6000, ...input, store: false }),
+    body: JSON.stringify({ model: configuredGPTModel(), max_output_tokens: 6000, ...input, store: false }),
     redirect: 'error', signal: AbortSignal.timeout(timeout)
   });
   if (!response.ok) {
