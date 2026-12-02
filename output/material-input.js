@@ -17,10 +17,10 @@
   const jpeg = canvas => new Promise((resolve, reject) => canvas.toBlob(
     blob => blob ? resolve(blob) : reject(new Error('사진을 저장하지 못했어요.')), 'image/jpeg', .85
   ));
-  async function readPDF(file, post, options, classifyOnly = false) {
+  async function readPDF(file, post, options, {classifyOnly, section} = {}) {
     if (file.size <= pdfPartSize) {
       const pdf = await dataURL(file);
-      return post('/api/material', {pdf, classifyOnly}, options);
+      return post('/api/material', {pdf, classifyOnly, section}, options);
     }
 
     let ticket;
@@ -34,7 +34,7 @@
         const part = await post('/api/material', {action: 'pdf-part', ticket, pdf}, options);
         parts.push(part.partId);
       }
-      return await post('/api/material', {action: 'finish-pdf', ticket, parts, classifyOnly}, options);
+      return await post('/api/material', {action: 'finish-pdf', ticket, parts, classifyOnly, section}, options);
     } catch (error) {
       if (ticket) await post('/api/material', {action: 'cancel-pdf', ticket}).catch(() => {});
       throw error;
@@ -64,7 +64,7 @@
     } finally { bitmap.close(); }
   }
 
-  window.linkerMaterial = function(view, post, {status, stage, busy, demo = false}) {
+  window.linkerMaterial = function(view, post, {status, stage, stageBatch, busy, demo = false}) {
     const composer = view.querySelector('.composer');
     const controls = [...view.querySelectorAll('[data-pick]')];
     const picker = kind => {
@@ -72,6 +72,7 @@
       input.type = 'file';
       input.hidden = true;
       input.accept = kind === 'file' ? 'image/*,application/pdf,.pdf,text/plain,.txt' : 'image/*';
+      input.multiple = kind !== 'camera' && Boolean(stageBatch);
       if (kind === 'camera') input.setAttribute('capture', 'environment');
       composer.append(input);
       return input;
@@ -134,7 +135,7 @@
         const blob = await jpeg(draw(video, video.videoWidth, video.videoHeight));
         if (request !== cameraRequest) return;
         stopCamera();
-        await select(new File([blob], '촬영한 문제.jpg', {type: blob.type}));
+        await select([new File([blob], '촬영한 문제.jpg', {type: blob.type})]);
       } catch (error) { stopCamera(); status(error.message); }
     });
     document.addEventListener('visibilitychange', () => { if (document.hidden) stopCamera(); });
@@ -152,47 +153,73 @@
       preview.replaceChildren();
       preview.hidden = true;
     }
-    async function select(file) {
-      if (!file || !enabled || locked || loading) return;
+    async function prepareFile(file) {
+      if (file.type === 'text/plain' || /\.txt$/i.test(file.name)) {
+        if (file.size > 12000) throw new Error('텍스트 파일은 12KB 이하로 선택해 주세요.');
+        const text = (await file.text()).trim();
+        if (!text || text.length > 3000) throw new Error('내용이 있는 3000자 이하의 텍스트 파일을 선택해 주세요.');
+        return {file, classify: options => post('/api/material', {text}, options),
+          read: async (options, section) => section ? post('/api/material', {text, section}, options) : {text}};
+      }
+      if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
+        if (file.size > pdfLimit) throw new Error('PDF는 10MB 이하로 선택해 주세요.');
+        const pdf = file.slice(0, file.size, 'application/pdf');
+        let recognitionTicket;
+        return {
+          file,
+          async classify(options) {
+            const result = await readPDF(pdf, post, options, {classifyOnly: true});
+            recognitionTicket = result.recognitionTicket;
+            return result;
+          },
+          read(options, section) {
+            const ticket = recognitionTicket;
+            if (!section) recognitionTicket = null;
+            return ticket ? post('/api/material', {action: 'read-pdf', ticket, section}, options) :
+              readPDF(pdf, post, options, {section});
+          },
+          release() {
+            const ticket = recognitionTicket;
+            recognitionTicket = null;
+            if (ticket) void post('/api/material', {action: 'release-pdf', ticket}).catch(() => {});
+          }
+        };
+      }
+      const image = await imageData(file);
+      return {
+        file, image,
+        classify: options => post('/api/material', {image, classifyOnly: true}, options),
+        read: (options, section) => post('/api/material', {image, section}, options)
+      };
+    }
+    async function select(selected) {
+      if (!selected.length || !enabled || locked || loading) return;
       const current = ++revision;
       loading = true;
       sync(); busy(true);
       try {
-        let item;
-        if (file.type === 'text/plain' || /\.txt$/i.test(file.name)) {
-          if (file.size > 12000) throw new Error('텍스트 파일은 12KB 이하로 선택해 주세요.');
-          const text = (await file.text()).trim();
-          if (!text || text.length > 3000) throw new Error('내용이 있는 3000자 이하의 텍스트 파일을 선택해 주세요.');
-          item = {file, classify: options => post('/api/material', {text}, options), read: async () => ({text})};
-        } else if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
-          if (file.size > pdfLimit) throw new Error('PDF는 10MB 이하로 선택해 주세요.');
-          const pdf = file.slice(0, file.size, 'application/pdf');
-          let recognitionTicket;
-          item = {
-            file,
-            async classify(options) {
-              const result = await readPDF(pdf, post, options, true);
-              recognitionTicket = result.recognitionTicket;
-              return result;
-            },
-            read(options) {
-              const ticket = recognitionTicket;
-              recognitionTicket = null;
-              return ticket ? post('/api/material', {action: 'read-pdf', ticket}, options) : readPDF(pdf, post, options);
-            }
-          };
-        } else {
-          const image = await imageData(file);
-          item = {
-            file, image,
-            classify: options => post('/api/material', {image, classifyOnly: true}, options),
-            read: options => post('/api/material', {image}, options)
-          };
+        const items = [];
+        const failures = [];
+        for (const file of selected) {
+          try { items.push(await prepareFile(file)); }
+          catch (error) { failures.push(selected.length === 1 ? error.message : file.name + ' · ' + error.message); }
+          if (current !== revision) return;
         }
-        if (current !== revision) return;
         loading = false;
         busy(false); sync();
-        if (stage?.(item)) { clear(); return; }
+        if (!items.length) { status(failures.join('\n')); return; }
+        if (items.length > 1 && stageBatch?.(items)) {
+          clear();
+          if (failures.length) status(failures.join('\n'));
+          return;
+        }
+        const [item] = items;
+        const {file} = item;
+        if (stage?.(item)) {
+          clear();
+          if (failures.length) status(failures.join('\n'));
+          return;
+        }
         clear();
         attachment = item;
         if (item.image) {
@@ -209,13 +236,14 @@
       }
     }
     for (const input of [gallery, cameraInput, files]) input.addEventListener('change', () => {
-      const selected = input.files[0];
+      const selected = [...input.files];
       input.value = '';
       void select(selected);
     });
     view.addEventListener('paste', event => {
-      const image = [...(event.clipboardData?.items ?? [])].find(item => item.kind === 'file' && item.type.startsWith('image/'));
-      if (image && enabled && !loading && !locked) { event.preventDefault(); void select(image.getAsFile()); }
+      const images = [...(event.clipboardData?.items ?? [])]
+        .filter(item => item.kind === 'file' && item.type.startsWith('image/')).map(item => item.getAsFile()).filter(Boolean);
+      if (images.length && enabled && !loading && !locked) { event.preventDefault(); void select(images); }
     });
     sync();
     return {

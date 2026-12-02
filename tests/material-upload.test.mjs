@@ -34,7 +34,12 @@ test('a 10MB PDF is classified first and reused for recognition before deletion'
     if (pathname === '/v1/responses') {
       const input = JSON.parse(body);
       assert.deepEqual(input.input[0].content.at(-1), {type: 'input_file', file_id: 'file-test'});
-      const answer = input.max_output_tokens < 1000 ? '{"subject":"국어","genre":"비문학"}' : '지문';
+      const answer = input.max_output_tokens < 2000 ? JSON.stringify({
+        subject: '국어', genre: '비문학', sections: [
+          {label: '첫 지문', subject: '국어', genre: '비문학'},
+          {label: '둘째 지문', subject: '국어', genre: '문학'}
+        ]
+      }) : '지문';
       return Response.json({status: 'completed', output: [{
         type: 'message', content: [{type: 'output_text', text: answer}]
       }]});
@@ -59,10 +64,17 @@ test('a 10MB PDF is classified first and reused for recognition before deletion'
   const complete = await uploadPDF({action: 'finish-pdf', ticket, parts, classifyOnly: true}, 'student', fetcher);
   const {recognitionTicket, ...classification} = complete.body;
   assert.equal(complete.status, 200);
-  assert.deepEqual(classification, {subject: '국어', genre: '비문학'});
+  assert.deepEqual(classification, {subject: '국어', genre: '비문학', sections: [
+    {number: 1, label: '첫 지문', subject: '국어', genre: '비문학'},
+    {number: 2, label: '둘째 지문', subject: '국어', genre: '문학'}
+  ]});
   assert.equal(deleted, false);
-  const read = {action: 'read-pdf', ticket: recognitionTicket};
+  const read = {action: 'read-pdf', ticket: recognitionTicket, section: {number: 1, label: '첫 지문'}};
   assert.equal((await uploadPDF(read, 'other-student', blocked)).status, 400);
   assert.deepEqual(await uploadPDF(read, 'student', fetcher), {status: 200, body: {text: '지문'}});
+  assert.deepEqual(await uploadPDF({...read, section: {number: 2}}, 'student', fetcher),
+    {status: 200, body: {text: '지문'}});
+  assert.equal(deleted, false);
+  assert.equal((await uploadPDF({action: 'release-pdf', ticket: recognitionTicket}, 'student', fetcher)).status, 200);
   assert.equal(deleted, true);
 });

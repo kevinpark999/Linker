@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { classifyUploadedPDF, pdfPartBytes, readUploadedPDF } from './materials.mjs';
+import { classifyUploadedPDF, materialSection, pdfPartBytes, readUploadedPDF } from './materials.mjs';
 
 const partSize = 2000000;
 const maxSize = 10000000;
@@ -51,11 +51,12 @@ export async function uploadPDF(body, userId, fetcher = fetch) {
     }
     return part.id;
   }
-  async function recognizeFile(id, classify) {
+  const deleteFile = id => request('files/' + id, undefined, 'DELETE', 3000).catch(() => {});
+  async function recognizeFile(id, classify, section, keep) {
     try {
-      return ok(await readUploadedPDF(id, fetcher, classify));
+      return ok(await readUploadedPDF(id, fetcher, classify, section));
     } finally {
-      await request('files/' + id, undefined, 'DELETE', 3000).catch(() => {});
+      if (!keep) await deleteFile(id);
     }
   }
 
@@ -80,9 +81,16 @@ export async function uploadPDF(body, userId, fetcher = fetch) {
 
   const upload = readTicket(body.ticket, userId);
   if (!upload) return bad;
+  if (body.action === 'release-pdf') {
+    if (!upload.fileId) return bad;
+    await deleteFile(upload.fileId);
+    return ok({released: true});
+  }
   if (body.action === 'read-pdf') {
     if (!upload.fileId) return bad;
-    return recognizeFile(upload.fileId, false);
+    const section = materialSection(body.section);
+    if (upload.sectionCount ? !section || section.number > upload.sectionCount : section) return bad;
+    return recognizeFile(upload.fileId, false, section, Boolean(upload.sectionCount));
   }
   if (!upload.id) return bad;
   const path = 'uploads/' + upload.id;
@@ -103,12 +111,14 @@ export async function uploadPDF(body, userId, fetcher = fetch) {
   const {file} = await request(path + '/complete', {part_ids: parts});
   const id = file?.id;
   if (typeof id !== 'string' || !fileIdPattern.test(id)) throw new Error('Invalid PDF file ID');
-  if (body.classifyOnly !== true) return recognizeFile(id, body.classify === true);
+  if (body.classifyOnly !== true) return recognizeFile(id, body.classify === true, materialSection(body.section));
   try {
     const classification = await classifyUploadedPDF(id, fetcher);
-    return ok({...classification, recognitionTicket: issueTicket({fileId: id}, userId)});
+    return ok({...classification, recognitionTicket: issueTicket({
+      fileId: id, sectionCount: classification.sections?.length
+    }, userId)});
   } catch (error) {
-    await request('files/' + id, undefined, 'DELETE', 3000).catch(() => {});
+    await deleteFile(id);
     throw error;
   }
 }

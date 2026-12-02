@@ -25,6 +25,7 @@
     const transcript = element('div', 'live-transcript');
     const choices = element('div', 'live-choices');
     const readingChoices = element('div', 'reading-choices');
+    const batchChoices = element('div', 'reading-choices batch-choices');
     const readingQuestion = element('p', 'reading-question', '어떤 도움을 원하세요?');
     const directLabel = element('label', 'reading-direct');
     const directInput = element('textarea');
@@ -34,15 +35,19 @@
     const thinkOpening = '[사고 모드 시작]\n';
     const solveOpening = '[첨부 문제]\n';
     const initialPlaceholder = input.placeholder;
-    let id, problem, reading, pending, retry, materialRequest, attachmentURL;
+    const attachmentURLs = new Set();
+    const uploads = new Set();
+    let id, problem, reading, pending, retry, materialRequest, batch;
     let turns = 0, revision = 0, enabled = false, preparing = false, writing = false;
 
-    transcript.hidden = choices.hidden = readingChoices.hidden = true;
+    transcript.hidden = choices.hidden = readingChoices.hidden = batchChoices.hidden = true;
     transcript.setAttribute('role', 'log');
     choices.setAttribute('role', 'group');
     choices.setAttribute('aria-label', '심층해석 시작 선택지');
     readingChoices.setAttribute('role', 'group');
     readingChoices.setAttribute('aria-label', readingQuestion.textContent);
+    batchChoices.setAttribute('role', 'group');
+    batchChoices.setAttribute('aria-label', '어떤 자료를 해설할까요?');
     readingChoices.append(readingQuestion);
     for (const [intent, label] of [
       ['passage', '지문 해설'], ['both', '지문 해설과 문제 해설'], ['questions', '문제 해설만']
@@ -63,7 +68,7 @@
     directLabel.append(element('span', '', '직접 입력'), directInput);
     readingChoices.append(directLabel);
     empty.before(reader);
-    reader.append(empty, transcript, choices, readingChoices, retryAnswer);
+    reader.append(empty, transcript, batchChoices, choices, readingChoices, retryAnswer);
     note.setAttribute('role', 'status');
     input.maxLength = 4000;
     send.setAttribute('aria-label', '메시지 보내기');
@@ -71,6 +76,7 @@
     const material = window.linkerMaterial(view, post, {
       status: text => { note.textContent = text; },
       stage: stageProblem,
+      stageBatch,
       busy: value => {
         preparing = value;
         send.disabled = !enabled || Boolean(pending) || preparing;
@@ -97,26 +103,81 @@
     function clearProblem() {
       reading?.abort();
       reading = null;
-      if (attachmentURL) URL.revokeObjectURL(attachmentURL);
-      attachmentURL = null;
       problem = null;
     }
-    function stageProblem(item) {
+    function clearAttachments() {
+      for (const url of attachmentURLs) URL.revokeObjectURL(url);
+      attachmentURLs.clear();
+      for (const item of uploads) item.release?.();
+      uploads.clear();
+    }
+    function batchItemLabel(item) {
+      return item.section ? item.file.name + ' · ' + item.section.label : item.file.name;
+    }
+    function showBatchChoices() {
+      if (!batch) return;
+      batchChoices.replaceChildren(element('p', 'reading-question', '어떤 자료를 해설할까요?'));
+      batch.items.forEach((item, index) => {
+        const control = button((index + 1) + '. ' + batchItemLabel(item));
+        control.disabled = batch.done.has(item);
+        control.addEventListener('click', () => startBatchItem(item));
+        batchChoices.append(control);
+      });
+      const all = button('모두 순서대로 해설');
+      all.addEventListener('click', () => {
+        if (pending || preparing || !batch) return;
+        const next = batch.items.find(item => !batch.done.has(item));
+        if (!next) return;
+        batch.all = true;
+        startBatchItem(next);
+      });
+      batchChoices.append(all);
+      batchChoices.hidden = !batch.items.some(item => !batch.done.has(item));
+      empty.hidden = !batchChoices.hidden || !transcript.hidden;
+      scrollToLatest();
+    }
+    function stageBatch(items) {
+      if (pending || preparing) return false;
+      open();
+      onNew();
+      batch = {items, done: new Set(), current: null, all: false};
+      showBatchChoices();
+      update('');
+      return true;
+    }
+    function startBatchItem(item) {
+      if (pending || preparing || !batch || batch.done.has(item)) return;
+      id = retry = null;
+      turns = 0;
+      writing = false;
+      batch.current = item;
+      batchChoices.hidden = true;
+      stageProblem(item, true);
+    }
+    function stageProblem(item, keepHistory = false) {
       if (turns || writing) return false;
       if (pending || preparing) return false;
       clearProblem();
+      if (!keepHistory) {
+        clearAttachments();
+        batch = null;
+        batchChoices.hidden = true;
+        transcript.replaceChildren();
+      }
       problem = item;
+      uploads.add(item.source ?? item);
       writing = false;
-      transcript.replaceChildren();
       const card = message('user', '');
       card.classList.add('problem-original');
-      attachmentURL = URL.createObjectURL(item.file);
-      if (item.image) {
+      if (keepHistory) card.append(element('span', 'batch-file-name', batchItemLabel(item)));
+      if (item.image && !item.source) {
         const image = element('img');
         image.src = item.image;
         image.alt = '첨부한 문제 사진';
         card.append(image);
-      } else {
+      } else if (!item.source) {
+        const attachmentURL = URL.createObjectURL(item.file);
+        attachmentURLs.add(attachmentURL);
         const link = element('a', '', item.file.name);
         link.href = attachmentURL;
         link.download = item.file.name;
@@ -148,6 +209,8 @@
       materialRequest?.abort();
       materialRequest = null;
       clearProblem();
+      clearAttachments();
+      batch = null;
       material.reset();
       retry = null;
       id = thread?.id;
@@ -155,7 +218,7 @@
       writing = false;
       transcript.replaceChildren();
       transcript.hidden = true;
-      choices.hidden = readingChoices.hidden = retryAnswer.hidden = true;
+      choices.hidden = readingChoices.hidden = batchChoices.hidden = retryAnswer.hidden = true;
       directInput.value = '';
       empty.hidden = false;
       input.value = '';
@@ -169,7 +232,7 @@
     }
     function readOpening(item) {
       if (!item.recognition) {
-        item.recognition = item.read({signal: reading.signal}).catch(error => {
+        item.recognition = item.read({signal: reading.signal}, item.section).catch(error => {
           item.recognition = null;
           return {error};
         });
@@ -178,9 +241,9 @@
     }
     async function showOpening(item) {
       retryAnswer.hidden = true;
+      reading = new AbortController();
       if (!item.classification) {
         update('과목을 확인하고 있어요.');
-        reading = new AbortController();
         try {
           item.classification = await item.classify({signal: reading.signal});
         } catch (error) {
@@ -191,8 +254,33 @@
         }
       }
       if (problem !== item || !enabled) return;
-      const {subject, genre} = item.classification;
+      const {subject, genre, sections} = item.classification;
+      if (sections?.length > 1) {
+        const grouped = sections.map(section => ({
+          file: item.file, image: item.image, source: item, section,
+          read: item.read, classification: {subject: section.subject, genre: section.genre}
+        }));
+        if (batch?.current === item) {
+          batch.items.splice(batch.items.indexOf(item), 1, ...grouped);
+          if (batch.all) { startBatchItem(grouped[0]); return; }
+          batch.current = null;
+        } else {
+          batch = {items: grouped, done: new Set(), current: null, all: false};
+        }
+        problem = null;
+        showBatchChoices();
+        update('');
+        return;
+      }
       void readOpening(item);
+      if (batch?.all && batch.current === item) {
+        const nonfiction = subject === '국어' && genre === '비문학';
+        const request = nonfiction
+          ? '이 자료에 있는 지문이나 문제를 순서대로 해설해 주세요.'
+          : mode === 'think' ? '처음부터 모르겠어요' : '';
+        await sendOpening(request, nonfiction ? 'direct' : undefined);
+        return;
+      }
       if (subject === '국어' && genre === '비문학') {
         readingChoices.hidden = false;
         readingChoices.querySelector('button')?.focus({preventScroll: true});
@@ -217,13 +305,13 @@
       if (current !== revision || problem !== item) return;
       preparing = false;
       if (!text) {
-        retryAnswer.hidden = mode !== 'solve' || !readingChoices.hidden;
+        retryAnswer.hidden = !batch?.all && (mode !== 'solve' || !readingChoices.hidden);
         update(error?.message || '첨부한 자료에서 문제를 읽지 못했어요. 다른 자료를 선택해 주세요.');
         return;
       }
       const {subject, genre} = item.classification;
       const question = opening + JSON.stringify({
-        fileName: item.file.name.slice(0, 160), context: text, subject, genre, response, intent
+        fileName: batchItemLabel(item).slice(0, 160), context: text, subject, genre, response, intent
       });
       if (question.length > 4000) {
         update('문제와 설명을 합쳐 4000자 이내로 보내 주세요.');
@@ -243,6 +331,7 @@
       update('응답을 작성하고 있어요.');
       scrollToLatest();
       let error;
+      let completed;
       try {
         const turn = await post('/api/chat', attempt);
         onSaved(attempt.id, pending === attempt);
@@ -253,6 +342,7 @@
         directInput.value = '';
         input.placeholder = initialPlaceholder;
         // The original attachment remains visible until another conversation is opened.
+        completed = problem;
         problem = null;
         message('assistant', turn.answer);
         scrollToLatest();
@@ -262,10 +352,22 @@
         bubble?.remove();
         choices.hidden = !wasChoice;
         readingChoices.hidden = !wasReadingChoice;
-        retryAnswer.hidden = !(mode === 'solve' && problem && !wasReadingChoice);
+        retryAnswer.hidden = !problem || (!batch?.all && (mode !== 'solve' || wasReadingChoice));
         if (!wasReadingChoice) input.value ||= response;
       } finally {
         if (pending === attempt) { pending = null; update(error); }
+      }
+      if (completed && batch?.current === completed) {
+        batch.done.add(completed);
+        const source = completed.source ?? completed;
+        if (!batch.items.some(item => (item.source ?? item) === source && !batch.done.has(item))) {
+          source.release?.();
+          uploads.delete(source);
+        }
+        batch.current = null;
+        const next = batch.items.find(item => !batch.done.has(item));
+        if (batch.all && next) startBatchItem(next);
+        else showBatchChoices();
       }
     }
     async function submit(value) {
