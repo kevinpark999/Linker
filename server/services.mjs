@@ -78,13 +78,14 @@ export function chatInput(body) {
   const material = uploadedStudyMaterial(input[0].content);
   const subject = material?.subject ?? '수학';
   const intent = material?.intent;
-  const readingTask = typeof intent === 'string' && Object.hasOwn(readingIntents, intent) ? readingIntents[intent] : null;
+  const readingTask = subject === '국어' && typeof intent === 'string' && Object.hasOwn(readingIntents, intent)
+    ? readingIntents[intent] : null;
   const role = subject === '기타'
     ? '너는 첨부 문제의 내용에 맞춰 학습을 돕는 교사다.'
     : '너는 수능 ' + subject + (body.mode === 'think' ? ' 개인 과외교사다.' : ' 해설 교사다.');
   return {
     instructions: (subject === '수학' && body.mode === 'think' ? tutorInstructions : role + ' ' + (readingTask ?
-      ' 학생이 선택한 비문학 학습 방식이다. ' + readingTask +
+      ' 학생이 선택한 국어 학습 방식이다. ' + readingTask +
       ' 첫 사용자 메시지의 context는 첫 첨부 자료다. 첫 첨부, 이후 첨부, 학생이 직접 적은 지문과 문제를 함께 확인한다.' +
       ' 지문만 있고 문제 해설을 원하면 문제를 올려 달라고 한다. 문제만 있고 지문 해설을 원하면 문제와 함께 제시된 지문을 올려 달라고 한다.' +
       ' 문제 해설만 원해도 문항이 지문에 의존하고 지문이 없으면 그 지문을 요청한다. 선택한 요청에 필요한 자료만 요청하고, 빠진 지문이나 문제를 추측하지 않는다.' +

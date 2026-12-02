@@ -40,6 +40,16 @@ test('the chosen nonfiction task controls the response in both modes', () => {
   }
 });
 
+test('literature uses the selected Korean reading task in both modes', () => {
+  const content = '[첨부 문제]\n' + JSON.stringify({
+    fileName: '문학.pdf', context: '고전 소설과 문항', subject: '국어', genre: '문학', intent: 'both'
+  });
+  for (const mode of ['think', 'solve']) {
+    const input = chatInput({mode, messages: [{role: 'user', content}]});
+    assert.match(input.instructions, /지문을 처음부터 함께 읽는 해설을 진행한 뒤 문제를 해설/);
+  }
+});
+
 test('NEIS search passes school type and shows location for matching school names', async () => {
   const schools = await searchSchools('서울고등학교', '고등학교', async value => {
     const url = new URL(value);

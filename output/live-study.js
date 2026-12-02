@@ -24,7 +24,13 @@
     return subject ? {subject} : {subject: '기타'};
   }
 
-  const isNonfiction = ({subject, genre}) => subject === '국어' && genre === '비문학';
+  const startPresets = {
+    국어: [['지문 해설', 'passage'], ['지문 해설과 문제 해설', 'both'], ['문제 해설만', 'questions']],
+    영어: [['영어 지문 해설', 'direct'], ['문장 구조·어휘 설명', 'direct'], ['영어 문제 해설', 'direct']],
+    과학: [['과학 개념 설명', 'direct'], ['실험·그래프 해석', 'direct'], ['과학 문제 해설', 'direct']],
+    사회: [['사회 개념·배경 설명', 'direct'], ['자료·사례 해석', 'direct'], ['사회 문제 해설', 'direct']],
+    기타: [['자료 해설', 'direct'], ['핵심 개념 설명', 'direct'], ['문제 해설', 'direct']]
+  };
 
   function setupChat(view, mode, post, onSaved, onNew) {
     const composer = view.querySelector('.composer');
@@ -34,11 +40,10 @@
     const empty = view.querySelector('.empty');
     const reader = element('div', 'chat-reader');
     const transcript = element('div', 'live-transcript');
-    const choices = element('div', 'live-choices');
+    const choices = element('div', 'reading-choices math-start-choices');
     const readingChoices = element('div', 'reading-choices');
     const batchChoices = element('div', 'reading-choices batch-choices');
     const readingQuestion = element('p', 'reading-question', '어떤 도움을 원하세요?');
-    const quickExplain = button('첨부 자료 해설');
     const readingPresets = [];
     const directLabel = element('label', 'reading-direct');
     const directInput = element('textarea');
@@ -56,18 +61,15 @@
     transcript.hidden = choices.hidden = readingChoices.hidden = batchChoices.hidden = true;
     transcript.setAttribute('role', 'log');
     choices.setAttribute('role', 'group');
-    choices.setAttribute('aria-label', '심층해석 시작 선택지');
+    choices.setAttribute('aria-label', '어떤 도움을 원하세요?');
     readingChoices.setAttribute('role', 'group');
     readingChoices.setAttribute('aria-label', readingQuestion.textContent);
     batchChoices.setAttribute('role', 'group');
     batchChoices.setAttribute('aria-label', '어떤 자료를 해설할까요?');
-    quickExplain.addEventListener('click', () => sendOpening('첨부 자료를 해설해 주세요.', 'direct'));
-    readingChoices.append(readingQuestion, quickExplain);
-    for (const [intent, label] of [
-      ['passage', '지문 해설'], ['both', '지문 해설과 문제 해설'], ['questions', '문제 해설만']
-    ]) {
-      const control = button(label);
-      control.addEventListener('click', () => sendOpening(label, intent));
+    readingChoices.append(readingQuestion);
+    for (let index = 0; index < 3; index++) {
+      const control = button('');
+      control.addEventListener('click', () => sendOpening(control.textContent, control.dataset.intent));
       readingPresets.push(control);
       readingChoices.append(control);
     }
@@ -259,17 +261,13 @@
       }
       return item.recognition;
     }
-    function showInitialQuestion(classification, quick = false) {
-      choices.hidden = true;
-      readingChoices.hidden = true;
-      if (isNonfiction(classification) || (quick && (classification.subject !== '수학' || mode === 'solve'))) {
-        const generic = !isNonfiction(classification);
-        quickExplain.hidden = !generic;
-        readingPresets.forEach(control => { control.hidden = generic; });
-        readingChoices.hidden = false;
-      } else if (mode === 'think') {
-        choices.hidden = false;
-      }
+    function showInitialQuestion({subject}) {
+      choices.hidden = subject !== '수학';
+      readingChoices.hidden = !choices.hidden;
+      const presets = startPresets[subject] ?? startPresets.기타;
+      readingPresets.forEach((control, index) => {
+        [control.textContent, control.dataset.intent] = presets[index];
+      });
       update();
       scrollToLatest();
     }
@@ -320,22 +318,29 @@
       retryAnswer.hidden = true;
       reading ??= new AbortController();
       const inspection = inspectOpening(item);
-      if (!item.classification && !batch?.all) showInitialQuestion(item.hint, true);
+      if (!item.classification && !batch?.all) showInitialQuestion(item.hint);
       if (!await inspection || problem !== item) return;
       void readOpening(item);
-      if (preparing || writing || directInput.value.trim() && !item.request) return;
+      if (preparing || writing) return;
+      if (item.classification.subject === '수학' && directInput.value.trim() && !item.request) {
+        input.value = directInput.value;
+        directInput.value = '';
+        writing = true;
+        readingChoices.hidden = true;
+        update();
+        input.focus();
+        return;
+      }
       if (item.request) {
         await sendOpening(item.request.response, item.request.intent);
       } else if (batch?.all && batch.current === item) {
-        const nonfiction = isNonfiction(item.classification);
-        const request = nonfiction
+        const korean = item.classification.subject === '국어';
+        const request = korean
           ? '이 자료에 있는 지문이나 문제를 순서대로 해설해 주세요.'
           : mode === 'think' ? '처음부터 모르겠어요' : '';
-        await sendOpening(request, nonfiction ? 'direct' : undefined);
-      } else if (mode === 'solve' && item.classification.subject !== '기타' && !isNonfiction(item.classification)) {
-        await sendOpening('');
+        await sendOpening(request, korean ? 'direct' : undefined);
       } else {
-        showInitialQuestion(item.classification, item.classification.subject === '기타');
+        showInitialQuestion(item.classification);
       }
     }
     async function sendOpening(response, intent) {
@@ -429,22 +434,21 @@
       if (problem) await sendOpening(question);
       else await sendTurn(question, question);
     }
-    if (mode === 'think') {
-      const labels = ['어디서 막혔는지 모르겠어요', '처음부터 모르겠어요', '풀이 확인해주세요', '말로 설명하기'];
-      labels.forEach((label, index) => {
-        const control = button(label);
-        control.addEventListener('click', () => {
-          if (pending || preparing || !problem) return;
-          if (index < 2) return void sendOpening(label);
-          writing = true;
-          choices.hidden = true;
-          input.placeholder = index === 2 ? '풀이를 적거나 자료를 첨부해 주세요.' : '어디까지 풀었는지 또는 궁금한 점을 적어 주세요.';
-          update();
-          input.focus();
-        });
-        choices.append(control);
+    choices.append(element('p', 'reading-question', '어떤 도움을 원하세요?'));
+    const mathLabels = ['어디서 막혔는지 모르겠어요', '처음부터 모르겠어요', '풀이 확인해주세요', '말로 설명하기'];
+    mathLabels.forEach((label, index) => {
+      const control = button(label);
+      control.addEventListener('click', () => {
+        if (pending || preparing || !problem) return;
+        if (index < 2) return void sendOpening(label);
+        writing = true;
+        choices.hidden = true;
+        input.placeholder = index === 2 ? '풀이를 적거나 자료를 첨부해 주세요.' : '어디까지 풀었는지 또는 궁금한 점을 적어 주세요.';
+        update();
+        input.focus();
       });
-    }
+      choices.append(control);
+    });
     retryAnswer.addEventListener('click', () => { if (problem) void showOpening(problem); });
     send.addEventListener('click', () => submit(input.value));
     input.addEventListener('keydown', event => {
