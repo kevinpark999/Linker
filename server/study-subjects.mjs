@@ -7,10 +7,10 @@ export function uploadedStudyMaterial(question) {
   const prefix = studyOpeningPrefix(question);
   if (!prefix) return null;
   try {
-    const {subject, fileName, context, intent} = JSON.parse(question.slice(prefix.length));
+    const {subject, fileName, context, intent, genre} = JSON.parse(question.slice(prefix.length));
     if (typeof fileName === 'string' && fileName.trim() &&
         typeof context === 'string' && context.trim() && studySubjects.includes(subject)) {
-      return {subject, intent};
+      return {subject, intent, genre: subject === '국어' && ['문학', '비문학'].includes(genre) ? genre : undefined};
     }
   } catch { /* Older records may contain plain text. */ }
   return null;

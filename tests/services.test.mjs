@@ -35,6 +35,10 @@ test('the chosen nonfiction task controls the response in both modes', () => {
       assert.match(input.instructions, /지문만 있고 문제 해설을 원하면 문제를 올려 달라고/);
       assert.match(input.instructions, /문제만 있고 지문 해설을 원하면 문제와 함께 제시된 지문을 올려 달라고/);
       assert.match(input.instructions, /빠진 자료를 받으면 이미 올린 자료와 함께 사용/);
+      assert.match(input.instructions, /번호 바로 옆에 해당 원문 문장/);
+      assert.match(input.instructions, /현재 읽는 부분과 그 앞에서 확인한 내용만/);
+      assert.match(input.instructions, /읽는 도중 학생이 질문하면 먼저 질문에 직접 답한다/);
+      assert.match(input.instructions, /특정 문항·선지를 직접 물으면 그 문제부터 답한다/);
       assert.doesNotMatch(input.instructions, /곧바로 정답과 풀이를 제시/);
     }
   }
@@ -47,6 +51,7 @@ test('literature uses the selected Korean reading task in both modes', () => {
   for (const mode of ['think', 'solve']) {
     const input = chatInput({mode, messages: [{role: 'user', content}]});
     assert.match(input.instructions, /지문을 처음부터 함께 읽는 해설을 진행한 뒤 문제를 해설/);
+    assert.doesNotMatch(input.instructions, /수능 국어 비문학은 학생과 같은 위치/);
   }
 });
 
