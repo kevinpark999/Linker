@@ -4,7 +4,9 @@ import { validateProfile, searchSchools, chatInput, askGPT, askTutor } from '../
 import { readTutorAnswer, unverifiedTutor } from '../server/deep-study.mjs';
 import { recordStudyTime, studyChat, studyOverview, studyThread, updateStudy } from '../server/study.mjs';
 import { saveLearningProfile, suggestNicknames } from '../server/study-profile.mjs';
-import { validateImage, validatePDF, readMaterial, findProblem } from '../server/materials.mjs';
+import { validateImage, validatePDF, readMaterial, classifyTextMaterial, findProblem } from '../server/materials.mjs';
+import { uploadPDF } from '../server/material-upload.mjs';
+import { usesMathTutor } from '../server/study-subjects.mjs';
 
 const json = (res, status, body) => {
   res.statusCode = status;
@@ -129,9 +131,18 @@ export default async function handler(req, res) {
     const profile = await db.query('select 1 from public.learning_profiles where user_id = $1', [userId]);
     if (!profile.rowCount) return json(res, 403, { error: '학습 프로필을 먼저 설정해 주세요.' });
     if (route === '/api/material') {
+      if (Object.hasOwn(body, 'action')) {
+        const result = await uploadPDF(body, userId);
+        return json(res, result.status, result.body);
+      }
+      if (Object.hasOwn(body, 'text')) {
+        const text = typeof body.text === 'string' ? body.text.trim() : '';
+        if (!text || text.length > 3000) return json(res, 400, {error: '내용이 있는 3000자 이하의 텍스트를 보내 주세요.'});
+        return json(res, 200, await classifyTextMaterial(text));
+      }
       const material = validateImage(body) || validatePDF(body);
-      if (!material) return json(res, 400, {error: '2MB 이하의 이미지 또는 PDF를 선택해 주세요.'});
-      return json(res, 200, await readMaterial(material));
+      if (!material) return json(res, 400, {error: '첨부를 읽을 수 없어요. 사진이나 10MB 이하의 PDF를 다시 선택해 주세요.'});
+      return json(res, 200, await readMaterial(material, fetch, {classify: body.classify === true}));
     }
     if (route === '/api/problem-search') {
       const description = typeof body.description === 'string' ? body.description.trim() : '';
@@ -144,7 +155,7 @@ export default async function handler(req, res) {
     }
     const input = chatInput(body);
     if (!input) return json(res, 400, { error: '대화가 너무 길거나 입력 형식이 맞지 않습니다. 새 질문을 시작해 주세요.' });
-    if (body.mode === 'think') {
+    if (usesMathTutor(body.mode, input.input[0].content)) {
       const turn = await askTutor(input, null);
       return turn ? json(res, 200, { answer: readTutorAnswer(turn.stored).answer }) :
         json(res, unverifiedTutor.status, unverifiedTutor.body);

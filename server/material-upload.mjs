@@ -1,0 +1,97 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import { pdfPartBytes, readUploadedPDF } from './materials.mjs';
+
+const partSize = 2000000;
+const maxSize = 10000000;
+const uploadIdPattern = /^upload_[\w-]{1,128}$/;
+const partIdPattern = /^part_[\w-]{1,128}$/;
+const fileIdPattern = /^file[-_][\w-]{1,128}$/;
+const bad = {status: 400, body: {error: 'PDF 업로드가 올바르지 않아요. 10MB 이하의 PDF를 다시 선택해 주세요.'}};
+const ok = body => ({status: 200, body});
+
+function sign(payload, userId) {
+  return createHmac('sha256', process.env.BETTER_AUTH_SECRET)
+    .update(JSON.stringify(['pdf-upload', userId, payload])).digest();
+}
+
+function readTicket(ticket, userId) {
+  if (typeof ticket !== 'string' || !/^[\w-]{1,512}\.[\w-]{43}$/.test(ticket)) return null;
+  const [payload, digest] = ticket.split('.');
+  if (!timingSafeEqual(sign(payload, userId), Buffer.from(digest, 'base64url'))) return null;
+  const upload = JSON.parse(Buffer.from(payload, 'base64url').toString());
+  return upload.expires > Date.now() ? upload : null;
+}
+
+export async function uploadPDF(body, userId, fetcher = fetch) {
+  async function request(path, data, method = 'POST', timeout = 8000) {
+    const form = data instanceof FormData;
+    const response = await fetcher('https://api.openai.com/v1/' + path, {
+      method, redirect: 'error', signal: AbortSignal.timeout(timeout),
+      headers: {
+        Authorization: 'Bearer ' + process.env.OPENAI_API_KEY,
+        ...(form || !data ? {} : {'Content-Type': 'application/json'})
+      },
+      body: form ? data : data && JSON.stringify(data)
+    });
+    if (!response.ok) throw new Error('PDF upload request failed');
+    return response.json();
+  }
+
+  async function addPart(id, bytes) {
+    const data = new FormData();
+    data.append('data', new Blob([bytes]), 'part');
+    const part = await request('uploads/' + id + '/parts', data);
+    if (part.upload_id !== id || typeof part.id !== 'string' || !partIdPattern.test(part.id)) {
+      throw new Error('Invalid PDF upload part');
+    }
+    return part.id;
+  }
+
+  if (body.action === 'start-pdf') {
+    const {size, pdf} = body;
+    if (!Number.isSafeInteger(size) || size <= partSize || size > maxSize) return bad;
+    const bytes = pdfPartBytes(pdf);
+    if (bytes?.length !== partSize || bytes.subarray(0, 5).toString('ascii') !== '%PDF-') return bad;
+    const {id} = await request('uploads', {
+      bytes: size, filename: 'problem.pdf', mime_type: 'application/pdf', purpose: 'assistants',
+      expires_after: {anchor: 'created_at', seconds: 3600}
+    });
+    if (typeof id !== 'string' || !uploadIdPattern.test(id)) throw new Error('Invalid PDF upload ID');
+    try {
+      const partId = await addPart(id, bytes);
+      const payload = Buffer.from(JSON.stringify({
+        id, partId, size, expires: Date.now() + 15 * 60 * 1000
+      })).toString('base64url');
+      return ok({ticket: payload + '.' + sign(payload, userId).toString('base64url'), partId});
+    } catch (error) {
+      await request('uploads/' + id + '/cancel', undefined, 'POST', 3000).catch(() => {});
+      throw error;
+    }
+  }
+
+  const upload = readTicket(body.ticket, userId);
+  if (!upload) return bad;
+  const path = 'uploads/' + upload.id;
+  if (body.action === 'cancel-pdf') {
+    await request(path + '/cancel', undefined, 'POST', 3000).catch(() => {});
+    return ok({cancelled: true});
+  }
+  if (body.action === 'pdf-part') {
+    const bytes = pdfPartBytes(body.pdf);
+    if (!bytes?.length || (bytes.length !== partSize && bytes.length !== upload.size % partSize)) return bad;
+    return ok({partId: await addPart(upload.id, bytes)});
+  }
+  if (body.action !== 'finish-pdf') return bad;
+  const {parts} = body;
+  if (!Array.isArray(parts) || parts.length !== Math.ceil(upload.size / partSize) ||
+      parts[0] !== upload.partId || new Set(parts).size !== parts.length ||
+      !parts.every(part => typeof part === 'string' && partIdPattern.test(part))) return bad;
+  const {file} = await request(path + '/complete', {part_ids: parts});
+  const id = file?.id;
+  if (typeof id !== 'string' || !fileIdPattern.test(id)) throw new Error('Invalid PDF file ID');
+  try {
+    return ok(await readUploadedPDF(id, fetcher, body.classify === true));
+  } finally {
+    await request('files/' + id, undefined, 'DELETE', 3000).catch(() => {});
+  }
+}

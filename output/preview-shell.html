@@ -46,6 +46,13 @@
 #study-screens .history-row .history-item>span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #study-screens .live-choices{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:10px}
 #study-screens .live-choices button{padding:7px 10px;border:1px solid var(--line);border-radius:6px;background:var(--soft);color:var(--ink)}
+#study-screens .reading-choices{display:grid;gap:6px;margin:8px 0 14px}
+#study-screens :is(.live-choices,.reading-choices)[hidden]{display:none}
+#study-screens .reading-question{margin-bottom:4px;color:var(--ink);font-weight:600;font-size:14px}
+#study-screens .reading-choices button,#study-screens .reading-direct{min-height:42px;padding:9px 12px;border:1px solid var(--line);border-radius:7px;background:var(--page);color:var(--ink);font:inherit;font-size:13px;text-align:left}
+#study-screens .reading-choices button:hover{background:var(--soft)}
+#study-screens .reading-direct{display:grid;gap:7px}
+#study-screens .reading-direct textarea{width:100%;min-height:48px;padding:7px 9px;border:1px solid var(--line);border-radius:5px;background:var(--soft);color:var(--ink);font:inherit;resize:vertical}
 #study-screens .attach:disabled,#study-screens .send:disabled{opacity:.45;cursor:default}
 #study-screens .material-picker{display:flex;gap:8px;flex-wrap:wrap;padding:12px 0;border-top:1px solid var(--line);margin-top:10px}
 #study-screens .material-picker[hidden],#study-screens .material-preview[hidden],#study-screens .material-result[hidden]{display:none}

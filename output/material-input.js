@@ -6,6 +6,8 @@
     return node;
   };
   const button = text => { const node = make('button', text); node.type = 'button'; return node; };
+  const pdfLimit = 10000000;
+  const pdfPartSize = 2000000;
   const dataURL = blob => new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result);
@@ -15,6 +17,29 @@
   const jpeg = canvas => new Promise((resolve, reject) => canvas.toBlob(
     blob => blob ? resolve(blob) : reject(new Error('사진을 저장하지 못했어요.')), 'image/jpeg', .85
   ));
+  async function readPDF(file, post, options, classify) {
+    if (file.size <= pdfPartSize) {
+      const pdf = await dataURL(file);
+      return post('/api/material', {pdf, classify}, options);
+    }
+
+    let ticket;
+    try {
+      const first = await dataURL(file.slice(0, pdfPartSize, 'application/pdf'));
+      const start = await post('/api/material', {action: 'start-pdf', size: file.size, pdf: first}, options);
+      ticket = start.ticket;
+      const parts = [start.partId];
+      for (let offset = pdfPartSize; offset < file.size; offset += pdfPartSize) {
+        const pdf = await dataURL(file.slice(offset, offset + pdfPartSize, 'application/pdf'));
+        const part = await post('/api/material', {action: 'pdf-part', ticket, pdf}, options);
+        parts.push(part.partId);
+      }
+      return await post('/api/material', {action: 'finish-pdf', ticket, parts, classify}, options);
+    } catch (error) {
+      if (ticket) await post('/api/material', {action: 'cancel-pdf', ticket}).catch(() => {});
+      throw error;
+    }
+  }
   function draw(source, width, height) {
     const scale = Math.min(1, 2400 / Math.max(width, height));
     const canvas = make('canvas');
@@ -138,14 +163,15 @@
           if (file.size > 12000) throw new Error('텍스트 파일은 12KB 이하로 선택해 주세요.');
           const text = (await file.text()).trim();
           if (!text || text.length > 3000) throw new Error('내용이 있는 3000자 이하의 텍스트 파일을 선택해 주세요.');
-          item = {file, read: async () => text};
+          item = {file, read: (options, classify = false) => classify
+            ? post('/api/material', {text}, options) : Promise.resolve({text})};
         } else if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
-          if (file.size > 2000000) throw new Error('PDF는 2MB 이하로 선택해 주세요.');
-          const pdf = await dataURL(new Blob([file], {type: 'application/pdf'}));
-          item = {file, read: options => post('/api/material', {pdf}, options).then(result => result.text)};
+          if (file.size > pdfLimit) throw new Error('PDF는 10MB 이하로 선택해 주세요.');
+          const pdf = file.slice(0, file.size, 'application/pdf');
+          item = {file, read: (options, classify = false) => readPDF(pdf, post, options, classify)};
         } else {
           const image = await imageData(file);
-          item = {file, image, read: options => post('/api/material', {image}, options).then(result => result.text)};
+          item = {file, image, read: (options, classify = false) => post('/api/material', {image, classify}, options)};
         }
         if (current !== revision) return;
         loading = false;
@@ -188,7 +214,7 @@
         busy(true); sync();
         status('첨부 자료를 읽고 있어요.');
         try {
-          const text = await item.read({signal});
+          const {text} = await item.read({signal});
           if (current !== revision) return null;
           const combined = [question, text].filter(Boolean).join('\n\n');
           if (combined.length > 4000) throw new Error('첨부 내용과 설명을 합쳐 4000자 이내로 보내 주세요.');

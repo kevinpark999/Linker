@@ -24,6 +24,10 @@
     const reader = element('div', 'chat-reader');
     const transcript = element('div', 'live-transcript');
     const choices = element('div', 'live-choices');
+    const readingChoices = element('div', 'reading-choices');
+    const readingQuestion = element('p', 'reading-question', '어떤 도움을 원하세요?');
+    const directLabel = element('label', 'reading-direct');
+    const directInput = element('textarea');
     const retryAnswer = button('해설 다시 요청');
     retryAnswer.className = 'account-secondary';
     retryAnswer.hidden = true;
@@ -33,12 +37,33 @@
     let id, problem, reading, pending, retry, materialRequest, attachmentURL;
     let turns = 0, revision = 0, enabled = false, preparing = false, writing = false;
 
-    transcript.hidden = choices.hidden = true;
+    transcript.hidden = choices.hidden = readingChoices.hidden = true;
     transcript.setAttribute('role', 'log');
     choices.setAttribute('role', 'group');
     choices.setAttribute('aria-label', '심층해석 시작 선택지');
+    readingChoices.setAttribute('role', 'group');
+    readingChoices.setAttribute('aria-label', readingQuestion.textContent);
+    readingChoices.append(readingQuestion);
+    for (const [intent, label] of [
+      ['passage', '지문 해설'], ['both', '지문 해설과 문제 해설'], ['questions', '문제 해설만']
+    ]) {
+      const control = button(label);
+      control.addEventListener('click', () => sendOpening(label, intent));
+      readingChoices.append(control);
+    }
+    directInput.rows = 2;
+    directInput.maxLength = 4000;
+    directInput.placeholder = '원하는 도움을 적고 Enter를 누르세요.';
+    directInput.addEventListener('keydown', event => {
+      if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+      event.preventDefault();
+      const request = directInput.value.trim();
+      if (request) void sendOpening(request, 'direct');
+    });
+    directLabel.append(element('span', '', '직접 입력'), directInput);
+    readingChoices.append(directLabel);
     empty.before(reader);
-    reader.append(empty, transcript, choices, retryAnswer);
+    reader.append(empty, transcript, choices, readingChoices, retryAnswer);
     note.setAttribute('role', 'status');
     input.maxLength = 4000;
     send.setAttribute('aria-label', '메시지 보내기');
@@ -97,14 +122,12 @@
         link.download = item.file.name;
         card.append(link);
       }
-      choices.hidden = mode !== 'think';
-      retryAnswer.hidden = true;
+      choices.hidden = readingChoices.hidden = retryAnswer.hidden = true;
+      directInput.value = '';
       input.value = '';
       input.placeholder = initialPlaceholder;
-      update();
+      void showOpening(item);
       scrollToLatest();
-      if (mode === 'solve') void sendOpening('');
-      else choices.querySelector('button')?.focus({preventScroll: true});
       return true;
     }
     function savedQuestion(text) {
@@ -132,7 +155,8 @@
       writing = false;
       transcript.replaceChildren();
       transcript.hidden = true;
-      choices.hidden = retryAnswer.hidden = true;
+      choices.hidden = readingChoices.hidden = retryAnswer.hidden = true;
+      directInput.value = '';
       empty.hidden = false;
       input.value = '';
       input.placeholder = initialPlaceholder;
@@ -143,33 +167,56 @@
       update();
       requestAnimationFrame(scrollToLatest);
     }
-    async function sendOpening(response) {
+    function readOpening(item) {
+      if (!item.recognition) {
+        reading = new AbortController();
+        item.recognition = item.read({signal: reading.signal}, true).catch(error => {
+          item.recognition = null;
+          return {error};
+        });
+      }
+      return item.recognition;
+    }
+    async function showOpening(item) {
+      retryAnswer.hidden = true;
+      update('첨부한 자료를 읽고 있어요.');
+      const {text, subject, genre, error} = await readOpening(item);
+      if (problem !== item || !enabled) return;
+      if (!text) {
+        retryAnswer.hidden = false;
+        update(error?.message || '첨부한 자료를 읽지 못했어요. 다시 시도해 주세요.');
+        return;
+      }
+      if (subject === '국어' && genre === '비문학') {
+        readingChoices.hidden = false;
+        readingChoices.querySelector('button')?.focus({preventScroll: true});
+      } else if (mode === 'solve') {
+        await sendOpening('');
+        return;
+      } else {
+        choices.hidden = false;
+        choices.querySelector('button')?.focus({preventScroll: true});
+      }
+      update();
+      scrollToLatest();
+    }
+    async function sendOpening(response, intent) {
       if (!enabled || !problem || pending || preparing) return;
       const item = problem, current = revision;
       const opening = mode === 'think' ? thinkOpening : solveOpening;
       retryAnswer.hidden = true;
-      if (!item.context) {
-        preparing = true;
-        update('첨부한 문제의 조건과 수식을 읽고 있어요.');
-        reading = new AbortController();
-        try { item.context = String(await item.read({signal: reading.signal})).trim(); }
-        catch (error) {
-          if (current !== revision || problem !== item) return;
-          preparing = false;
-          retryAnswer.hidden = mode !== 'solve';
-          update(error.message || '첨부 자료를 읽지 못했어요. 다시 시도해 주세요.');
-          return;
-        }
-        if (current !== revision || problem !== item) return;
-        preparing = false;
-      }
-      if (!item.context) {
+      preparing = true;
+      update('첨부한 문제를 읽고 있어요.');
+      const {text, subject, genre, error} = await readOpening(item);
+      if (current !== revision || problem !== item) return;
+      preparing = false;
+      if (!text) {
         retryAnswer.hidden = mode !== 'solve';
-        update('첨부한 자료에서 문제를 읽지 못했어요. 다른 자료를 선택해 주세요.');
+        update(error?.message || '첨부한 자료에서 문제를 읽지 못했어요. 다른 자료를 선택해 주세요.');
         return;
       }
       const question = opening + JSON.stringify({
-        fileName: item.file.name.slice(0, 160), context: item.context, response
+        fileName: item.file.name.slice(0, 160), context: text, subject, genre, response, intent
       });
       if (question.length > 4000) {
         update('문제와 설명을 합쳐 4000자 이내로 보내 주세요.');
@@ -180,9 +227,10 @@
     async function sendTurn(question, response) {
       id ??= crypto.randomUUID();
       const wasChoice = !choices.hidden;
+      const wasReadingChoice = !readingChoices.hidden;
       const attempt = retry?.question === question ? retry : {id, mode, turnCount: turns, question, requestId: crypto.randomUUID()};
       retry = pending = attempt;
-      choices.hidden = true;
+      choices.hidden = readingChoices.hidden = true;
       input.value = '';
       const bubble = response ? message('user', response) : null;
       update('응답을 작성하고 있어요.');
@@ -195,6 +243,7 @@
         turns = turn.position;
         retry = null;
         writing = false;
+        directInput.value = '';
         input.placeholder = initialPlaceholder;
         // The original attachment remains visible until another conversation is opened.
         problem = null;
@@ -205,8 +254,9 @@
         error = failure.message;
         bubble?.remove();
         choices.hidden = !wasChoice;
-        retryAnswer.hidden = !(mode === 'solve' && problem);
-        input.value ||= response;
+        readingChoices.hidden = !wasReadingChoice;
+        retryAnswer.hidden = !(mode === 'solve' && problem && !wasReadingChoice);
+        if (!wasReadingChoice) input.value ||= response;
       } finally {
         if (pending === attempt) { pending = null; update(error); }
       }
@@ -240,7 +290,7 @@
         choices.append(control);
       });
     }
-    retryAnswer.addEventListener('click', () => sendOpening(''));
+    retryAnswer.addEventListener('click', () => { if (problem) void showOpening(problem); });
     send.addEventListener('click', () => submit(input.value));
     input.addEventListener('keydown', event => {
       if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && !send.disabled) {

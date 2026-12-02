@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {validateImage, validatePDF, readMaterial, findProblem} from '../server/materials.mjs';
+import {validateImage, validatePDF, readMaterial, classifyTextMaterial, findProblem} from '../server/materials.mjs';
 
 const mock = (answer, annotations = []) => async (_, options) => {
   const payload = JSON.parse(options.body);
@@ -45,6 +45,19 @@ test('problem search requires live search and rejects an unsupported claimed mat
   });
   assert.equal(result.found, false);
   assert.match(result.message, /찾지 못/);
+});
+test('first attachment returns the subject alongside the original-language transcript', async () => {
+  const text = 'Read the passage about gravity. What is its main idea?';
+  const image = 'data:image/png;base64,example';
+  const result = await readMaterial(image, mock(JSON.stringify({text, subject: '영어'})), {classify: true});
+  assert.deepEqual(result, {text, subject: '영어'});
+  const unknown = await readMaterial(image, mock(JSON.stringify({text, subject: '미분류'})), {classify: true});
+  assert.deepEqual(unknown, {text, subject: '기타'});
+  const plain = '다음 글의 관점과 일치하는 것을 고르시오.';
+  assert.deepEqual(await classifyTextMaterial(plain, mock(JSON.stringify({subject: '국어', genre: '비문학'}))),
+    {text: plain, subject: '국어', genre: '비문학'});
+  const literature = await readMaterial(image, mock(JSON.stringify({text: '소설 지문', subject: '국어', genre: '문학'})), {classify: true});
+  assert.deepEqual(literature, {text: '소설 지문', subject: '국어', genre: '문학'});
 });
 test('verified result supplies source links, refuses unsafe citations and handles no match', async () => {
   const json = JSON.stringify({found: true, problem: 'f(1)=1, f(2)를 구하시오.'});

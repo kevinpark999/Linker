@@ -2,6 +2,7 @@ import { askGPT, askTutor, chatInput } from './services.mjs';
 import { readTutorAnswer, unverifiedTutor } from './deep-study.mjs';
 import { displayStudyTitle, studyTitle } from './study-title.mjs';
 import { lockedTransaction } from './study-profile.mjs';
+import { usesMathTutor } from './study-subjects.mjs';
 
 const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 export const isStudyId = value => typeof value === 'string' && uuid.test(value);
@@ -57,8 +58,8 @@ export async function recordStudyTime(db, userId, elapsedMs) {
     select gen_random_uuid(), $1, start_at, finish from span where not exists (select 1 from extended)`, [userId, elapsedMs]));
 }
 
-function publicTurn(turn, mode) {
-  return mode === 'think' ? {...turn, answer: readTutorAnswer(turn.answer).answer} : turn;
+function publicTurn(turn, tutorMode) {
+  return tutorMode ? {...turn, answer: readTutorAnswer(turn.answer).answer} : turn;
 }
 
 export async function studyThread(db, userId, id) {
@@ -69,7 +70,8 @@ export async function studyThread(db, userId, id) {
     from public.study_threads t where t.user_id = $1 and t.id = $2 and t.turn_count > 0`, [userId, id]);
   const thread = rows[0];
   if (!thread) return missing;
-  return {status: 200, body: {...thread, turns: thread.turns.map(turn => publicTurn(turn, thread.mode))}};
+  const tutorMode = usesMathTutor(thread.mode, thread.turns[0]?.question ?? '');
+  return {status: 200, body: {...thread, turns: thread.turns.map(turn => publicTurn(turn, tutorMode))}};
 }
 
 export async function updateStudy(db, userId, { action, id, ids, name, folderId }) {
@@ -138,20 +140,22 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
         select 1 from public.study_folders where id = $5 and user_id = $2
       ) on conflict (id) do nothing`, [id, userId, mode, title, folderId]);
   }
-  const thread = (await db.query(`select mode, turn_count from public.study_threads
-    where id = $1 and user_id = $2`, [id, userId])).rows[0];
+  const thread = (await db.query(`select mode, turn_count,
+    (select question from public.study_turns where thread_id = t.id and user_id = t.user_id and position = 1) as "firstQuestion"
+    from public.study_threads t where id = $1 and user_id = $2`, [id, userId])).rows[0];
   if (!thread || thread.mode !== mode) return missing;
+  const tutorMode = usesMathTutor(mode, thread.firstQuestion ?? content);
   const previousResult = async () => (await db.query(`select position, question, answer from public.study_turns
     where thread_id = $1 and user_id = $2 and request_id = $3`, [id, userId, requestId])).rows[0];
   const matchingTurn = turn => turn && turn.question === content && turn.position === turnCount + 1
-    ? {status: 200, body: publicTurn(turn, mode)} : changed;
+    ? {status: 200, body: publicTurn(turn, tutorMode)} : changed;
   const repeated = await previousResult();
   if (repeated) return matchingTurn(repeated);
   if (thread.turn_count !== turnCount) return changed;
   const { rows } = turnCount === 0 ? {rows: []} : await db.query(`select question, answer from public.study_turns
     where user_id = $1 and thread_id = $2 and position <= $3
       and (position = 1 or position > $3 - 7) order by position`, [userId, id, turnCount]);
-  const history = mode === 'think' ? rows.map(row => ({...row, ...readTutorAnswer(row.answer)})) : rows;
+  const history = tutorMode ? rows.map(row => ({...row, ...readTutorAnswer(row.answer)})) : rows;
   const messages = history.flatMap(row => [
     {role: 'user', content: row.question},
     {role: 'assistant', content: row.answer}
@@ -165,13 +169,13 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
   const input = chatInput({ mode, messages });
   if (!input) return bad('대화 입력을 확인해 주세요.');
   let answer, title;
-  if (mode === 'think') {
+  if (tutorMode) {
     const previous = history.at(-1)?.state ?? null;
     const turn = await askTutor(input, previous, fetcher);
     if (!turn) return unverifiedTutor;
     ({stored: answer, title} = turn);
   } else {
-    if (turnCount === 0) input.instructions += ' 답변의 마지막 줄에 [학습 제목] 뒤에 문항 출처나 핵심 수학 개념을 28자 이내 한국어 한 줄로 써라.';
+    if (turnCount === 0) input.instructions += ' 답변의 마지막 줄에 [학습 제목] 뒤에 문항 출처나 핵심 학습 내용을 28자 이내 한국어 한 줄로 써라.';
     const response = await askGPT(input, fetcher);
     const heading = turnCount === 0 && response.match(/\n+\[학습 제목\]\s*([^\r\n]+)\s*$/u);
     answer = heading ? response.slice(0, heading.index).trim() || response : response;

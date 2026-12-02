@@ -2,6 +2,44 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { askGPT, chatInput, searchSchools, validateProfile } from '../server/services.mjs';
 
+test('the first uploaded subject is reused for replies and legacy conversations default to math', () => {
+  const opening = (prefix, subject) => prefix + '\n' + JSON.stringify({
+    fileName: 'question.txt', context: '첨부 문제', subject
+  });
+  for (const [mode, prefix] of [['think', '[사고 모드 시작]'], ['solve', '[첨부 문제]']]) {
+    const messages = [
+      {role: 'user', content: opening(prefix, '국어')},
+      {role: 'assistant', content: '첫 답변'},
+      {role: 'user', content: opening(prefix, '영어')}
+    ];
+    assert.match(chatInput({mode, messages}).instructions, /^너는 수능 국어/);
+    assert.match(chatInput({mode, messages: [{role: 'user', content: opening(prefix)}]}).instructions, /^너는 수능 수학/);
+    assert.match(chatInput({mode, messages: [{role: 'user', content: opening(prefix, '기타')}]}).instructions, /^너는 첨부 문제의 내용에 맞춰/);
+  }
+});
+
+test('the chosen nonfiction task controls the response in both modes', () => {
+  for (const mode of ['think', 'solve']) {
+    for (const [intent, expected] of [
+      ['passage', /지문을 처음부터 함께 읽으며/],
+      ['both', /지문을 처음부터 함께 읽는 해설을 진행한 뒤 문제를 해설/],
+      ['questions', /문제를 지문의 근거와 함께 바로 해설/],
+      ['direct', /response에 담긴 직접 요청부터 답한다/]
+    ]) {
+      const content = '[첨부 문제]\n' + JSON.stringify({
+        fileName: 'reading.pdf', context: '첨부 자료', subject: '국어', genre: '비문학', intent
+      });
+      const input = chatInput({mode, messages: [{role: 'user', content}]});
+      assert.match(input.instructions, expected);
+      assert.match(input.instructions, /필요한 자료만 요청/);
+      assert.match(input.instructions, /지문만 있고 문제 해설을 원하면 문제를 올려 달라고/);
+      assert.match(input.instructions, /문제만 있고 지문 해설을 원하면 문제와 함께 제시된 지문을 올려 달라고/);
+      assert.match(input.instructions, /빠진 자료를 받으면 이미 올린 자료와 함께 사용/);
+      assert.doesNotMatch(input.instructions, /곧바로 정답과 풀이를 제시/);
+    }
+  }
+});
+
 test('NEIS search passes school type and shows location for matching school names', async () => {
   const schools = await searchSchools('서울고등학교', '고등학교', async value => {
     const url = new URL(value);

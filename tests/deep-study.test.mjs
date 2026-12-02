@@ -25,7 +25,9 @@ const guide = {status: 'guide', plan, step: 2, hintLevel: 1,
 function studyDatabase(id, turns) {
   return {async query(sql, params) {
     if (sql.startsWith('insert into public.study_threads')) return {rows: []};
-    if (sql.includes('select mode, turn_count')) return {rows: [{mode: 'think', turn_count: turns.length}]};
+    if (sql.includes('select mode, turn_count')) return {rows: [{
+      mode: 'think', turn_count: turns.length, firstQuestion: turns[0]?.question
+    }]};
     if (sql.includes('and request_id = $3')) return {rows: turns.filter(turn => turn.requestId === params[2])
       .map(({position, question, answer}) => ({position, question, answer}))};
     if (sql.includes('position <= $3')) return {rows: turns.map(({question, answer}) => ({question, answer}))};
@@ -46,6 +48,31 @@ function modelOutput(result) {
   return Response.json({status: 'completed', output: [{type: 'message',
     content: [{type: 'output_text', text: JSON.stringify(result)}]}]});
 }
+
+test('nonfiction deep study keeps its reading task and answers without the math tutor', async () => {
+  const id = '10000000-0000-4000-8000-000000000011';
+  const turns = [];
+  const db = studyDatabase(id, turns);
+  const opening = '[사고 모드 시작]\n' + JSON.stringify({
+    fileName: '국어.pdf', context: '비문학 지문', subject: '국어', genre: '비문학', intent: 'both'
+  });
+  const first = {id, mode: 'think', turnCount: 0, question: opening, requestId: '20000000-0000-4000-8000-000000000011'};
+  const followup = {...first, turnCount: 1, question: '문제 선지', requestId: '20000000-0000-4000-8000-000000000012'};
+  const reply = '보내 주신 문제를 지문과 함께 살펴볼게요.';
+  for (const [request, answer] of [[first, '문제도 올려 주세요.\n[학습 제목] 비문학 지문'], [followup, reply]]) {
+    const result = await studyChat(db, 'student', request, async (_, {body}) => {
+      const payload = JSON.parse(body);
+      assert.match(payload.instructions, /지문을 처음부터 함께 읽는 해설을 진행한 뒤 문제를 해설/);
+      assert.equal(payload.input[0].content, opening);
+      assert.equal(payload.input.at(-1).content, request.question);
+      assert.equal(payload.text, undefined);
+      return Response.json({status: 'completed', output: [{type: 'message',
+        content: [{type: 'output_text', text: answer}]}]});
+    });
+    assert.equal(result.status, 200);
+  }
+  assert.equal((await studyThread(db, 'student', id)).body.turns[1].answer, reply);
+});
 
 test('photo questions retain the selected steps across replies, history, and request retries', async () => {
   const id = '10000000-0000-4000-8000-000000000001';

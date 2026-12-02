@@ -1,9 +1,10 @@
-const openingPrefix = question => ['[사고 모드 시작]\n', '[첨부 문제]\n'].find(prefix => question.startsWith(prefix));
+import { studyOpeningPrefix, uploadedStudySubject } from './study-subjects.mjs';
+
 const clean = text => text.trim().replace(/\s+/g, ' ');
 const limit = (text, size) => Array.from(text).slice(0, size).join('');
 
 export function studyQuestionDetails(question) {
-  const opening = openingPrefix(question);
+  const opening = studyOpeningPrefix(question);
   if (opening) {
     try {
       const data = JSON.parse(question.slice(opening.length));
@@ -34,7 +35,8 @@ export function studyTitle(question) {
   const examText = text.replace(/대학수학능력시험/g, '수능');
   const exam = examText.match(/(?:(20\d{2})(?:학년도|년)?\s*)?(수능|(?:[369]|10)월\s*(?:모의평가|학력평가|모의고사))[^.!?]{0,35}?(\d{1,2})\s*번/);
   if (exam) return [exam[1] && exam[1] + '학년도', exam[2], exam[3] + '번'].filter(Boolean).join(' ');
-  const topic = topics.find(([pattern]) => pattern.test(text));
+  const subject = uploadedStudySubject(question);
+  const topic = (!subject || subject === '수학') && topics.find(([pattern]) => pattern.test(text));
   if (topic) return topic[1];
   const file = fileName.replace(/\.[^.]+$/, '');
   if (file && !/^(?:img|image|dsc|pxl|screenshot|사진|스크린샷)[_\s-]*\d*$/i.test(file)) return limit(file, 28);
@@ -46,6 +48,6 @@ export function studyTitle(question) {
 export function displayStudyTitle(title, question) {
   if (!question) return title;
   const {description, fileName} = studyQuestionDetails(question);
-  const original = openingPrefix(question) ? description || fileName || '사고 모드 문제' : clean(question);
+  const original = studyOpeningPrefix(question) ? description || fileName || '사고 모드 문제' : clean(question);
   return title === limit(original, 100) ? studyTitle(question) : title;
 }
