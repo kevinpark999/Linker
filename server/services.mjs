@@ -1,5 +1,6 @@
-import { tutorAllowsSolution, tutorInstructions, tutorRequest, tutorResponse } from './deep-study.mjs';
-import { checkedStudyProblem } from './study-math.mjs';
+import { localStudyFeedback, tutorAllowsSolution, tutorInstructions, tutorRequest, tutorResponse } from './deep-study.mjs';
+import { studyProblemContext } from './study-math.mjs';
+import { previousTarget } from './study-guidance.mjs';
 
 const schoolTypes = new Set(['중학교', '고등학교', '졸업 / N수', '기타']);
 const grades = new Set(['1학년', '2학년', '3학년']);
@@ -98,8 +99,20 @@ export async function askGPT(input, fetcher = fetch) {
 }
 
 export async function askTutor(input, previous, fetcher) {
-  const checked = checkedStudyProblem(input.input);
-  const revealAnswer = tutorAllowsSolution(input.input.at(-1).content);
-  const request = tutorRequest(input, previous, input.input.length === 1, checked, revealAnswer);
-  return tutorResponse(await askGPT(request, fetcher), previous, checked, revealAnswer);
+  const context = studyProblemContext(input.input, previous);
+  if (context.changed) previous = null;
+  const {checked} = context;
+  if (checked) checked.expected = previousTarget(previous, input.input.at(-2)?.content);
+  const revealAnswer = tutorAllowsSolution(input.input.at(-1).content, checked);
+  const feedback = localStudyFeedback(context, previous, revealAnswer);
+  if (feedback) return feedback;
+  const firstTurn = input.input.length === 1;
+  // The original photo stays in saved history. Once corrected it must not
+  // re-enter the model's context when the correction turn ages out of history.
+  if (context.changed) input = {...input, input: input.input.slice(-1)};
+  else if (previous?.revised) input = {...input, input: [
+    {role: 'user', content: '현재 문제 원문\n' + context.source}, ...input.input.slice(2).slice(-2 * previous.revised - 1)
+  ]};
+  const request = tutorRequest(input, previous, firstTurn, checked, revealAnswer);
+  return tutorResponse(await askGPT(request, fetcher), previous, checked, revealAnswer, context);
 }

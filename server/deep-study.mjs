@@ -1,5 +1,5 @@
-import { checkedCubicPlan, checkedCubicReply, cubicTopics, submittedCubicNumber } from './study-math.mjs';
-import { checkedPolynomialTurn, submittedNumbers } from './study-polynomial.mjs';
+import { cubicTopics } from './study-math.mjs';
+import { checkedGuidance } from './study-guidance.mjs';
 import { studyQuestionDetails } from './study-title.mjs';
 
 export const tutorInstructions = [
@@ -71,6 +71,15 @@ const cleanTutorStrings = (_, value) => typeof value === 'string' ? cleanTutorTe
 
 const stageHeading = /^(?:\d+(?:\s*단계)?\s*\/\s*\d+\s*단계|\d+\s*단계|단계\s*\d+)(?:\s*[·:：–—-]\s*.+)?$/u;
 
+function fractionHeading(label, plan) {
+  const heading = label.match(/^([1-8])\s*\/\s*([1-8])(\s*[·:：–—-]\s*|\s+)(.+)$/u);
+  if (!heading || Number(heading[1]) > Number(heading[2])) return false;
+  const title = heading[4].trim();
+  return plan?.steps.some(step => step.title === title) ||
+    /^[가-힣][가-힣\sa-zA-Z\d()]{0,58}(?:하기|세우기|구하기|찾기|정리|대입|계산|확인|비교|적분|검산|분석|관계|판별|선택)$/u.test(title) ||
+    /^[·:：–—-]$/u.test(heading[3].trim()) && /^[가-힣][^.!?=]{0,59}$/u.test(title);
+}
+
 function studentReply(answer, plan) {
   if (plan && answer.startsWith('풀이 방향 · ')) {
     const direction = ['풀이 방향 · ' + plan.method, legacyMethodExplanation(plan.method, plan.reason)];
@@ -85,7 +94,7 @@ function studentReply(answer, plan) {
   const lines = answer.split(/\r?\n/u);
   const visible = lines.filter(line => {
     const label = line.trim().replace(/^(?:#{1,6}|[-*])\s+/u, '').replace(/^\*{1,2}(.+?)\*{1,2}$/u, '$1');
-    return !stageHeading.test(label) && !/^(?:풀이 방향|다른 풀이)\s*·\s*/u.test(label) &&
+    return !stageHeading.test(label) && !fractionHeading(label, plan) && !/^(?:풀이 방향|다른 풀이)\s*·\s*/u.test(label) &&
       !plan?.steps.some(({title}) => label === title);
   });
   return (visible.length === lines.length ? answer : visible.join('\n').replace(/\n(?:[ \t]*\n){2,}/gu, '\n\n')).trim();
@@ -113,19 +122,23 @@ export function readTutorAnswer(stored) {
     try {
       const {answer, state} = JSON.parse(stored.slice(storedPrefix.length), cleanTutorStrings);
       if (validText(answer, 4000) && validState(state)) return {answer: studentReply(answer, state.plan), state};
-    } catch { /* Plain text from older conversations. */ }
+      if (validText(answer, 4000)) return {answer: studentReply(answer), state: null};
+    } catch { /* An incomplete internal record must not expose the stored plan. */ }
+    return {answer: '이전 설명을 불러올 수 없어요.', state: null};
   }
   return {answer: studentReply(cleanTutorText(stored)), state: null};
 }
 
-export function tutorAllowsSolution(question) {
+export function tutorAllowsSolution(question, checked) {
   const {description, response} = studyQuestionDetails(question);
   const text = (response || description).normalize('NFKC').replace(/\\[()[\]]|\s+/gu, '');
-  if (/힌트만|(?:알려|말해|보여)(?:주지|주면안)|(?:정답|답)을?빼고/u.test(text)) return false;
-  return /^(?:정답|정답만|답|답만|전체해설|전체풀이)[.!?]?$/u.test(text) ||
-    /(?:전체(?:해설|풀이)|(?:최종)?(?:정답|답|계산값|적분값|함숫값|해설|풀이|값|결과)|모든해|실근|해)(?:만|도|좀|[을를])*(?:알려|말해|보여|설명해|구해|계산해)(?:주|줘|달라|[.!?]?$)/u.test(text) ||
-    /(?:답|해|값|결과|f\(-?\d+\))[은는이가]?(?:얼마(?:인가요|예요|야|죠|인지)?|뭐(?:예요|야|죠)|무엇인가요)[.!?]?$/u.test(text) ||
-    /^(?:이문제(?:를)?|그냥)?(?:모두)?풀어(?:줘|주세요)[.!?]?$/u.test(text);
+  if (/말고|말아|마세|싫|않|빼고|말자|주지|말아줘|힌트만|맞는지|맞나요/u.test(text)) return false;
+  const requests = text.replace(/[.!?]+$/u, '').split(/[.!?]+/u);
+  const target = checked?.type === 'cubic-conditions' ? 'f(' + checked.target + ')' : null;
+  const direct = /^(?:검산을포함해|이문제의?|그냥)?(?:전체(?:해설|풀이)(?:과|와))?(?:최종(?:값|결과|답)|정답|답|전체해설|전체풀이|모든해|실근|해)(?:(?:만|도|좀|을|를)*(?:알려|말해|보여|설명해|구해)(?:줘|주세요|주라|달라)|만|(?:은|는|이|가)?(?:얼마인가요|뭐예요|무엇인가요))?$/u;
+  return requests.every(part => direct.test(part) || /^(?:이문제를?|그냥)?(?:모두)?풀어(?:줘|주세요)$/u.test(part) ||
+    (target && part.startsWith(target) && /^(?:은|는|이|가)?(?:얼마인가요|얼마예요|뭐예요)$/u.test(part.slice(target.length))) ||
+    (checked?.type === 'definite-integral' && /^(?:정)?적분값(?:을알려(?:줘|주세요)|[은이]얼마인가요)$/u.test(part)));
 }
 
 function polynomialInstructions(checked, titleInstruction, revealAnswer) {
@@ -192,50 +205,63 @@ function legacyMethodExplanation(method, details) {
   return details;
 }
 
-function checkedCubicTurn(checked, calculation) {
-  const reply = checkedCubicReply(checked, calculation);
-  if (!reply) return null;
-  const status = calculation.kind === 'complete' ? 'complete' : 'guide';
-  return {
-    reply, status, plan: checkedCubicPlan(checked), hintLevel: status === 'complete' ? 0 : 1,
-    step: {start: 1, distance: 2, 'equal-values': 2, integral: 3, candidate: 4, complete: 5}[calculation.kind]
-  };
+function packTurn(reply, state, title = '') {
+  if (!validState(state) || !validText(reply, 2400) || typeof title !== 'string') throw new Error('Invalid deep study response');
+  const answer = studentReply(reply, state.plan);
+  if (!answer) throw new Error('Empty deep study reply');
+  const stored = storedPrefix + JSON.stringify({answer, state});
+  if (Array.from(stored).length > 12000) throw new Error('Deep study response too long');
+  return {stored, title: Array.from(title.trim().split(/\r?\n/)[0]).slice(0, 28).join('')};
 }
 
-export function tutorResponse(raw, previous, checked, revealAnswer = false) {
+const retryHint = '구한 값을 원래 조건에 대입해서 다시 확인해 보세요. 마지막으로 만든 식을 보내 주면 함께 살펴볼게요.';
+
+export function localStudyFeedback(context, previous, reveal) {
+  const {source, latest, checked, followup, changed} = context;
+  const initial = {status: 'clarify', plan: null, step: 0, hintLevel: 0, problemSource: source};
+  if (changed || previous?.revised) initial.revised = changed ? 1 : Math.min(7, previous.revised + 1);
+  if (!source) return packTurn('수정한 조건을 기준으로 다시 확인할게요. 바뀐 식과 구하려는 값이 포함된 문제 전체를 적어 주세요.', initial);
+  if (changed && checked) {
+    const start = checkedGuidance(checked, null, {kind: 'start', value: null, root: null}, false);
+    const {reply, ...state} = start;
+    return packTurn('수정한 문제로 확인할게요. ' + reply, {...state, problemSource: true, revised: 1});
+  }
+  if (checked || reveal || changed) return null;
+  // For unverified attempts the public feedback is entirely server-authored.
+  // Only an actual request for instruction goes through to the open-ended tutor.
+  const teachingQuestion = /(?:모르겠(?:어요|습니다)|힌트(?:를?\s*(?:주세요|줘))?|어떻게\s*[^.!?]{0,24}(?:나요|까요|죠|해요)|(?:뭘|무엇을|왜)\s*[^.!?]{0,30}(?:나요|까요|죠)|(?:개념|방법)(?:을|만)?\s*설명해\s*(?:주세요|줘))[.!?]?$/u.test(latest);
+  const assessment = /맞(?:나요|는지|아요|죠|을까)|틀렸|틀린|오답|정답|제\s*답|인가요|인\s*것\s*같|나왔|검산|확인해/u.test(latest);
+  const containsWork = /[\d=√±]|\\(?:frac|sqrt)|나와(?:요|서)|구했|얻었|답했/u.test(latest);
+  if (!assessment && (!followup || teachingQuestion && !containsWork)) return null;
+  const state = previous && !changed ? {...previous} : initial;
+  if (initial.revised) state.revised = initial.revised;
+  state.problemSource = state.plan?.problem === source ? true : source;
+  const hint = /넓이/u.test(source) && /곡선|그래프|둘러싸/u.test(source) ?
+    '두 그래프의 교점 사이에서 같은 입력값을 넣어 어느 쪽이 위인지 확인해 보세요. 위 함수에서 아래 함수를 빼는 순서로 적분식을 써 보세요.' : retryHint;
+  return packTurn(hint, state);
+}
+
+export function tutorResponse(raw, previous, checked, revealAnswer = false, context) {
   const result = JSON.parse(raw, cleanTutorStrings);
   const {title} = result;
   let {status, step, hintLevel, reply, calculation} = result;
   let plan = status === 'clarify' ? null : result.plan ?? previous?.plan;
-  if (checked && !revealAnswer) {
-    const submission = checked.type === 'cubic-conditions' ? submittedCubicNumber(checked) : submittedNumbers(checked);
-    if (submission || calculation?.kind === 'complete') {
-      status = 'guide';
-      reply = '';
-      calculation = {kind: 'candidate', root: null, value: null};
-    }
-  }
-  if (calculation?.kind === 'contradiction' || contradictionClaim.test(reply)) return null;
-  if (checked && calculation) {
-    if (status === 'complete' && calculation.kind !== 'complete') return null;
-    const turn = checked.type === 'cubic-conditions' ? checkedCubicTurn(checked, calculation) : checkedPolynomialTurn(checked, calculation);
-    if (!turn) return null;
-    ({reply, plan, status, step, hintLevel} = turn);
+  let expected;
+  const verified = checked && checkedGuidance(checked, previous, calculation, revealAnswer);
+  if (verified) {
+    ({reply, plan, status, step, hintLevel, expected} = verified);
+  } else if (calculation?.kind === 'contradiction' || contradictionClaim.test(reply)) {
+    return null;
   } else if (status === 'complete' || calculation || (checked && status !== 'clarify')) {
     return null;
   } else if (checked) {
     reply = '어느 조건을 확인하고 싶은지 알려 주세요. 원문을 정정하는 경우에는 바뀐 조건을 포함한 문제 전체를 보내 주세요.';
-  } else if (!revealAnswer && finalAnswerLabel.test(reply)) {
-    reply = '구한 값을 원래 조건에 대입해서 다시 확인해 보세요. 마지막으로 만든 식을 보내 주면 함께 살펴볼게요.';
+  } else if (!revealAnswer && (finalAnswerLabel.test(reply) || /^(?:아니[요오]|틀렸|오답)/u.test(reply.trim()))) {
+    reply = retryHint;
   }
   const state = {status, plan, step, hintLevel};
-  if (!validState(state) || !validText(reply, 2400) || typeof title !== 'string') {
-    throw new Error('Invalid deep study response');
-  }
-  const answer = studentReply(reply, plan);
-  if (!answer) throw new Error('Empty deep study reply');
-  const stored = storedPrefix + JSON.stringify({answer, state});
-  if (Array.from(stored).length > 12000) throw new Error('Deep study response too long');
-  const heading = Array.from(title.trim().split(/\r?\n/)[0]).slice(0, 28).join('');
-  return {stored, title: heading};
+  if (context) state.problemSource = context.source === plan?.problem ? true : context.source;
+  if (context?.changed || previous?.revised) state.revised = context?.changed ? 1 : Math.min(7, previous.revised + 1);
+  if (checked) state.expected = expected ?? null;
+  return packTurn(reply, state, title);
 }

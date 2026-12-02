@@ -3,6 +3,7 @@ import test from 'node:test';
 import { readTutorAnswer, tutorAllowsSolution, tutorResponse } from '../server/deep-study.mjs';
 import { checkedStudyProblem } from '../server/study-math.mjs';
 import { studyChat, studyThread } from '../server/study.mjs';
+import { askTutor, chatInput } from '../server/services.mjs';
 
 const plan = {
   problem: 'y=x²와 y=2x로 둘러싸인 부분의 넓이',
@@ -53,7 +54,7 @@ test('photo questions retain the selected steps across replies, history, and req
   const opening = '[사고 모드 시작]\n' + JSON.stringify({
     fileName: '적분.png',
     context: 'y=x²와 y=2x로 둘러싸인 부분의 넓이를 구하여라.',
-    response: '교점 x=0, 2는 구했는데 뭘 적분하나요?'
+    response: '교점 사이에서 뭘 적분하나요?'
   });
   const request = (turnCount, question) => ({id, mode: 'think', turnCount, question,
     requestId: '20000000-0000-4000-8000-00000000000' + (turnCount + 1)});
@@ -93,10 +94,10 @@ test('photo questions retain the selected steps across replies, history, and req
   assert.equal(readTutorAnswer(turns[1].answer).state.hintLevel, 2);
   assert.equal(readTutorAnswer(turns[1].answer).state.step, 2);
 
-  const confirmed = await studyChat(db, 'student', request(2, '직선이 위에 있어요'),
+  const confirmed = await studyChat(db, 'student', request(2, '그럼 적분식은 어떻게 쓰나요?'),
     model({...guide, plan: null, step: 3, reply: '맞아요. 0에서 2까지 적분하려면 위 함수에서 아래 함수를 빼면 돼요. 이 순서로 적분식을 써 보세요.', title: ''}, payload => {
       assert.match(payload.input.at(-2).content, /"step":2,"hintLevel":2/);
-      assert.equal(payload.input.at(-1).content, '직선이 위에 있어요');
+      assert.equal(payload.input.at(-1).content, '그럼 적분식은 어떻게 쓰나요?');
       assert.match(payload.instructions, /적분식 세우기와 적분값 계산을 서로 다른 단계/);
       assert.match(payload.instructions, /완성된 적분식을 보여 주거나 원시함수 계산을 요청하지 않는다/);
     }));
@@ -205,7 +206,7 @@ test('polynomial equations and definite integrals check claims against the origi
   const examples = [
     {
       mode: 'equation', context: '다음 방정식의 해를 구하시오. \\(x^{2}-x-6=0\\)',
-      wrongQuestion: 'x=-2 또는 x=4가 해인가요?', feedback: /좌변은 \\\(6\\\), 우변은 \\\(0\\\).*해가 될 수 없어요.*다시 풀어 보세요/u,
+      wrongQuestion: 'x=-2 또는 x=4가 해인가요?', feedback: /양변이 다른 값이 있어요.*다시 풀어 보세요/u,
       correctQuestion: 'x=-2인가요?', correctFeedback: /식을 만족해요.*다른 해가 있는지도/u,
       hidden: /x=-2,\\ 3|x=3/u, wrong: '3,4', answer: '-2,3', verified: /x=-2,\\ 3.*원래 식에 대입/u
     },
@@ -269,7 +270,7 @@ test('checking a submitted value does not request the solution', () => {
     assert.equal(tutorAllowsSolution(submission), false, submission);
   }
   for (const request of ['정답만 알려 주세요.', 'f(5)는 얼마인가요?', '전체 풀이를 보여 주세요.', '해를 알려 주세요.', '풀어 줘.']) {
-    assert.equal(tutorAllowsSolution(request), true, request);
+    assert.equal(tutorAllowsSolution(request, {type: 'cubic-conditions', target: 5}), true, request);
   }
   const premature = tutorResponse(JSON.stringify({...guide, reply: '틀렸어요. 정답은 4/3입니다.'}), null);
   const {answer} = readTutorAnswer(premature.stored);
@@ -324,4 +325,122 @@ test('terminal sequences and their remnants are removed from new and saved formu
   assert.ok(answer.endsWith('구간 \\(-1,3\\)을 확인해 보세요.\n다음 식을 세워 보세요.'));
   assert.equal(readTutorAnswer(result.stored.replace('구간 ', '구간 [?m')).answer, answer);
   assert.equal(readTutorAnswer('[?m\\(x\\)\u001B[0m').answer, '\\(x\\)');
+});
+
+// Exercise the same request construction, tutor, persistence format and bounded
+// history as a saved conversation. Only the external model is replaced.
+function conversation(source) {
+  const messages = [];
+  let state;
+  return async (question, kind = 'candidate', value = null, rawReply = '') => {
+    const content = messages.length ? question : '[사고 모드 시작]\n' + JSON.stringify({context: source, response: question});
+    messages.push({role: 'user', content});
+    const history = messages.length <= 17 ? messages : [...messages.slice(0, 2), ...messages.slice(-15)];
+    const draft = {...guide, status: kind === 'complete' ? 'complete' : 'guide', reply: rawReply,
+      calculation: kind ? {kind, root: null, value} : null};
+    const turn = await askTutor(chatInput({mode: 'think', messages: history}), state, () => modelOutput(draft));
+    assert.ok(turn, 'expected a student reply to ' + question);
+    const result = readTutorAnswer(turn.stored);
+    state = result.state;
+    messages.push({role: 'assistant', content: result.answer});
+    return result;
+  };
+}
+
+test('a photo correction persists after reopening and after the correction leaves the history window', async () => {
+  const send = conversation('방정식 x²-x-6=0의 모든 실근을 구하시오.');
+  await send('처음부터 모르겠어요', 'start');
+  assert.match((await send('사진을 잘못 읽었어요. 원래 식은 x²-x-12=0이에요.')).answer, /수정한 문제/u);
+  for (let i = 0; i < 10; i++) {
+    const turn = await send('x=4인가요?', 'complete', '-2,3');
+    assert.match(turn.answer, /식을 만족해요/u);
+    assert.equal(turn.state.plan.problem, 'x²-x-12=0');
+  }
+  assert.match((await send('x=3인가요?')).answer, /양변이 다른/u);
+  assert.match((await send('원래 식은 사진이 흐려서 다시 확인해야 해요.')).answer, /문제 전체/u);
+  assert.match((await send('x=4인가요?')).answer, /문제 전체/u);
+  await send('x²=25');
+  assert.match((await send('x=5인가요?')).answer, /식을 만족해요/u);
+  const integral = conversation('∫_{0}^{2}xdx');
+  await integral('처음부터 모르겠어요', 'start');
+  assert.match((await integral('상한이 2가 아니라 4예요.')).answer, /수정한 문제/u);
+  assert.match((await integral('적분값이 8인가요?')).answer, /^맞아요/u);
+});
+
+test('a bare number answers the last checked question, and an explicit subject overrides it', async () => {
+  const cubic = conversation(cubicProblem);
+  await cubic('처음부터 모르겠어요', 'start');
+  assert.match((await cubic('두 근 사이가 얼마나 되나요?', 'distance', '2')).answer, /시작점은 어디/u);
+  assert.match((await cubic('1', 'complete', '9')).answer, /맞아요.*작은 근/u);
+  assert.match((await cubic('f(5)는 8인가요?')).answer, /함숫값과 달라요/u);
+
+  const integral = conversation('∫_{-1}^{2}(3x²+2x+1)dx');
+  assert.equal((await integral('처음부터 모르겠어요', 'start')).state.expected, 'upper');
+  assert.match((await integral('13')).answer, /상한에서의 원시함수 값과 달라요/u);
+  assert.match((await integral('14')).answer, /맞아요.*하한/u);
+  assert.match((await integral('-1')).answer, /맞아요.*빼 보세요/u);
+  assert.match((await integral('15')).answer, /^맞아요/u);
+  assert.match((await integral('F(2)=13인가요?')).answer, /상한에서의 원시함수 값과 달라요/u);
+  const wrong = await integral('적분값이 14인가요?', 'complete', '15');
+  assert.match(wrong.answer, /정적분값과 달라요/u);
+  assert.doesNotMatch(wrong.answer, /15/u);
+  assert.match((await integral('상한이 2인가요?')).answer, /맞아요.*원시함수에 대입/u);
+  assert.match((await integral('14')).answer, /맞아요.*하한/u);
+});
+
+test('intermediate requests and negative requests never authorize a full solution', async () => {
+  const send = conversation('x²-x-6=0');
+  await send('처음부터 모르겠어요', 'start');
+  for (const question of ['판별식의 값만 알려 주세요.', '정답을 알려주는 건 원하지 않아요.', 'f(1)은 얼마인가요?']) {
+    assert.equal(tutorAllowsSolution(question, {type: 'equation'}), false);
+    const turn = await send(question, 'complete', '-2,3');
+    assert.doesNotMatch(turn.answer, /x=-2|x=3|해는/u);
+    if (question.startsWith('판별식')) assert.match(turn.answer, /25/u);
+  }
+  const full = await send('전체 풀이를 보여 주세요.', 'complete', '-2,3');
+  assert.match(full.answer, /x=-2,\\ 3/u);
+});
+
+test('unverified submissions never publish or save a model answer in feedback', async () => {
+  const send = conversation('y=x²와 y=2x로 둘러싸인 부분의 넓이를 구하시오.');
+  for (const question of ['2인가요?', '제 생각엔 둘이에요', '2가 나왔는데 어떻게 확인하나요?', '2라고 생각합니다']) {
+    const turn = await send(question, 'complete', null, '아니요. 넓이는 4/3이에요.');
+    assert.doesNotMatch(turn.answer, /4\/3|아니요/u);
+    assert.match(turn.answer, /적분식을 써 보세요/u);
+  }
+});
+
+test('repeated hints stay on the current problem and advance in detail', async () => {
+  const send = conversation('x²-x-6=0');
+  const first = await send('처음부터 모르겠어요', 'start');
+  const next = await send('모르겠어요');
+  const third = await send('그래도 모르겠어요', 'complete', '-2,3');
+  assert.deepEqual([first, next, third].map(t => t.state.hintLevel), [1, 2, 3]);
+  assert.equal(third.state.step, first.state.step);
+  assert.equal(new Set([first, next, third].map(t => t.answer)).size, 3);
+  assert.match((await send('25')).answer, /맞아요.*근의 공식/u);
+});
+
+test('radical submissions are substituted exactly in both original sides', async () => {
+  const send = conversation('x²+1=3');
+  await send('처음부터 모르겠어요', 'start');
+  assert.match((await send('x=√2인가요?')).answer, /식을 만족해요.*다른 해/u);
+  assert.doesNotMatch((await send('x=±√2')).answer, /다른 해/u);
+  const wrong = await send('x=√3인가요?', 'complete', '0;1/2;8');
+  assert.match(wrong.answer, /양변이 다른/u);
+  assert.doesNotMatch(wrong.answer, /√2|sqrt/u);
+  const other = conversation('x²-x=1');
+  assert.match((await other(String.raw`x=\frac{1+\sqrt{5}}{2}인가요?`)).answer, /식을 만족해요/u);
+});
+
+test('fraction-style stage titles are hidden in new, saved and legacy replies without removing mathematical fractions', () => {
+  const body = '1/3 을 곱해 보세요.\n\\(1/3\\)을 원래 식에 대입해 보세요.';
+  for (const header of ['1/3 적분하기', '1/3 · 적분하기', '### **1/3 적분하기**', '1단계 / 3단계 · 적분하기']) {
+    const reply = header + '\n' + body;
+    const current = tutorResponse(JSON.stringify({...guide, reply}), null);
+    assert.equal(readTutorAnswer(current.stored).answer, body);
+    const state = readTutorAnswer(current.stored).state;
+    assert.equal(readTutorAnswer('[심층해석 기록 v1]\n' + JSON.stringify({answer: reply, state})).answer, body);
+    assert.equal(readTutorAnswer(reply).answer, body);
+  }
 });
