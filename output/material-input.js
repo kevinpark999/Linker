@@ -17,10 +17,10 @@
   const jpeg = canvas => new Promise((resolve, reject) => canvas.toBlob(
     blob => blob ? resolve(blob) : reject(new Error('사진을 저장하지 못했어요.')), 'image/jpeg', .85
   ));
-  async function readPDF(file, post, options, classify) {
+  async function readPDF(file, post, options, classifyOnly = false) {
     if (file.size <= pdfPartSize) {
       const pdf = await dataURL(file);
-      return post('/api/material', {pdf, classify}, options);
+      return post('/api/material', {pdf, classifyOnly}, options);
     }
 
     let ticket;
@@ -34,7 +34,7 @@
         const part = await post('/api/material', {action: 'pdf-part', ticket, pdf}, options);
         parts.push(part.partId);
       }
-      return await post('/api/material', {action: 'finish-pdf', ticket, parts, classify}, options);
+      return await post('/api/material', {action: 'finish-pdf', ticket, parts, classifyOnly}, options);
     } catch (error) {
       if (ticket) await post('/api/material', {action: 'cancel-pdf', ticket}).catch(() => {});
       throw error;
@@ -163,15 +163,31 @@
           if (file.size > 12000) throw new Error('텍스트 파일은 12KB 이하로 선택해 주세요.');
           const text = (await file.text()).trim();
           if (!text || text.length > 3000) throw new Error('내용이 있는 3000자 이하의 텍스트 파일을 선택해 주세요.');
-          item = {file, read: (options, classify = false) => classify
-            ? post('/api/material', {text}, options) : Promise.resolve({text})};
+          item = {file, classify: options => post('/api/material', {text}, options), read: async () => ({text})};
         } else if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
           if (file.size > pdfLimit) throw new Error('PDF는 10MB 이하로 선택해 주세요.');
           const pdf = file.slice(0, file.size, 'application/pdf');
-          item = {file, read: (options, classify = false) => readPDF(pdf, post, options, classify)};
+          let recognitionTicket;
+          item = {
+            file,
+            async classify(options) {
+              const result = await readPDF(pdf, post, options, true);
+              recognitionTicket = result.recognitionTicket;
+              return result;
+            },
+            read(options) {
+              const ticket = recognitionTicket;
+              recognitionTicket = null;
+              return ticket ? post('/api/material', {action: 'read-pdf', ticket}, options) : readPDF(pdf, post, options);
+            }
+          };
         } else {
           const image = await imageData(file);
-          item = {file, image, read: (options, classify = false) => post('/api/material', {image, classify}, options)};
+          item = {
+            file, image,
+            classify: options => post('/api/material', {image, classifyOnly: true}, options),
+            read: options => post('/api/material', {image}, options)
+          };
         }
         if (current !== revision) return;
         loading = false;

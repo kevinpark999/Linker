@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { uploadPDF } from '../server/material-upload.mjs';
 
-test('a 10MB PDF is sent in five bounded parts and deleted after recognition', async t => {
+test('a 10MB PDF is classified first and reused for recognition before deletion', async t => {
   const previousSecret = process.env.BETTER_AUTH_SECRET;
   process.env.BETTER_AUTH_SECRET = 'test-key-for-material-upload-routing';
   t.after(() => {
@@ -32,9 +32,11 @@ test('a 10MB PDF is sent in five bounded parts and deleted after recognition', a
       return Response.json({file: {id: 'file-test'}});
     }
     if (pathname === '/v1/responses') {
-      assert.deepEqual(JSON.parse(body).input[0].content[1], {type: 'input_file', file_id: 'file-test'});
+      const input = JSON.parse(body);
+      assert.deepEqual(input.input[0].content.at(-1), {type: 'input_file', file_id: 'file-test'});
+      const answer = input.max_output_tokens < 1000 ? '{"subject":"국어","genre":"비문학"}' : '지문';
       return Response.json({status: 'completed', output: [{
-        type: 'message', content: [{type: 'output_text', text: '{"text":"지문","subject":"국어","genre":"비문학"}'}]
+        type: 'message', content: [{type: 'output_text', text: answer}]
       }]});
     }
     assert.equal(pathname, '/v1/files/file-test');
@@ -54,7 +56,13 @@ test('a 10MB PDF is sent in five bounded parts and deleted after recognition', a
     assert.equal(next.status, 200);
     parts.push(next.body.partId);
   }
-  const complete = await uploadPDF({action: 'finish-pdf', ticket, parts, classify: true}, 'student', fetcher);
-  assert.deepEqual(complete, {status: 200, body: {text: '지문', subject: '국어', genre: '비문학'}});
+  const complete = await uploadPDF({action: 'finish-pdf', ticket, parts, classifyOnly: true}, 'student', fetcher);
+  const {recognitionTicket, ...classification} = complete.body;
+  assert.equal(complete.status, 200);
+  assert.deepEqual(classification, {subject: '국어', genre: '비문학'});
+  assert.equal(deleted, false);
+  const read = {action: 'read-pdf', ticket: recognitionTicket};
+  assert.equal((await uploadPDF(read, 'other-student', blocked)).status, 400);
+  assert.deepEqual(await uploadPDF(read, 'student', fetcher), {status: 200, body: {text: '지문'}});
   assert.equal(deleted, true);
 });

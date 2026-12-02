@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {validateImage, validatePDF, readMaterial, classifyTextMaterial, findProblem} from '../server/materials.mjs';
+import {validateImage, validatePDF, readMaterial, classifyMaterial, classifyTextMaterial, findProblem} from '../server/materials.mjs';
 
 const mock = (answer, annotations = []) => async (_, options) => {
   const payload = JSON.parse(options.body);
@@ -58,6 +58,16 @@ test('first attachment returns the subject alongside the original-language trans
     {text: plain, subject: '국어', genre: '비문학'});
   const literature = await readMaterial(image, mock(JSON.stringify({text: '소설 지문', subject: '국어', genre: '문학'})), {classify: true});
   assert.deepEqual(literature, {text: '소설 지문', subject: '국어', genre: '문학'});
+});
+test('fast attachment classification returns only the subject and genre', async () => {
+  const result = await classifyMaterial('data:image/png;base64,example', async (url, options) => {
+    const payload = JSON.parse(options.body);
+    assert.equal(payload.input[0].content[0].type, 'input_image');
+    assert.match(payload.instructions, /과목과 갈래만/);
+    assert.ok(payload.max_output_tokens < 1000);
+    return mock('{"subject":"국어","genre":"비문학","text":"출력하지 않는 내용"}')(url, options);
+  });
+  assert.deepEqual(result, {subject: '국어', genre: '비문학'});
 });
 test('verified result supplies source links, refuses unsafe citations and handles no match', async () => {
   const json = JSON.stringify({found: true, problem: 'f(1)=1, f(2)를 구하시오.'});

@@ -169,8 +169,7 @@
     }
     function readOpening(item) {
       if (!item.recognition) {
-        reading = new AbortController();
-        item.recognition = item.read({signal: reading.signal}, true).catch(error => {
+        item.recognition = item.read({signal: reading.signal}).catch(error => {
           item.recognition = null;
           return {error};
         });
@@ -179,14 +178,21 @@
     }
     async function showOpening(item) {
       retryAnswer.hidden = true;
-      update('첨부한 자료를 읽고 있어요.');
-      const {text, subject, genre, error} = await readOpening(item);
-      if (problem !== item || !enabled) return;
-      if (!text) {
-        retryAnswer.hidden = false;
-        update(error?.message || '첨부한 자료를 읽지 못했어요. 다시 시도해 주세요.');
-        return;
+      if (!item.classification) {
+        update('과목을 확인하고 있어요.');
+        reading = new AbortController();
+        try {
+          item.classification = await item.classify({signal: reading.signal});
+        } catch (error) {
+          if (problem !== item) return;
+          retryAnswer.hidden = false;
+          update(error.message || '과목을 확인하지 못했어요. 다시 시도해 주세요.');
+          return;
+        }
       }
+      if (problem !== item || !enabled) return;
+      const {subject, genre} = item.classification;
+      void readOpening(item);
       if (subject === '국어' && genre === '비문학') {
         readingChoices.hidden = false;
         readingChoices.querySelector('button')?.focus({preventScroll: true});
@@ -206,15 +212,16 @@
       const opening = mode === 'think' ? thinkOpening : solveOpening;
       retryAnswer.hidden = true;
       preparing = true;
-      update('첨부한 문제를 읽고 있어요.');
-      const {text, subject, genre, error} = await readOpening(item);
+      update('첨부 자료를 읽는 대로 시작할게요.');
+      const {text, error} = await readOpening(item);
       if (current !== revision || problem !== item) return;
       preparing = false;
       if (!text) {
-        retryAnswer.hidden = mode !== 'solve';
+        retryAnswer.hidden = mode !== 'solve' || !readingChoices.hidden;
         update(error?.message || '첨부한 자료에서 문제를 읽지 못했어요. 다른 자료를 선택해 주세요.');
         return;
       }
+      const {subject, genre} = item.classification;
       const question = opening + JSON.stringify({
         fileName: item.file.name.slice(0, 160), context: text, subject, genre, response, intent
       });

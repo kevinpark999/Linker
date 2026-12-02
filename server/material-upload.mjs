@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { pdfPartBytes, readUploadedPDF } from './materials.mjs';
+import { classifyUploadedPDF, pdfPartBytes, readUploadedPDF } from './materials.mjs';
 
 const partSize = 2000000;
 const maxSize = 10000000;
@@ -20,6 +20,11 @@ function readTicket(ticket, userId) {
   if (!timingSafeEqual(sign(payload, userId), Buffer.from(digest, 'base64url'))) return null;
   const upload = JSON.parse(Buffer.from(payload, 'base64url').toString());
   return upload.expires > Date.now() ? upload : null;
+}
+
+function issueTicket(data, userId) {
+  const payload = Buffer.from(JSON.stringify({...data, expires: Date.now() + 15 * 60 * 1000})).toString('base64url');
+  return payload + '.' + sign(payload, userId).toString('base64url');
 }
 
 export async function uploadPDF(body, userId, fetcher = fetch) {
@@ -46,6 +51,13 @@ export async function uploadPDF(body, userId, fetcher = fetch) {
     }
     return part.id;
   }
+  async function recognizeFile(id, classify) {
+    try {
+      return ok(await readUploadedPDF(id, fetcher, classify));
+    } finally {
+      await request('files/' + id, undefined, 'DELETE', 3000).catch(() => {});
+    }
+  }
 
   if (body.action === 'start-pdf') {
     const {size, pdf} = body;
@@ -59,10 +71,7 @@ export async function uploadPDF(body, userId, fetcher = fetch) {
     if (typeof id !== 'string' || !uploadIdPattern.test(id)) throw new Error('Invalid PDF upload ID');
     try {
       const partId = await addPart(id, bytes);
-      const payload = Buffer.from(JSON.stringify({
-        id, partId, size, expires: Date.now() + 15 * 60 * 1000
-      })).toString('base64url');
-      return ok({ticket: payload + '.' + sign(payload, userId).toString('base64url'), partId});
+      return ok({ticket: issueTicket({id, partId, size}, userId), partId});
     } catch (error) {
       await request('uploads/' + id + '/cancel', undefined, 'POST', 3000).catch(() => {});
       throw error;
@@ -71,6 +80,11 @@ export async function uploadPDF(body, userId, fetcher = fetch) {
 
   const upload = readTicket(body.ticket, userId);
   if (!upload) return bad;
+  if (body.action === 'read-pdf') {
+    if (!upload.fileId) return bad;
+    return recognizeFile(upload.fileId, false);
+  }
+  if (!upload.id) return bad;
   const path = 'uploads/' + upload.id;
   if (body.action === 'cancel-pdf') {
     await request(path + '/cancel', undefined, 'POST', 3000).catch(() => {});
@@ -89,9 +103,12 @@ export async function uploadPDF(body, userId, fetcher = fetch) {
   const {file} = await request(path + '/complete', {part_ids: parts});
   const id = file?.id;
   if (typeof id !== 'string' || !fileIdPattern.test(id)) throw new Error('Invalid PDF file ID');
+  if (body.classifyOnly !== true) return recognizeFile(id, body.classify === true);
   try {
-    return ok(await readUploadedPDF(id, fetcher, body.classify === true));
-  } finally {
+    const classification = await classifyUploadedPDF(id, fetcher);
+    return ok({...classification, recognitionTicket: issueTicket({fileId: id}, userId)});
+  } catch (error) {
     await request('files/' + id, undefined, 'DELETE', 3000).catch(() => {});
+    throw error;
   }
 }
