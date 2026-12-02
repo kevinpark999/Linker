@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readTutorAnswer, tutorResponse } from '../server/deep-study.mjs';
+import { readTutorAnswer, tutorAllowsSolution, tutorResponse } from '../server/deep-study.mjs';
 import { checkedStudyProblem } from '../server/study-math.mjs';
 import { studyChat, studyThread } from '../server/study.mjs';
 
@@ -165,11 +165,18 @@ test('the original cubic conversation blocks incorrect claims without publishing
   assert.match(next.body.answer, /\\int_\{1\}\^\{4\} f\\prime\(x\)\\,dx=0/);
   assert.doesNotMatch(next.body.answer, /모순|\[\?m|f\(5\)=9/);
 
+  const wrongValue = await send('f(5)는 8인가요?', claim('complete', '9', '1'), {status: 'complete'});
+  assert.match(wrongValue.body.answer, /함숫값과 달라요.*다시 계산해 보세요/u);
+  assert.doesNotMatch(wrongValue.body.answer, /f\(5\)=9/u);
+  const wrongRoot = await send('알파=2인가요?', claim('candidate'));
+  assert.match(wrongRoot.body.answer, /작은 근의 조건을 모두 만족하지 않아요.*다시 대입해 보세요/u);
+  assert.doesNotMatch(wrongRoot.body.answer, /작은 근은|\\alpha=1/u);
+
   const full = '검산을 포함해 전체 해설을 보여 주세요. f(5)는 얼마인가요?';
   assert.equal((await send(full, claim('complete', '(19+5sqrt(3))/2', '(3-sqrt(3))/2'), {status: 'complete'})).status, 422);
   assert.equal((await send(full, claim('complete', '9', '2'), {status: 'complete'})).status, 422);
   assert.equal((await send(full, claim('complete', '8', '1'), {status: 'complete'})).status, 422);
-  assert.equal(turns.length, 4);
+  assert.equal(turns.length, 6);
   const final = await send(full, claim('complete', '9', '1'), {status: 'complete', reply: '잘못된 자유 형식 초안 \\(f(5)=8\\)'});
   assert.equal(final.status, 200);
   assert.match(final.body.answer, /f\(5\)=9/);
@@ -177,8 +184,8 @@ test('the original cubic conversation blocks incorrect claims without publishing
   assert.doesNotMatch(final.body.answer, /f\(5\)=8/);
   assert.match(final.body.answer, /g\(f\(0\)\)=1/);
   const stored = await studyThread(db, 'student', id);
-  assert.equal(stored.body.turns.length, 5);
-  assert.equal(stored.body.turns[4].answer, final.body.answer);
+  assert.equal(stored.body.turns.length, 7);
+  assert.equal(stored.body.turns[6].answer, final.body.answer);
 });
 
 test('the checker evaluates the target from the supplied original conditions', () => {
@@ -198,13 +205,15 @@ test('polynomial equations and definite integrals check claims against the origi
   const examples = [
     {
       mode: 'equation', context: '다음 방정식의 해를 구하시오. \\(x^{2}-x-6=0\\)',
-      wrongQuestion: 'x=4가 해인가요?', feedback: /좌변은 \\\(6\\\), 우변은 \\\(0\\\).*해가 될 수 없어요/u,
-      wrong: '3,4', answer: '-2,3', verified: /x=-2,\\ 3.*원래 식에 대입/u
+      wrongQuestion: 'x=-2 또는 x=4가 해인가요?', feedback: /좌변은 \\\(6\\\), 우변은 \\\(0\\\).*해가 될 수 없어요.*다시 풀어 보세요/u,
+      correctQuestion: 'x=-2인가요?', correctFeedback: /식을 만족해요.*다른 해가 있는지도/u,
+      hidden: /x=-2,\\ 3|x=3/u, wrong: '3,4', answer: '-2,3', verified: /x=-2,\\ 3.*원래 식에 대입/u
     },
     {
       mode: 'integral', context: '다음 정적분의 값을 구하시오. \\(\\int_{-1}^{2}(3x^{2}+2x+1)\\,dx\\)',
-      wrongQuestion: '적분값이 14인가요?', feedback: /F\(2\)=14.*F\(-1\)=-1.*제시한 값 \\\(14\\\)와는 달라요/u,
-      wrong: '14', answer: '15', verified: /F\(x\)=x\^\{3\}\+x\^\{2\}\+x.*정적분값은 \\\(15\\\)/u
+      wrongQuestion: '적분값이 14인가요?', feedback: /정적분값과 달라요.*하한을 대입한 값도 구해서 빼 보세요/u,
+      correctQuestion: '답은 15인 것 같아요.', correctFeedback: /^맞아요/u,
+      hidden: /15|F\(2\)|F\(-1\)/u, wrong: '14', answer: '15', verified: /F\(x\)=x\^\{3\}\+x\^\{2\}\+x.*정적분값은 \\\(15\\\)/u
     }
   ];
   for (const [index, example] of examples.entries()) {
@@ -223,6 +232,7 @@ test('polynomial equations and definite integrals check claims against the origi
           assert.equal(input.input[0].content, opening);
           assert.equal(input.input.at(-1).content, question);
           assert.match(input.instructions, /서버가 원문에서 식을 읽고 정확한 분수로 검산/u);
+          if (question === example.wrongQuestion) assert.match(input.instructions, /이번 답변에서는 complete를 선택하지 않는다/u);
           const calculation = {kind, root: null, value};
           return modelOutput({...guide, status: kind === 'complete' ? 'complete' : 'guide', calculation, plan: null, reply: '초안의 확인되지 않은 계산'});
         });
@@ -233,18 +243,38 @@ test('polynomial equations and definite integrals check claims against the origi
       const candidate = await send(example.wrongQuestion, 'candidate');
       assert.equal(candidate.status, 200);
       assert.match(candidate.body.answer, example.feedback);
+      assert.doesNotMatch(candidate.body.answer, example.hidden);
       assert.doesNotMatch(candidate.body.answer, /단계\s*\/|풀이 방향 ·/u);
+      const misclassified = await send(example.wrongQuestion, 'complete', example.answer);
+      assert.equal(misclassified.status, 200);
+      assert.equal(misclassified.body.answer, candidate.body.answer);
+      const correct = await send(example.correctQuestion, 'candidate');
+      assert.match(correct.body.answer, example.correctFeedback);
+      assert.doesNotMatch(correct.body.answer, example.hidden);
       const full = '전체 해설과 정답을 알려 주세요.';
       const rejected = await send(full, 'complete', example.wrong);
       assert.equal(rejected.status, 422);
       assert.equal(rejected.body.answer, undefined);
-      assert.equal(turns.length, 2);
+      assert.equal(turns.length, 4);
       const confirmed = await send(full, 'complete', example.answer);
       assert.match(confirmed.body.answer, example.verified);
       assert.doesNotMatch(confirmed.body.answer, /초안의 확인되지 않은 계산/u);
-      assert.equal(turns.length, 3);
+      assert.equal(turns.length, 5);
     });
   }
+});
+
+test('checking a submitted value does not request the solution', () => {
+  for (const submission of ['정답은 14인가요?', 'f(5)는 8인가요?', '제 답은 15인데 맞는지 알려줘.', '정답은 알려주지 말고 힌트만 주세요.']) {
+    assert.equal(tutorAllowsSolution(submission), false, submission);
+  }
+  for (const request of ['정답만 알려 주세요.', 'f(5)는 얼마인가요?', '전체 풀이를 보여 주세요.', '해를 알려 주세요.', '풀어 줘.']) {
+    assert.equal(tutorAllowsSolution(request), true, request);
+  }
+  const premature = tutorResponse(JSON.stringify({...guide, reply: '틀렸어요. 정답은 4/3입니다.'}), null);
+  const {answer} = readTutorAnswer(premature.stored);
+  assert.match(answer, /원래 조건에 대입해서 다시 확인/u);
+  assert.doesNotMatch(answer, /4\/3/u);
 });
 
 test('polynomial checking handles exact fractions, radicals, bounds and unsupported expressions', () => {

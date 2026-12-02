@@ -1,5 +1,6 @@
 import { studyQuestionDetails } from './study-title.mjs';
-import { checkedPolynomialProblem } from './study-polynomial.mjs';
+import { checkedPolynomialProblem, submittedNumbers } from './study-polynomial.mjs';
+import { exactNumber } from './polynomial.mjs';
 
 function normalizedProblem(source) {
   return source.normalize('NFKC')
@@ -92,21 +93,29 @@ function solveCubic(problem) {
 export function checkedStudyProblem(messages) {
   const questions = messages.filter(({role}) => role === 'user').map(({content}) => studyQuestionDetails(content));
   const latest = questions.at(-1);
+  const latestText = latest?.response || latest?.description;
   for (let index = questions.length - 1; index >= 0; index--) {
     const {context, description} = questions[index];
     const source = context || description;
     const cubic = cubicConditions(source);
     if (cubic) {
       const result = solveCubic(cubic);
-      return result && {type: 'cubic-conditions', ...cubic, ...result};
+      return result && {type: 'cubic-conditions', ...cubic, ...result, latest: latestText};
     }
     const polynomial = checkedPolynomialProblem(source, index === 0 || Boolean(context));
-    if (polynomial) return {...polynomial, latest: latest.response || latest.description};
+    if (polynomial) return {...polynomial, latest: latestText};
   }
   return null;
 }
 
 export const cubicTopics = ['start', 'distance', 'equal-values', 'integral', 'candidate', 'complete'];
+
+export function submittedCubicNumber(problem) {
+  const [value] = submittedNumbers(problem) ?? [];
+  if (value) return {value: exactNumber(value), root: false};
+  const [root] = submittedNumbers(problem, 'α|알파') ?? [];
+  return root && {value: exactNumber(root), root: true};
+}
 
 export function checkedCubicPlan({source}) {
   return {
@@ -131,6 +140,18 @@ export function checkedCubicReply(problem, calculation) {
     if (!matchesNumber(root, solution.root) || !matchesNumber(value, solution.value)) return null;
   } else if (root !== null || (kind === 'distance' ? !matchesNumber(value, String(width)) : value !== null)) {
     return null;
+  }
+  if (kind === 'candidate') {
+    const submitted = submittedCubicNumber(problem);
+    if (submitted?.root) {
+      return submitted.value === solution.root ? '맞아요. 제출한 값은 원래 조건을 모두 만족하는 작은 근이에요.' :
+        '제시한 값은 작은 근의 조건을 모두 만족하지 않아요. 두 함숫값이 같다는 식과 \\(g(f(' + single + '))=1\\)에 다시 대입해 보세요.';
+    }
+    if (submitted) {
+      return submitted.value === solution.value ? '맞아요. 원래 조건으로 계산한 함숫값과 일치해요.' :
+        '제시한 값은 구하려는 함숫값과 달라요. \\(f(' + start + ')\\)에 그 지점부터 \\(' + target +
+          '\\)까지 도함수를 적분한 값을 더했는지 확인하고 다시 계산해 보세요.';
+    }
   }
 
   const coefficient = mathNumber(fraction(3n * numerator, denominator));
@@ -161,7 +182,7 @@ export function checkedCubicReply(problem, calculation) {
     distance: distance + ' 두 근을 모두 담는 길이 ' + width + '인 구간의 시작점은 어디일까요?',
     'equal-values': '이 관계는 길이가 같은 닫힌구간에 두 실근을 넣는 조건에서 따라와요. ' + distance + ' ' + equality,
     integral: '맞아요. ' + equality + ' ' + integral + ' 적분식을 전개해서 작은 근이 될 수 있는 값을 찾아보세요.',
-    candidate,
+    candidate: '적분값이 0이 되는 후보를 구했다면 각 후보로 \\(f(' + single + ')\\)를 계산해 보세요. 그 값에서 시작하는 닫힌구간에 두 실근 중 몇 개가 들어가는지 확인해 보세요.',
     complete: [distance, equality + ' ' + integral, candidate, final].join('\n\n')
   };
   return replies[kind];

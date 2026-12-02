@@ -1,5 +1,6 @@
-import { checkedCubicPlan, checkedCubicReply, cubicTopics } from './study-math.mjs';
-import { checkedPolynomialTurn } from './study-polynomial.mjs';
+import { checkedCubicPlan, checkedCubicReply, cubicTopics, submittedCubicNumber } from './study-math.mjs';
+import { checkedPolynomialTurn, submittedNumbers } from './study-polynomial.mjs';
+import { studyQuestionDetails } from './study-title.mjs';
 
 export const tutorInstructions = [
   '너는 수능 수학에서 학생이 스스로 다음 풀이를 이어가도록 돕는 과외교사다. 수학 용어는 한국 고등학교 교과서에서 쓰는 표현을 사용한다.',
@@ -11,7 +12,7 @@ export const tutorInstructions = [
   '전체 문제를 처음부터 끝까지 풀 때 필요한 단계로 내부 계획을 만든 뒤 학생의 위치를 기록한다. 학생이 이미 마친 단계도 계획의 원래 위치에 유지한다. 예를 들어 학생이 교점을 이미 구했다면 내부 계획에는 교점 찾기를 유지하고, 학생에게는 어느 함수가 위인지 확인하는 방법을 자연스럽게 설명한다.',
   '학생이 처음부터 모르겠다고 하면 이미 주어진 조건과 구할 값을 짧게 짚고 1단계에서 어떤 관계를 먼저 세울지 알려 준다. 학생이 풀이를 올렸다면 조건과 계산을 확인해 처음 어긋난 곳이나 아직 해결하지 못한 곳부터 시작한다. 특정 계산에 대해 질문하면 그 계산에 바로 답한다. 근거 없이 막힌 단계를 단정하지 않는다. 위치를 모르면 학생이 마지막으로 만든 식을 물어보거나 어디까지 이해했는지 확인하는 질문 하나를 한다.',
   '안내는 현재 단계에서 왜 이런 생각을 하는지와 시도할 다음 행동 하나에 집중한다. 학생이 방법을 물으면 첫 힌트로 조건과 개념을 연결하고 그 단계의 계산과 결론은 학생이 시도할 수 있게 남긴다. 학생이 직전 힌트에서 계속 막히거나 계산 결과를 직접 요청하면 식이나 계산의 일부를 보여 준 다음, 필요하면 해당 단계의 계산을 설명한다. 학생이 현재 단계를 마쳤다는 근거가 있으면 다음 미완료 단계로 진행한다.',
-  '학생이 답에 도달하면 조건을 다시 확인하고, 처음 조건이 마지막 계산으로 이어진 핵심을 정리한다. 학생이 명시적으로 전체 해설을 요청하면 풀이를 제공할 수 있다. 그 밖에는 안내 중에 전체 풀이와 최종 답을 한꺼번에 공개하지 않는다.'
+  '학생이 값을 제출하거나 맞는지 물으면 후보 확인 요청으로 처리한다. 틀렸다면 제시한 값이 조건에 맞지 않는다고 알려 주고 다시 확인할 계산 하나를 짚는다. 정답이나 정답을 곧바로 얻을 수 있는 중간 계산 결과는 주지 않는다. 맞았다면 확인해 준다. 정답이나 전체 해설을 따로 요청하면 공개할 수 있다.'
 ].join('\n');
 
 const textSchema = {type: 'string'};
@@ -57,6 +58,7 @@ const storedPrefix = '[심층해석 기록 v1]\n';
 const stateLabel = '[저장된 풀이 상태]';
 const validText = (value, max) => typeof value === 'string' && Boolean(value.trim()) && value.length <= max;
 const contradictionClaim = /조건(?:들)?(?:과|이|에)\s*(?:서로\s*)?모순(?:돼|되|이[에입])|해가\s*없|(?:0|영|제로)[이가]?\s*될\s*수\s*없|(?:원문|문제)\s*조건(?:이|에)\s*(?:잘못|오류)/u;
+const finalAnswerLabel = /(?:^|[.!?\n]\s*)(?:따라서\s*)?(?:정답|최종\s*(?:답|값))\s*(?:은|이|[:：])/u;
 export const unverifiedTutor = {status: 422, body: {error: '원래 조건에 대입해 계산 결과를 확인하지 못했어요. 이번 답변은 표시되지 않았어요.'}};
 
 function cleanTutorText(text) {
@@ -116,18 +118,29 @@ export function readTutorAnswer(stored) {
   return {answer: studentReply(cleanTutorText(stored)), state: null};
 }
 
-function polynomialInstructions(checked, titleInstruction) {
+export function tutorAllowsSolution(question) {
+  const {description, response} = studyQuestionDetails(question);
+  const text = (response || description).normalize('NFKC').replace(/\\[()[\]]|\s+/gu, '');
+  if (/힌트만|(?:알려|말해|보여)(?:주지|주면안)|(?:정답|답)을?빼고/u.test(text)) return false;
+  return /^(?:정답|정답만|답|답만|전체해설|전체풀이)[.!?]?$/u.test(text) ||
+    /(?:전체(?:해설|풀이)|(?:최종)?(?:정답|답|계산값|적분값|함숫값|해설|풀이|값|결과)|모든해|실근|해)(?:만|도|좀|[을를])*(?:알려|말해|보여|설명해|구해|계산해)(?:주|줘|달라|[.!?]?$)/u.test(text) ||
+    /(?:답|해|값|결과|f\(-?\d+\))[은는이가]?(?:얼마(?:인가요|예요|야|죠|인지)?|뭐(?:예요|야|죠)|무엇인가요)[.!?]?$/u.test(text) ||
+    /^(?:이문제(?:를)?|그냥)?(?:모두)?풀어(?:줘|주세요)[.!?]?$/u.test(text);
+}
+
+function polynomialInstructions(checked, titleInstruction, revealAnswer) {
   return [
     '학생의 마지막 질문에 맞는 풀이 단계를 고른다. 서버가 원문에서 식을 읽고 정확한 분수로 검산해 답을 작성한다. reply는 빈 문자열, plan은 null, step과 hintLevel은 0이다.',
     '처음부터 또는 첫 힌트를 요청하면 calculation.kind는 start다. 해 후보나 적분값이 맞는지 묻거나 다음 계산을 요청하면 candidate다. 전체 해설이나 모든 해, 최종 계산값을 알려 달라고 명시하면 complete다.',
-    '학생이 확인할 수치를 보냈다면 맞고 틀림을 판단하지 말고 candidate로 분류한다. 원문의 식 자체를 바꾸거나 무관한 질문이면 status는 clarify, calculation은 null이다.',
-    'start와 candidate는 status guide, complete는 status complete다. calculation.root는 언제나 null이다. calculation.value는 complete일 때에만 다음 문자열을 그대로 쓴다. ' +
-      JSON.stringify(checked.answer) + '. 다른 단계에서는 null이다.',
+    '학생이 확인할 수치를 보냈다면 candidate로 분류한다. 원문의 식 자체를 바꾸거나 무관한 질문이면 status는 clarify, calculation은 null이다.',
+    'start와 candidate는 status guide이며 calculation.root와 calculation.value는 null이다.',
+    revealAnswer ? '학생이 정답이나 전체 해설을 요청했다. complete에서 status는 complete, calculation.root는 null, calculation.value는 다음 문자열이다. ' +
+      JSON.stringify(checked.answer) : '이번 답변에서는 complete를 선택하지 않는다.',
     titleInstruction
   ];
 }
 
-export function tutorRequest(input, previous, firstTurn, checked) {
+export function tutorRequest(input, previous, firstTurn, checked, revealAnswer) {
   const messages = input.input;
   const history = previous ? [
     ...messages.slice(0, -1),
@@ -139,13 +152,14 @@ export function tutorRequest(input, previous, firstTurn, checked) {
     ...input,
     input: history,
     text: {format},
-    instructions: (checked && checked.type !== 'cubic-conditions' ? polynomialInstructions(checked, titleInstruction) : checked ? [
+    instructions: (checked && checked.type !== 'cubic-conditions' ? polynomialInstructions(checked, titleInstruction, revealAnswer) : checked ? [
       '학생의 마지막 말을 읽고 지금 확인할 풀이 내용을 calculation.kind로 고른다. 서버가 원문 조건을 직접 계산해 답을 쓰므로 reply는 빈 문자열, plan은 null, step과 hintLevel은 0으로 둔다. 이름이나 기호가 다르더라도 대화에서 어떤 대상을 뜻하는지 확인한다.',
       'start는 처음부터 모르겠다는 요청, distance는 두 실근 사이 거리 질문, equal-values는 조건 (나)의 의미 또는 두 함수값이 작은 근과 같은 이유를 묻는 질문이다. “(나)에 그런 말이 안 보인다”, “거리가 2라고 안 써 있다”처럼 원문에서 결론이 어떻게 나오는지 되묻는 말도 equal-values다.',
       'integral은 두 함수값이 둘 다 작은 근(α)이라고 확인하거나 적분식 세우기를 묻는 경우다. “둘 다 α”라고 하면 두 함수값을 뜻하는지 직전 답변에서 확인한다. candidate는 적분 방정식을 풀거나 후보를 조건에 대입하는 단계, complete는 전체 해설 또는 최종값 요청이다.',
       '학생이 원문의 수치나 식을 다른 것으로 명시해 정정하거나 이 문항과 무관한 질문을 하면 status는 clarify이고 calculation은 null이다. 원문에 어떤 결론이 직접 쓰여 있지 않다고 지적하는 것은 정정이 아니다.',
-      'status는 complete 단계에서 complete, 그 외의 풀이 단계에서 guide다. distance의 value는 문자열 ' + checked.width + '이다. complete는 작은 근 root=' +
-        checked.solution.root + '와 문제에서 묻는 함숫값 value=' + checked.solution.value + '을 문자열로 보낸다. 그 외의 root와 value는 null이다.',
+      '제출한 값이 맞는지 묻는 요청은 candidate다. 풀이 안내 단계에서는 status가 guide다. distance의 value는 문자열 ' + checked.width + '이다. 그 외의 안내 단계에서 root와 value는 null이다.',
+      revealAnswer ? 'complete의 status는 complete다. 작은 근 root=' + checked.solution.root + '와 문제에서 묻는 함숫값 value=' +
+        checked.solution.value + '을 문자열로 보낸다.' : '이번 답변에서는 complete를 선택하지 않는다.',
       titleInstruction
     ] : [
       input.instructions,
@@ -188,11 +202,19 @@ function checkedCubicTurn(checked, calculation) {
   };
 }
 
-export function tutorResponse(raw, previous, checked) {
+export function tutorResponse(raw, previous, checked, revealAnswer = false) {
   const result = JSON.parse(raw, cleanTutorStrings);
-  const {title, calculation} = result;
-  let {status, step, hintLevel, reply} = result;
+  const {title} = result;
+  let {status, step, hintLevel, reply, calculation} = result;
   let plan = status === 'clarify' ? null : result.plan ?? previous?.plan;
+  if (checked && !revealAnswer) {
+    const submission = checked.type === 'cubic-conditions' ? submittedCubicNumber(checked) : submittedNumbers(checked);
+    if (submission || calculation?.kind === 'complete') {
+      status = 'guide';
+      reply = '';
+      calculation = {kind: 'candidate', root: null, value: null};
+    }
+  }
   if (calculation?.kind === 'contradiction' || contradictionClaim.test(reply)) return null;
   if (checked && calculation) {
     if (status === 'complete' && calculation.kind !== 'complete') return null;
@@ -203,6 +225,8 @@ export function tutorResponse(raw, previous, checked) {
     return null;
   } else if (checked) {
     reply = '어느 조건을 확인하고 싶은지 알려 주세요. 원문을 정정하는 경우에는 바뀐 조건을 포함한 문제 전체를 보내 주세요.';
+  } else if (!revealAnswer && finalAnswerLabel.test(reply)) {
+    reply = '구한 값을 원래 조건에 대입해서 다시 확인해 보세요. 마지막으로 만든 식을 보내 주면 함께 살펴볼게요.';
   }
   const state = {status, plan, step, hintLevel};
   if (!validState(state) || !validText(reply, 2400) || typeof title !== 'string') {

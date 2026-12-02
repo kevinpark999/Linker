@@ -127,12 +127,22 @@ export function checkedPolynomialProblem(source, allowBare) {
 const inline = formula => '\\(' + formula + '\\)';
 const number = '[+-]?\\d{1,12}(?:\\.\\d{1,8}|/\\d{1,12})?';
 
-function proposedNumber(problem) {
-  const text = normalizeSource(problem.latest);
-  const prefix = problem.type === 'equation' ? '(?:' + problem.variable + '=)' : '(?:정적분값(?:은|이)?|적분값(?:은|이)?|답(?:은|이)?)?';
-  const suffix = '(?:(?:[이가]?(?:해|근)(?:인가요|맞나요))|이맞나요|가맞나요|인가요|맞나요|예요|입니다|이에요)?[?.]?$';
-  const value = text.match(new RegExp('^' + prefix + '(' + number + ')' + suffix, 'u'))?.[1];
-  return readNumber(value);
+export function submittedNumbers(problem, alternateSubject) {
+  const text = normalizeSource(problem.latest ?? '').replace(/\(\((-?\d+)\)\/\((\d+)\)\)/gu, '$1/$2')
+    .replace(/\\alpha(?![a-z])/gu, 'α');
+  const subject = alternateSubject ?? {
+    equation: problem.variable,
+    'definite-integral': '(?:정적분값|적분값)',
+    'cubic-conditions': 'f\\(' + problem.target + '\\)'
+  }[problem.type];
+  const item = '(?:(?:' + subject + ')(?:=|[은는이가])?)?' + number;
+  const separator = /,|또는|그리고|[와과]/u;
+  const list = problem.type === 'equation' ? '(?:(?:,|또는|그리고|[와과])' + item + '){0,3}' : '';
+  const suffix = '(?:[이가]?(?:(?:해|근)(?:인가요|예요|입니다)|맞나요)|인가요|예요|입니다|이에요|인것같아요|라고생각해요)?[?.!]?$';
+  const values = text.match(new RegExp('^(?:(?:제)?(?:정답|답)[은이]?)?(' + item + list + ')' + suffix, 'u'))?.[1];
+  if (!values) return null;
+  const candidates = values.split(separator).map(value => readNumber(value.match(new RegExp(number + '$', 'u'))?.[0]));
+  return candidates.every(Boolean) ? candidates : null;
 }
 
 function equationText(problem, kind) {
@@ -141,12 +151,20 @@ function equationText(problem, kind) {
     return '먼저 양변의 항을 한쪽으로 옮겨 한쪽이 0이 되게 정리해 보세요. 같은 차수의 항끼리 묶으면 어떤 식이 되나요?';
   }
   if (kind === 'candidate') {
-    const candidate = proposedNumber(problem);
-    if (!candidate) return '후보를 원래 방정식의 양변에 각각 넣어 보세요. 확인할 값은 ' + inline(variable + '=2') + '처럼 적어 주세요.';
-    const lhs = evaluatePolynomial(left, candidate);
-    const rhs = evaluatePolynomial(right, candidate);
+    const candidates = submittedNumbers(problem);
+    if (!candidates) return '후보를 원래 방정식의 양변에 각각 넣어 보세요. 확인할 값을 적어 주면 함께 검산할게요.';
+    const checks = candidates.map(candidate => ({
+      candidate, lhs: evaluatePolynomial(left, candidate), rhs: evaluatePolynomial(right, candidate)
+    }));
+    const incorrect = checks.find(({lhs, rhs}) => !equal(lhs, rhs));
+    if (!incorrect) {
+      const moreRoots = roots && new Set(candidates.map(exactNumber)).size < roots.length;
+      return '원래 식에 대입하면 양변이 같아요. 제출한 값은 식을 만족해요.' +
+        (moreRoots ? ' 다른 해가 있는지도 확인해 보세요.' : '');
+    }
+    const {candidate, lhs, rhs} = incorrect;
     return inline(variable + '=' + texNumber(candidate)) + '를 원래 식에 대입하면 좌변은 ' + inline(texNumber(lhs)) +
-      ', 우변은 ' + inline(texNumber(rhs)) + '입니다. ' + (equal(lhs, rhs) ? '두 값이 같아서 이 값은 해예요.' : '두 값이 달라서 이 값은 해가 될 수 없어요.');
+      ', 우변은 ' + inline(texNumber(rhs)) + '입니다. 두 값이 달라서 이 값은 해가 될 수 없어요. 식을 정리할 때 부호를 확인하고 다시 풀어 보세요.';
   }
   const rearranged = '양변을 한쪽으로 옮기면 ' + inline(texPolynomial(difference, variable) + '=0') + '입니다.';
   if (answer === 'all-real') return rearranged + ' 모든 실수가 원래 식을 만족합니다.';
@@ -174,9 +192,13 @@ function integralText(problem, kind) {
   const endpoints = inline('F(' + texNumber(upper) + ')=' + texNumber(upperValue)) + ', ' +
     inline('F(' + texNumber(lower) + ')=' + texNumber(lowerValue)) + '이므로 정적분값은 ' + inline(texNumber(value)) + '입니다.';
   if (kind === 'complete') return formula + ' 양 끝값을 대입하면 ' + endpoints;
-  const candidate = proposedNumber(problem);
+  const [candidate] = submittedNumbers(problem) ?? [];
   if (!candidate) return formula + ' 이 식에 상한과 하한을 따로 대입한 뒤 상한의 값에서 하한의 값을 빼 보세요.';
-  return endpoints + ' ' + (equal(candidate, value) ? '제시한 값이 맞아요.' : '제시한 값 ' + inline(texNumber(candidate)) + '와는 달라요.');
+  if (equal(candidate, value)) return '맞아요. 상한에서의 원시함수 값에서 하한에서의 값을 뺀 결과예요.';
+  if (equal(candidate, upperValue)) {
+    return '그 값은 정적분값과 달라요. 상한을 대입했을 때 나오는 값이라, 하한을 대입한 값도 구해서 빼 보세요.';
+  }
+  return '제시한 값은 정적분값과 달라요. 상한과 하한을 원시함수에 각각 대입하고, 상한의 값에서 하한의 값을 빼는 순서를 확인해 다시 계산해 보세요.';
 }
 
 export function checkedPolynomialTurn(problem, calculation) {
