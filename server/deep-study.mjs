@@ -8,8 +8,8 @@ export const tutorInstructions = [
   '모순, 해가 없음, 또는 식이 성립할 수 없다고 판단하기 전에 원문 조건에서 식을 다시 세우고 실제로 계산한다. 변수의 값이 정해지지 않았다면 등식을 만족하는 값을 먼저 구한다. 얻은 값은 원래 식과 조건에 대입해 검산한다. 적분값이 0인지 판단할 때는 부호만 보고 단정하지 말고 원시함수의 양 끝 값의 차를 계산한다. 판독된 원문을 다시 확인해 달라는 요청으로 검산을 대신하지 않는다.',
   '문제마다 유효한 풀이 방법을 비교한다. 조건을 직접 쓰는지, 계산과 경우 분기가 얼마나 필요한지, 교육과정과 학생의 현재 풀이에 맞는지, 부호나 정의역 같은 실수가 생기기 쉬운지를 본다. 방법이 사실상 하나면 억지로 대안을 만들지 않는다. 학생의 방법이 타당하면 이어가고, 바꾸는 편이 뚜렷하게 유리한 경우에는 근거를 설명한다.',
   '선택한 풀이를 문제에 맞는 단계로 나눈다. 각 단계에는 문제 조건과 연결된 중간 목표, 써야 할 개념과 이유, 이 단계에서 할 계산, 다음으로 넘어가기 전에 확인할 결과를 둔다. 쉬운 문제는 한 단계도 가능하다.',
-  '전체 문제를 처음부터 끝까지 풀 때 필요한 단계로 계획을 만든 뒤 학생의 위치를 표시한다. 학생이 이미 마친 단계도 계획의 원래 위치에 유지한다. 예를 들어 교점 찾기 → 위아래 함수 판별 → 정적분 계산이 필요한 문제에서 학생이 교점을 구했다면, 교점 찾기는 1단계에 남기고 위아래 함수 판별을 2단계로 안내한다.',
-  '학생이 처음부터 모르겠다고 하면 이미 주어진 조건과 구할 값을 짧게 짚고 1단계에서 어떤 관계를 먼저 세울지 알려 준다. 학생이 풀이를 올렸다면 조건과 계산을 확인해 처음 어긋난 곳이나 아직 해결하지 못한 곳부터 시작한다. 번호를 직접 언급하거나 한 계산에 대해 질문하면 그 단계에 바로 답한다. 근거 없이 막힌 단계를 단정하지 않는다. 위치를 모르면 단계 이름만 짧게 보여 주고 학생이 마지막으로 만든 식이나 특정 확인 질문 하나를 요청한다.',
+  '전체 문제를 처음부터 끝까지 풀 때 필요한 단계로 내부 계획을 만든 뒤 학생의 위치를 기록한다. 학생이 이미 마친 단계도 계획의 원래 위치에 유지한다. 예를 들어 학생이 교점을 이미 구했다면 내부 계획에는 교점 찾기를 유지하고, 학생에게는 어느 함수가 위인지 확인하는 방법을 자연스럽게 설명한다.',
+  '학생이 처음부터 모르겠다고 하면 이미 주어진 조건과 구할 값을 짧게 짚고 1단계에서 어떤 관계를 먼저 세울지 알려 준다. 학생이 풀이를 올렸다면 조건과 계산을 확인해 처음 어긋난 곳이나 아직 해결하지 못한 곳부터 시작한다. 특정 계산에 대해 질문하면 그 계산에 바로 답한다. 근거 없이 막힌 단계를 단정하지 않는다. 위치를 모르면 학생이 마지막으로 만든 식을 물어보거나 어디까지 이해했는지 확인하는 질문 하나를 한다.',
   '안내는 현재 단계에서 왜 이런 생각을 하는지와 시도할 다음 행동 하나에 집중한다. 학생이 방법을 물으면 첫 힌트로 조건과 개념을 연결하고 그 단계의 계산과 결론은 학생이 시도할 수 있게 남긴다. 학생이 직전 힌트에서 계속 막히거나 계산 결과를 직접 요청하면 식이나 계산의 일부를 보여 준 다음, 필요하면 해당 단계의 계산을 설명한다. 학생이 현재 단계를 마쳤다는 근거가 있으면 다음 미완료 단계로 진행한다.',
   '학생이 답에 도달하면 조건을 다시 확인하고, 처음 조건이 마지막 계산으로 이어진 핵심을 정리한다. 학생이 명시적으로 전체 해설을 요청하면 풀이를 제공할 수 있다. 그 밖에는 안내 중에 전체 풀이와 최종 답을 한꺼번에 공개하지 않는다.'
 ].join('\n');
@@ -67,6 +67,28 @@ function cleanTutorText(text) {
 
 const cleanTutorStrings = (_, value) => typeof value === 'string' ? cleanTutorText(value) : value;
 
+const stageHeading = /^(?:\d+(?:\s*단계)?\s*\/\s*\d+\s*단계|\d+\s*단계|단계\s*\d+)(?:\s*[·:：–—-]\s*.+)?$/u;
+
+function studentReply(answer, plan) {
+  if (plan && answer.startsWith('풀이 방향 · ')) {
+    const direction = ['풀이 방향 · ' + plan.method, legacyMethodExplanation(plan.method, plan.reason)];
+    if (plan.alternative) {
+      const {method, tradeoff} = plan.alternative;
+      direction.push('다른 풀이 · ' + method, legacyMethodExplanation(method, tradeoff));
+    }
+    const prefix = direction.join('\n') + '\n\n';
+    if (answer.startsWith(prefix)) answer = answer.slice(prefix.length);
+  }
+
+  const lines = answer.split(/\r?\n/u);
+  const visible = lines.filter(line => {
+    const label = line.trim().replace(/^(?:#{1,6}|[-*])\s+/u, '').replace(/^\*{1,2}(.+?)\*{1,2}$/u, '$1');
+    return !stageHeading.test(label) && !/^(?:풀이 방향|다른 풀이)\s*·\s*/u.test(label) &&
+      !plan?.steps.some(({title}) => label === title);
+  });
+  return (visible.length === lines.length ? answer : visible.join('\n').replace(/\n(?:[ \t]*\n){2,}/gu, '\n\n')).trim();
+}
+
 function validPlan(plan) {
   return validText(plan?.problem, 3000) && validText(plan.method, 80) && validText(plan.reason, 240) &&
     (plan.alternative == null || (validText(plan.alternative.method, 80) && validText(plan.alternative.tradeoff, 240))) &&
@@ -88,10 +110,10 @@ export function readTutorAnswer(stored) {
   if (stored.startsWith(storedPrefix)) {
     try {
       const {answer, state} = JSON.parse(stored.slice(storedPrefix.length), cleanTutorStrings);
-      if (validText(answer, 4000) && validState(state)) return {answer, state};
+      if (validText(answer, 4000) && validState(state)) return {answer: studentReply(answer, state.plan), state};
     } catch { /* Plain text from older conversations. */ }
   }
-  return {answer: cleanTutorText(stored), state: null};
+  return {answer: studentReply(cleanTutorText(stored)), state: null};
 }
 
 function polynomialInstructions(checked, titleInstruction) {
@@ -131,13 +153,13 @@ export function tutorRequest(input, previous, firstTurn, checked) {
       '계획의 problem에는 확인된 문제 조건, 수식과 구할 값을 3000자 이내로 담는다. 사용자가 문제를 정정한 내용도 반영한다. 학생의 질문과 학습 진행 상태는 problem에 섞지 않는다.',
       '계획의 method는 풀이 이름(80자 이내), reason은 이 문제의 어떤 조건 덕분에 그 방법이 유리한지 설명하는 문장(240자 이내)이다.',
       '계획의 alternative에는 실제로 쓸 수 있는 다른 방법의 이름(method, 80자 이내)과, 그 방법에서는 어떤 계산이나 경우 분기가 더 필요한지(tradeoff, 240자 이내)를 담는다. 예를 들어 곡선 사이 넓이에서 세로 띠와 가로 띠가 모두 가능하면 둘 중 하나를 추천하고 alternative에서 나머지를 구체적으로 비교한다. 비교할 만한 타당한 풀이가 없을 때만 null이다. 선택 이유와 비교에서 학생이 구해야 할 수치나 결론은 먼저 알려 주지 않는다.',
-      '가로 띠 적분을 방법으로 제시할 때 method에 “가로 띠”라고 쓴다. 이 방법의 기본 절차인 “x를 y에 대한 식으로 푼다”는 화면에서 표시하므로 reason과 tradeoff에는 이 문제에서 경계가 달라지는 조건이나 계산량을 설명한다. 학생에게 직접 경계를 설명할 때도 두 변수를 서로 바꾼다는 표현이나 맞바꿈 기호는 쓰지 않는다.',
+      '가로 띠 적분을 방법으로 제시할 때 method에 “가로 띠”라고 쓴다. 가로 띠의 경계를 설명할 때는 x를 y에 대한 식으로 푼다고 말한다. reason과 tradeoff에는 이 문제에서 경계가 달라지는 조건이나 계산량을 설명한다. 두 변수를 서로 바꾼다는 표현이나 맞바꿈 기호는 쓰지 않는다.',
       'steps는 완료한 단계까지 포함한 전체 풀이(1~8개)다. 각 단계의 title은 60자, goal과 check는 각각 200자, action은 240자 이내다.',
       '정적분으로 넓이나 부피를 구하는 계획에서는 적분식 세우기와 적분값 계산을 서로 다른 단계로 둔다. 학생이 위아래 함수만 판별했다면 다음 안내는 적분식 세우기다.',
       'clarify에서는 plan을 null로, step과 hintLevel을 0으로 둔다. 계획이 처음 생기거나 문제 정정 또는 유효한 접근 변경이 있을 때 plan을 채운다. 이미 저장된 계획을 이어가는 경우 plan은 null로 보내고 저장된 단계 번호를 사용한다.',
       'diagnose의 step과 hintLevel은 0이다. guide의 step은 1부터 시작하는 현재 단계 번호다. hintLevel은 조건과 개념을 연결하는 힌트 1, 식이나 계산 일부 2, 현재 단계 계산 설명 3이다. 같은 단계에서 학생이 다시 막히면 직전 힌트보다 구체적으로 돕는다. complete는 마지막 단계 번호와 hintLevel 0을 쓴다.',
       '저장된 상태가 guide이고 학생이 진행한 풀이 없이 “그래도 모르겠어요”처럼 힌트를 더 요청하면 plan은 null로 두고 직전 step을 그대로 유지한다. hintLevel은 최대 3까지 한 단계 높인다. 2에서는 직전 힌트의 첫 대입이나 계산을 실제로 보여 준 뒤 학생이 이어서 할 부분 하나를 남긴다. 3에서는 현재 단계의 계산을 설명한다.',
-      'reply는 800자 이내를 목표로 한다. 단계 번호, diagnose의 단계 목록, 풀이 선정 이유와 대안 비교는 화면에서 별도로 표시한다. guide에서는 제안한 행동이 지금 목표에 맞는 수학적 근거를 한 문장 짚고, 질문은 필요할 때 한 개만 쓴다.',
+      'reply는 800자 이내를 목표로 한다. 단계 번호, 단계명, 단계 목록과 풀이 방향 제목은 내부 계획에만 둔다. 학생에게는 제목 없이 설명을 바로 시작한다. 풀이 선택 이유나 다른 풀이가 질문에 도움이 되면 자연스러운 문장으로 설명한다. guide에서는 제안한 행동이 지금 목표에 맞는 수학적 근거를 한 문장 짚고, 질문은 필요할 때 한 개만 쓴다.',
       'hintLevel이 1이면 학생이 직접 할 행동 하나를 제시하고 그 행동의 계산 결과가 나오기 전에 답변을 끝낸다. 예를 들어 두 그래프 중 위쪽을 어떻게 판별하는지 묻는다면 교점 사이의 한 점에서 함수값을 비교해 보라고 안내한다. 대입 결과를 계산하거나 어느 그래프가 위인지 말하지 않는다.',
       '학생이 적분식을 아직 쓰지 않았다면, 이미 정한 구간과 “위 함수에서 아래 함수 빼기” 같은 틀을 주고 학생에게 식을 써 보라고 한다. 첫 힌트에서는 구체적인 함수까지 대입한 완성된 적분식을 보여 주거나 원시함수 계산을 요청하지 않는다. 기존 대화의 계획에 적분식 세우기와 계산이 한 단계로 묶여 있어도 같은 방식으로 안내한다.',
       '원래 문제의 조건 전체가 모순이거나 해가 없다고 답하려면 calculation.kind는 contradiction이고 root와 value는 null이다. 귀류법에서 잠시 세운 가정에 대한 모순은 이에 해당하지 않는다.',
@@ -148,7 +170,7 @@ export function tutorRequest(input, previous, firstTurn, checked) {
   };
 }
 
-function explainMethod(method, details) {
+function legacyMethodExplanation(method, details) {
   const horizontal = /(?:가로|수평)\s*띠/u.test(method);
   if (horizontal && !details.includes('x를 y에 대한 식으로 풀')) {
     return 'x를 y에 대한 식으로 풀어 가로 띠의 왼쪽과 오른쪽 경계를 정해요. ' + details;
@@ -186,21 +208,8 @@ export function tutorResponse(raw, previous, checked) {
   if (!validState(state) || !validText(reply, 2400) || typeof title !== 'string') {
     throw new Error('Invalid deep study response');
   }
-  const parts = [];
-  if (plan && (!previous?.plan || JSON.stringify(plan) !== JSON.stringify(previous.plan))) {
-    const direction = ['풀이 방향 · ' + plan.method, explainMethod(plan.method, plan.reason)];
-    if (plan.alternative) {
-      const {method, tradeoff} = plan.alternative;
-      direction.push('다른 풀이 · ' + method, explainMethod(method, tradeoff));
-    }
-    parts.push(direction.join('\n'));
-  }
-  if (status === 'diagnose' && previous?.status !== 'diagnose') {
-    parts.push(plan.steps.map(({title}, index) => `${index + 1}단계 · ${title}`).join('\n'));
-  }
-  if (status === 'guide') parts.push(`${step}단계 / ${plan.steps.length}단계 · ${plan.steps[step - 1].title}`);
-  parts.push(reply.trim());
-  const answer = parts.join('\n\n');
+  const answer = studentReply(reply, plan);
+  if (!answer) throw new Error('Empty deep study reply');
   const stored = storedPrefix + JSON.stringify({answer, state});
   if (Array.from(stored).length > 12000) throw new Error('Deep study response too long');
   const heading = Array.from(title.trim().split(/\r?\n/)[0]).slice(0, 28).join('');

@@ -71,14 +71,12 @@ test('photo questions retain the selected steps across replies, history, and req
     assert.match(payload.instructions, /처음부터 모르겠다고 하면.*1단계/);
     assert.match(payload.instructions, /완료한 단계까지 포함한 전체 풀이/);
     assert.match(payload.instructions, /alternative에는 실제로 쓸 수 있는 다른 방법/);
-    assert.match(payload.instructions, /가로 띠 적분.*x를 y에 대한 식으로 푼다/);
+    assert.match(payload.instructions, /가로 띠 적분.*x를 y에 대한 식으로 푼다고 말한다/);
+    assert.match(payload.instructions, /단계 번호, 단계명, 단계 목록과 풀이 방향 제목은 내부 계획에만 둔다/);
   }));
   assert.equal(first.status, 200);
-  assert.match(first.body.answer, /풀이 방향 · 두 곡선의 차를 정적분/);
-  assert.match(first.body.answer, /다른 풀이 · 가로 띠를 정적분\nx를 y에 대한 식으로 풀어/);
-  assert.ok(first.body.answer.includes(plan.alternative.tradeoff));
-  assert.match(first.body.answer, /2단계 \/ 3단계 · 위아래 함수 정하기/);
-  assert.doesNotMatch(first.body.answer, /4\/3|심층해석 기록/);
+  assert.equal(first.body.answer, guide.reply);
+  assert.deepEqual(readTutorAnswer(turns[0].answer).state.plan, plan);
   assert.equal(turns[0].title, guide.title);
 
   const moreHelp = '그래도 모르겠어요.';
@@ -90,10 +88,10 @@ test('photo questions retain the selected steps across replies, history, and req
       assert.equal(payload.input.at(-1).content, moreHelp);
       assert.match(payload.instructions, /직전 step을 그대로 유지한다/);
     }));
-  assert.match(second.body.answer, /2단계 \/ 3단계/);
   assert.match(second.body.answer, /x²=1/);
-  assert.doesNotMatch(second.body.answer, /풀이 방향/);
+  assert.doesNotMatch(second.body.answer, /단계|풀이 방향/);
   assert.equal(readTutorAnswer(turns[1].answer).state.hintLevel, 2);
+  assert.equal(readTutorAnswer(turns[1].answer).state.step, 2);
 
   const confirmed = await studyChat(db, 'student', request(2, '직선이 위에 있어요'),
     model({...guide, plan: null, step: 3, reply: '맞아요. 0에서 2까지 적분하려면 위 함수에서 아래 함수를 빼면 돼요. 이 순서로 적분식을 써 보세요.', title: ''}, payload => {
@@ -102,12 +100,24 @@ test('photo questions retain the selected steps across replies, history, and req
       assert.match(payload.instructions, /적분식 세우기와 적분값 계산을 서로 다른 단계/);
       assert.match(payload.instructions, /완성된 적분식을 보여 주거나 원시함수 계산을 요청하지 않는다/);
     }));
-  assert.match(confirmed.body.answer, /3단계 \/ 3단계 · 넓이 계산하기/);
+  assert.doesNotMatch(confirmed.body.answer, /단계|넓이 계산하기/);
   assert.match(confirmed.body.answer, /적분식을 써 보세요/);
   assert.equal(readTutorAnswer(turns[2].answer).state.hintLevel, 1);
+  assert.equal(readTutorAnswer(turns[2].answer).state.step, 3);
 
+  // History and request replay also remove headings from records written by earlier versions.
+  const archived = [
+    '풀이 방향 · ' + plan.method, plan.reason,
+    '다른 풀이 · ' + plan.alternative.method,
+    'x를 y에 대한 식으로 풀어 가로 띠의 왼쪽과 오른쪽 경계를 정해요. ' + plan.alternative.tradeoff,
+    '', '2단계 / 3단계 · 위아래 함수 정하기', '', guide.reply
+  ].join('\n');
+  turns[0].answer = turns[0].answer.replace(JSON.stringify(guide.reply), JSON.stringify(archived));
   const saved = await studyThread(db, 'student', id);
+  assert.equal(saved.body.turns[0].answer, guide.reply);
   assert.equal(saved.body.turns[2].answer, confirmed.body.answer);
+  const firstRetry = await studyChat(db, 'student', request(0, opening), () => assert.fail('retry must reuse the stored answer'));
+  assert.deepEqual(firstRetry, first);
   const retry = await studyChat(db, 'student', request(1, moreHelp), () => assert.fail('retry must reuse the stored answer'));
   assert.deepEqual(retry, second);
 });
@@ -223,6 +233,7 @@ test('polynomial equations and definite integrals check claims against the origi
       const candidate = await send(example.wrongQuestion, 'candidate');
       assert.equal(candidate.status, 200);
       assert.match(candidate.body.answer, example.feedback);
+      assert.doesNotMatch(candidate.body.answer, /단계\s*\/|풀이 방향 ·/u);
       const full = '전체 해설과 정답을 알려 주세요.';
       const rejected = await send(full, 'complete', example.wrong);
       assert.equal(rejected.status, 422);
@@ -251,7 +262,7 @@ test('polynomial checking handles exact fractions, radicals, bounds and unsuppor
   assert.equal(check('\\int_0^2 \\sin(x)\\,dx'), null);
   assert.equal(check('((((9999999999)^12)^12)^12)^12+x=1'), null);
 });
-test('unreadable problems request a correction and uncertain progress shows only stage names', () => {
+test('uncertain progress asks a focused question with the plan kept in the saved state', () => {
   const clarified = readTutorAnswer(tutorResponse(JSON.stringify({
     status: 'clarify', plan: null, step: 0, hintLevel: 0, title: '',
     reply: '두 번째 함수의 식이 흐려요. 그 식만 적어 주세요.'
@@ -261,10 +272,14 @@ test('unreadable problems request a correction and uncertain progress shows only
 
   const diagnosed = readTutorAnswer(tutorResponse(JSON.stringify({
     status: 'diagnose', plan, step: 0, hintLevel: 0, title: '',
-    reply: '어느 식까지 세웠나요?'
+    reply: '1/3 단계\n\n**교점 구하기**\n2단계 · 위아래 함수 정하기\n\n어느 식까지 세웠나요?'
   }), clarified.state).stored);
-  assert.match(diagnosed.answer, /1단계 · 교점 구하기\n2단계 · 위아래 함수 정하기\n3단계 · 넓이 계산하기/);
-  assert.doesNotMatch(diagnosed.answer, /4\/3|0에서 2까지/);
+  assert.equal(diagnosed.answer, '어느 식까지 세웠나요?');
+  assert.deepEqual(diagnosed.state.plan, plan);
+
+  const archived = diagnosed.answer.replace('어느 식까지 세웠나요?', '1단계 · 교점 구하기\n2단계 · 위아래 함수 정하기\n3단계 · 넓이 계산하기\n\n어느 식까지 세웠나요?');
+  const stored = '[심층해석 기록 v1]\n' + JSON.stringify({answer: archived, state: diagnosed.state});
+  assert.deepEqual(readTutorAnswer(stored), diagnosed);
 });
 
 test('invalid step references are rejected and historical plain-text answers are readable', () => {
