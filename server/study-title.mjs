@@ -7,12 +7,12 @@ export function studyQuestionDetails(question) {
   if (opening) {
     try {
       const data = JSON.parse(question.slice(opening.length));
-      return Object.fromEntries(['description', 'fileName', 'context'].map(key => [
+      return Object.fromEntries(['description', 'fileName', 'context', 'response'].map(key => [
         key, typeof data?.[key] === 'string' ? clean(data[key]) : ''
       ]));
     } catch { /* A plain question can start with the same words. */ }
   }
-  return {description: clean(question), fileName: '', context: ''};
+  return {description: clean(question), fileName: '', context: '', response: ''};
 }
 
 const topics = [

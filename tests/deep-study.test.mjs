@@ -183,6 +183,74 @@ test('the checker evaluates the target from the supplied original conditions', (
   assert.equal(problem(cubicProblem.replace('\\le2', '\\le1')), null);
   assert.equal(tutorResponse(JSON.stringify({...guide, status: 'complete', reply: '정답은 4/3입니다.'}), null), null);
 });
+
+test('polynomial equations and definite integrals check claims against the original attachment', async t => {
+  const examples = [
+    {
+      mode: 'equation', context: '다음 방정식의 해를 구하시오. \\(x^{2}-x-6=0\\)',
+      wrongQuestion: 'x=4가 해인가요?', feedback: /좌변은 \\\(6\\\), 우변은 \\\(0\\\).*해가 될 수 없어요/u,
+      wrong: '3,4', answer: '-2,3', verified: /x=-2,\\ 3.*원래 식에 대입/u
+    },
+    {
+      mode: 'integral', context: '다음 정적분의 값을 구하시오. \\(\\int_{-1}^{2}(3x^{2}+2x+1)\\,dx\\)',
+      wrongQuestion: '적분값이 14인가요?', feedback: /F\(2\)=14.*F\(-1\)=-1.*제시한 값 \\\(14\\\)와는 달라요/u,
+      wrong: '14', answer: '15', verified: /F\(x\)=x\^\{3\}\+x\^\{2\}\+x.*정적분값은 \\\(15\\\)/u
+    }
+  ];
+  for (const [index, example] of examples.entries()) {
+    await t.test(example.mode, async () => {
+      const id = '40000000-0000-4000-8000-00000000000' + (index + 1);
+      const turns = [];
+      const db = studyDatabase(id, turns);
+      const opening = '[사고 모드 시작]\n' + JSON.stringify({fileName: example.mode + '.png', context: example.context, response: '처음부터 모르겠어요'});
+      async function send(question, kind, value = null) {
+        const turnCount = turns.length;
+        const requestId = '50000000-0000-4000-8000-00000000000' + (turnCount + 1);
+        let calls = 0;
+        const result = await studyChat(db, 'student', {id, requestId, turnCount, question, mode: 'think'}, async (_, options) => {
+          assert.equal(++calls, 1);
+          const input = JSON.parse(options.body);
+          assert.equal(input.input[0].content, opening);
+          assert.equal(input.input.at(-1).content, question);
+          assert.match(input.instructions, /서버가 원문에서 식을 읽고 정확한 분수로 검산/u);
+          const calculation = {kind, root: null, value};
+          return modelOutput({...guide, status: kind === 'complete' ? 'complete' : 'guide', calculation, plan: null, reply: '초안의 확인되지 않은 계산'});
+        });
+        assert.equal(calls, 1);
+        return result;
+      }
+      assert.equal((await send(opening, 'start')).status, 200);
+      const candidate = await send(example.wrongQuestion, 'candidate');
+      assert.equal(candidate.status, 200);
+      assert.match(candidate.body.answer, example.feedback);
+      const full = '전체 해설과 정답을 알려 주세요.';
+      const rejected = await send(full, 'complete', example.wrong);
+      assert.equal(rejected.status, 422);
+      assert.equal(rejected.body.answer, undefined);
+      assert.equal(turns.length, 2);
+      const confirmed = await send(full, 'complete', example.answer);
+      assert.match(confirmed.body.answer, example.verified);
+      assert.doesNotMatch(confirmed.body.answer, /초안의 확인되지 않은 계산/u);
+      assert.equal(turns.length, 3);
+    });
+  }
+});
+
+test('polynomial checking handles exact fractions, radicals, bounds and unsupported expressions', () => {
+  const check = (...questions) => checkedStudyProblem(questions.map(content => ({role: 'user', content})));
+  assert.equal(check('x/2=3/4', 'x=4').answer, '3/2');
+  assert.equal(check('(x-3)²=0').answer, '3');
+  assert.equal(check('2(x+1)=2x+2').answer, 'all-real');
+  assert.equal(check('x²+1=0').answer, 'none');
+  assert.equal(check('x²=2').answer, '0;1/2;8');
+  assert.equal(check('정적분 ∫₀² (3x²+2x+1) dx의 값을 구하시오.').answer, '14');
+  assert.equal(check('\\int_{2}^{-1}(3x^{2}+2x+1)\\,dx').answer, '-15');
+  assert.equal(check('\\int_{0}^{\\frac{1}{2}} t^2\\,dt').answer, '1/24');
+  assert.equal(check('1/x=2'), null);
+  assert.equal(check('x^3=1'), null);
+  assert.equal(check('\\int_0^2 \\sin(x)\\,dx'), null);
+  assert.equal(check('((((9999999999)^12)^12)^12)^12+x=1'), null);
+});
 test('unreadable problems request a correction and uncertain progress shows only stage names', () => {
   const clarified = readTutorAnswer(tutorResponse(JSON.stringify({
     status: 'clarify', plan: null, step: 0, hintLevel: 0, title: '',

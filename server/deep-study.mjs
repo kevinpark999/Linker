@@ -1,4 +1,5 @@
 import { checkedCubicPlan, checkedCubicReply, cubicTopics } from './study-math.mjs';
+import { checkedPolynomialTurn } from './study-polynomial.mjs';
 
 export const tutorInstructions = [
   '너는 수능 수학에서 학생이 스스로 다음 풀이를 이어가도록 돕는 과외교사다. 수학 용어는 한국 고등학교 교과서에서 쓰는 표현을 사용한다.',
@@ -93,6 +94,17 @@ export function readTutorAnswer(stored) {
   return {answer: cleanTutorText(stored), state: null};
 }
 
+function polynomialInstructions(checked, titleInstruction) {
+  return [
+    '학생의 마지막 질문에 맞는 풀이 단계를 고른다. 서버가 원문에서 식을 읽고 정확한 분수로 검산해 답을 작성한다. reply는 빈 문자열, plan은 null, step과 hintLevel은 0이다.',
+    '처음부터 또는 첫 힌트를 요청하면 calculation.kind는 start다. 해 후보나 적분값이 맞는지 묻거나 다음 계산을 요청하면 candidate다. 전체 해설이나 모든 해, 최종 계산값을 알려 달라고 명시하면 complete다.',
+    '학생이 확인할 수치를 보냈다면 맞고 틀림을 판단하지 말고 candidate로 분류한다. 원문의 식 자체를 바꾸거나 무관한 질문이면 status는 clarify, calculation은 null이다.',
+    'start와 candidate는 status guide, complete는 status complete다. calculation.root는 언제나 null이다. calculation.value는 complete일 때에만 다음 문자열을 그대로 쓴다. ' +
+      JSON.stringify(checked.answer) + '. 다른 단계에서는 null이다.',
+    titleInstruction
+  ];
+}
+
 export function tutorRequest(input, previous, firstTurn, checked) {
   const messages = input.input;
   const history = previous ? [
@@ -105,7 +117,7 @@ export function tutorRequest(input, previous, firstTurn, checked) {
     ...input,
     input: history,
     text: {format},
-    instructions: (checked ? [
+    instructions: (checked && checked.type !== 'cubic-conditions' ? polynomialInstructions(checked, titleInstruction) : checked ? [
       '학생의 마지막 말을 읽고 지금 확인할 풀이 내용을 calculation.kind로 고른다. 서버가 원문 조건을 직접 계산해 답을 쓰므로 reply는 빈 문자열, plan은 null, step과 hintLevel은 0으로 둔다. 이름이나 기호가 다르더라도 대화에서 어떤 대상을 뜻하는지 확인한다.',
       'start는 처음부터 모르겠다는 요청, distance는 두 실근 사이 거리 질문, equal-values는 조건 (나)의 의미 또는 두 함수값이 작은 근과 같은 이유를 묻는 질문이다. “(나)에 그런 말이 안 보인다”, “거리가 2라고 안 써 있다”처럼 원문에서 결론이 어떻게 나오는지 되묻는 말도 equal-values다.',
       'integral은 두 함수값이 둘 다 작은 근(α)이라고 확인하거나 적분식 세우기를 묻는 경우다. “둘 다 α”라고 하면 두 함수값을 뜻하는지 직전 답변에서 확인한다. candidate는 적분 방정식을 풀거나 후보를 조건에 대입하는 단계, complete는 전체 해설 또는 최종값 요청이다.',
@@ -144,6 +156,16 @@ function explainMethod(method, details) {
   return details;
 }
 
+function checkedCubicTurn(checked, calculation) {
+  const reply = checkedCubicReply(checked, calculation);
+  if (!reply) return null;
+  const status = calculation.kind === 'complete' ? 'complete' : 'guide';
+  return {
+    reply, status, plan: checkedCubicPlan(checked), hintLevel: status === 'complete' ? 0 : 1,
+    step: {start: 1, distance: 2, 'equal-values': 2, integral: 3, candidate: 4, complete: 5}[calculation.kind]
+  };
+}
+
 export function tutorResponse(raw, previous, checked) {
   const result = JSON.parse(raw, cleanTutorStrings);
   const {title, calculation} = result;
@@ -152,12 +174,9 @@ export function tutorResponse(raw, previous, checked) {
   if (calculation?.kind === 'contradiction' || contradictionClaim.test(reply)) return null;
   if (checked && calculation) {
     if (status === 'complete' && calculation.kind !== 'complete') return null;
-    reply = checkedCubicReply(checked, calculation);
-    if (!reply) return null;
-    plan = checkedCubicPlan(checked);
-    status = calculation.kind === 'complete' ? 'complete' : 'guide';
-    step = {start: 1, distance: 2, 'equal-values': 2, integral: 3, candidate: 4, complete: 5}[calculation.kind];
-    hintLevel = status === 'complete' ? 0 : 1;
+    const turn = checked.type === 'cubic-conditions' ? checkedCubicTurn(checked, calculation) : checkedPolynomialTurn(checked, calculation);
+    if (!turn) return null;
+    ({reply, plan, status, step, hintLevel} = turn);
   } else if (status === 'complete' || calculation || (checked && status !== 'clarify')) {
     return null;
   } else if (checked) {

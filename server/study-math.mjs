@@ -1,4 +1,5 @@
 import { studyQuestionDetails } from './study-title.mjs';
+import { checkedPolynomialProblem } from './study-polynomial.mjs';
 
 function normalizedProblem(source) {
   return source.normalize('NFKC')
@@ -89,14 +90,20 @@ function solveCubic(problem) {
 }
 
 export function checkedStudyProblem(messages) {
-  const problems = messages.filter(({role}) => role === 'user').map(({content}) => {
-    const {context, description} = studyQuestionDetails(content);
-    return cubicConditions(context || description);
-  }).filter(Boolean);
-  const problem = problems.at(-1);
-  if (!problem) return null;
-  const result = solveCubic(problem);
-  return result && {...problem, ...result};
+  const questions = messages.filter(({role}) => role === 'user').map(({content}) => studyQuestionDetails(content));
+  const latest = questions.at(-1);
+  for (let index = questions.length - 1; index >= 0; index--) {
+    const {context, description} = questions[index];
+    const source = context || description;
+    const cubic = cubicConditions(source);
+    if (cubic) {
+      const result = solveCubic(cubic);
+      return result && {type: 'cubic-conditions', ...cubic, ...result};
+    }
+    const polynomial = checkedPolynomialProblem(source, index === 0 || Boolean(context));
+    if (polynomial) return {...polynomial, latest: latest.response || latest.description};
+  }
+  return null;
 }
 
 export const cubicTopics = ['start', 'distance', 'equal-values', 'integral', 'candidate', 'complete'];
