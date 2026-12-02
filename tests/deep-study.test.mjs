@@ -4,6 +4,7 @@ import { readTutorAnswer, tutorAllowsSolution, tutorResponse } from '../server/d
 import { checkedStudyProblem } from '../server/study-math.mjs';
 import { studyChat, studyThread } from '../server/study.mjs';
 import { askTutor, chatInput } from '../server/services.mjs';
+import { storeLiteratureTurn } from '../server/literature-study.mjs';
 
 const plan = {
   problem: 'y=x²와 y=2x로 둘러싸인 부분의 넓이',
@@ -22,11 +23,11 @@ const plan = {
 const guide = {status: 'guide', plan, step: 2, hintLevel: 1,
   reply: '교점은 맞아요. 두 교점 사이의 x=1에서 어느 함수의 값이 더 클까요?', title: '두 곡선 사이의 넓이'};
 
-function studyDatabase(id, turns) {
+function studyDatabase(id, turns, mode = 'think') {
   return {async query(sql, params) {
     if (sql.startsWith('insert into public.study_threads')) return {rows: []};
     if (sql.includes('select mode, turn_count')) return {rows: [{
-      mode: 'think', turn_count: turns.length, firstQuestion: turns[0]?.question
+      mode, turn_count: turns.length, firstQuestion: turns[0]?.question
     }]};
     if (sql.includes('and request_id = $3')) return {rows: turns.filter(turn => turn.requestId === params[2])
       .map(({position, question, answer}) => ({position, question, answer}))};
@@ -38,7 +39,7 @@ function studyDatabase(id, turns) {
       return {rows: [turn]};
     }
     if (sql.includes('jsonb_agg')) {
-      return {rows: [{id, mode: 'think', title: turns[0].title, turns: turns.map(({question, answer}) => ({question, answer}))}]};
+      return {rows: [{id, mode, title: turns[0].title, turns: turns.map(({question, answer}) => ({question, answer}))}]};
     }
     assert.fail('Unexpected database query');
   }};
@@ -114,6 +115,31 @@ test('literature checks hide the answer, retry locally on a wrong choice, and co
   const reopened = await studyThread(db, 'student', id);
   assert.deepEqual(reopened.body.turns[0].readingCheck, publicCheck);
   assert.deepEqual(reopened.body.turns.at(-1).readingCheck, next.body.readingCheck);
+});
+
+test('quick literature uses plain responses and retires checks from older quick transcripts', async () => {
+  const id = '10000000-0000-4000-8000-000000000031';
+  const opening = '[첨부 문제]\n' + JSON.stringify({
+    fileName: '문학.txt', context: '창문 너머로 바다가 보였다.', subject: '국어', genre: '문학', intent: 'passage'
+  });
+  const check = {question: '무엇이 보였나요?', choices: ['숲', '바다', '길'], correct: 2,
+    feedback: '바다가 보여요.', hint: '창문 너머를 읽어 보세요.'};
+  const previous = {reply: '예전 해설', title: '문학 지문', complete: false, check};
+  const turns = [{position: 1, question: opening, answer: storeLiteratureTurn(previous), title: previous.title}];
+  const db = studyDatabase(id, turns, 'solve');
+  const reopened = await studyThread(db, 'student', id);
+  assert.deepEqual(reopened.body.turns[0], {question: opening, answer: previous.reply});
+  const request = {id, mode: 'solve', turnCount: 1, question: '전체 지문을 해설해 줘.',
+    requestId: '20000000-0000-4000-8000-000000000031'};
+  const result = await studyChat(db, 'student', request, async (_, options) => {
+    const payload = JSON.parse(options.body);
+    assert.equal(payload.text, undefined);
+    assert.equal(payload.input[1].content, previous.reply);
+    assert.match(payload.instructions, /문학 간단해설/);
+    return Response.json({status: 'completed', output: [{type: 'message',
+      content: [{type: 'output_text', text: '창문 너머로 보이는 풍경을 묘사한 장면이에요.'}]}]});
+  });
+  assert.deepEqual(result.body, {position: 2, question: request.question, answer: '창문 너머로 보이는 풍경을 묘사한 장면이에요.'});
 });
 
 test('photo questions retain the selected steps across replies, history, and request retries', async () => {

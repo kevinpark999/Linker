@@ -18,40 +18,57 @@ test('the first uploaded subject is reused for replies and legacy conversations 
   }
 });
 
-test('the chosen nonfiction task controls the response in both modes', () => {
-  for (const mode of ['think', 'solve']) {
-    for (const [intent, expected] of [
-      ['passage', /지문을 처음부터 함께 읽으며/],
-      ['both', /지문을 처음부터 함께 읽는 해설을 진행한 뒤 문제를 해설/],
-      ['questions', /문제를 지문의 근거와 함께 바로 해설/],
-      ['direct', /response에 담긴 직접 요청부터 답한다/]
-    ]) {
-      const content = '[첨부 문제]\n' + JSON.stringify({
-        fileName: 'reading.pdf', context: '첨부 자료', subject: '국어', genre: '비문학', intent
-      });
-      const input = chatInput({mode, messages: [{role: 'user', content}]});
-      assert.match(input.instructions, expected);
-      assert.match(input.instructions, /필요한 자료만 요청/);
-      assert.match(input.instructions, /지문만 있고 문제 해설을 원하면 문제를 올려 달라고/);
-      assert.match(input.instructions, /문제만 있고 지문 해설을 원하면 문제와 함께 제시된 지문을 올려 달라고/);
-      assert.match(input.instructions, /빠진 자료를 받으면 이미 올린 자료와 함께 사용/);
-      assert.match(input.instructions, /번호 바로 옆에 해당 원문 문장/);
-      assert.match(input.instructions, /현재 읽는 부분과 그 앞에서 확인한 내용만/);
-      assert.match(input.instructions, /읽는 도중 학생이 질문하면 먼저 질문에 직접 답한다/);
-      assert.match(input.instructions, /특정 문항·선지를 직접 물으면 그 문제부터 답한다/);
-      assert.doesNotMatch(input.instructions, /곧바로 정답과 풀이를 제시/);
-    }
+test('deep nonfiction uses the chosen task with guided reading', () => {
+  for (const [intent, expected] of [
+    ['passage', /지문을 처음부터 함께 읽으며/],
+    ['both', /지문을 처음부터 함께 읽는 해설을 진행한 뒤 문제를 해설/],
+    ['questions', /문제를 지문의 근거와 함께 바로 해설/],
+    ['direct', /response에 담긴 직접 요청부터 답한다/]
+  ]) {
+    const content = '[사고 모드 시작]\n' + JSON.stringify({
+      fileName: 'reading.pdf', context: '첨부 자료', subject: '국어', genre: '비문학', intent
+    });
+    const input = chatInput({mode: 'think', messages: [{role: 'user', content}]});
+    assert.match(input.instructions, expected);
+    assert.match(input.instructions, /필요한 자료만 요청/);
+    assert.match(input.instructions, /지문만 있고 문제 해설을 원하면 문제를 올려 달라고/);
+    assert.match(input.instructions, /문제만 있고 지문 해설을 원하면 문제와 함께 제시된 지문을 올려 달라고/);
+    assert.match(input.instructions, /빠진 자료를 받으면 이미 올린 자료와 함께 사용/);
+    assert.match(input.instructions, /번호 바로 옆에 해당 원문 문장/);
+    assert.match(input.instructions, /현재 읽는 부분과 그 앞에서 확인한 내용만/);
+    assert.match(input.instructions, /읽는 도중 학생이 질문하면 먼저 질문에 직접 답한다/);
+    assert.match(input.instructions, /특정 문항·선지를 직접 물으면 그 문제부터 답한다/);
+    assert.doesNotMatch(input.instructions, /곧바로 정답과 풀이를 제시/);
   }
 });
 
-test('literature uses the selected Korean reading task in both modes', () => {
+test('deep literature uses the selected Korean reading task with checks', () => {
   const content = '[첨부 문제]\n' + JSON.stringify({
     fileName: '문학.pdf', context: '고전 소설과 문항', subject: '국어', genre: '문학', intent: 'both'
   });
-  for (const mode of ['think', 'solve']) {
-    const input = chatInput({mode, messages: [{role: 'user', content}]});
-    assert.match(input.instructions, /지문을 처음부터 함께 읽는 해설을 진행한 뒤 문제를 해설/);
-    assert.doesNotMatch(input.instructions, /수능 국어 비문학은 학생과 같은 위치/);
+  const input = chatInput({mode: 'think', messages: [{role: 'user', content}]});
+  assert.match(input.instructions, /지문을 처음부터 함께 읽는 해설을 진행한 뒤 문제를 해설/);
+  assert.match(input.instructions, /check에 이해 확인 질문/);
+  assert.doesNotMatch(input.instructions, /수능 국어 비문학은 학생과 같은 위치/);
+});
+
+test('quick Korean gives a complete answer for each intent using the corresponding genre', () => {
+  for (const [genre, expectedGenre] of [['비문학', /정의·조건·대조·인과/], ['문학', /화자와 대상의 관계/]]) {
+    for (const [intent, expected] of [
+      ['passage', /지문의 핵심과 전개를 같은 응답에서/],
+      ['both', /같은 응답에서 문항 정답과 근거/],
+      ['questions', /정답을 먼저 제시/],
+      ['direct', /response에 담긴 직접 요청부터/]
+    ]) {
+      const content = '[첨부 문제]\n' + JSON.stringify({
+        fileName: '국어.txt', context: '지문과 문항', subject: '국어', genre, intent
+      });
+      const {instructions} = chatInput({mode: 'solve', messages: [{role: 'user', content}]});
+      assert.match(instructions, expectedGenre);
+      assert.match(instructions, expected);
+      assert.match(instructions, /필요한 자료만 요청/);
+      assert.doesNotMatch(instructions, /학생과 같은 위치|check에 이해 확인/);
+    }
   }
 });
 

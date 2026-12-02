@@ -60,11 +60,12 @@ export async function recordStudyTime(db, userId, elapsedMs) {
     select gen_random_uuid(), $1, start_at, finish from span where not exists (select 1 from extended)`, [userId, elapsedMs]));
 }
 
-function publicTurn(turn, tutorMode, literature) {
+function publicTurn(turn, tutorMode, literature, mode) {
   if (tutorMode) return {...turn, answer: readTutorAnswer(turn.answer).answer};
   const reading = literature && readLiteratureTurn(turn.answer);
   if (!reading) return turn;
   const {reply, check, complete} = reading;
+  if (mode !== 'think') return {...turn, answer: reply};
   return {...turn, answer: reply, literatureComplete: complete,
     ...(check && {readingCheck: {question: check.question, choices: check.choices}})};
 }
@@ -79,7 +80,7 @@ export async function studyThread(db, userId, id) {
   if (!thread) return missing;
   const tutorMode = usesMathTutor(thread.mode, thread.turns[0]?.question ?? '');
   const literature = uploadedStudyMaterial(thread.turns[0]?.question ?? '')?.genre === '문학';
-  return {status: 200, body: {...thread, turns: thread.turns.map(turn => publicTurn(turn, tutorMode, literature))}};
+  return {status: 200, body: {...thread, turns: thread.turns.map(turn => publicTurn(turn, tutorMode, literature, thread.mode))}};
 }
 
 export async function updateStudy(db, userId, { action, id, ids, name, folderId }) {
@@ -155,10 +156,11 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
   const firstQuestion = thread.firstQuestion ?? content;
   const tutorMode = usesMathTutor(mode, firstQuestion);
   const literature = uploadedStudyMaterial(firstQuestion)?.genre === '문학';
+  const deepLiterature = mode === 'think' && literature;
   const previousResult = async () => (await db.query(`select position, question, answer from public.study_turns
     where thread_id = $1 and user_id = $2 and request_id = $3`, [id, userId, requestId])).rows[0];
   const matchingTurn = turn => turn && turn.question === content && turn.position === turnCount + 1
-    ? {status: 200, body: publicTurn(turn, tutorMode, literature)} : changed;
+    ? {status: 200, body: publicTurn(turn, tutorMode, literature, mode)} : changed;
   const repeated = await previousResult();
   if (repeated) return matchingTurn(repeated);
   if (thread.turn_count !== turnCount) return changed;
@@ -168,7 +170,8 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
   const history = tutorMode ? rows.map(row => ({...row, ...readTutorAnswer(row.answer)})) : rows;
   const messages = history.flatMap(row => [
     {role: 'user', content: row.question},
-    {role: 'assistant', content: literature ? literatureModelHistory(row.answer) : row.answer}
+    {role: 'assistant', content: deepLiterature ? literatureModelHistory(row.answer) :
+      (literature && readLiteratureTurn(row.answer)?.reply) || row.answer}
   ]);
   messages.push({ role: 'user', content });
   let length = messages.reduce((sum, message) => sum + message.content.length, 0);
@@ -184,7 +187,7 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
     const turn = await askTutor(input, previous, fetcher);
     if (!turn) return unverifiedTutor;
     ({stored: answer, title} = turn);
-  } else if (literature) {
+  } else if (deepLiterature) {
     const previousCheck = rows.length ? readLiteratureTurn(rows.at(-1).answer)?.check : null;
     const choice = literatureChoice(content, previousCheck);
     let turn;
