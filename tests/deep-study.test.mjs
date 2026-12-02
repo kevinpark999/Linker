@@ -75,6 +75,47 @@ test('nonfiction deep study keeps its reading task and answers without the math 
   assert.equal((await studyThread(db, 'student', id)).body.turns[1].answer, reply);
 });
 
+test('literature checks hide the answer, retry locally on a wrong choice, and continue on a correct choice', async () => {
+  const id = '10000000-0000-4000-8000-000000000021';
+  const turns = [];
+  const db = studyDatabase(id, turns);
+  const opening = '[사고 모드 시작]\n' + JSON.stringify({
+    fileName: '문학.txt', context: '창문 너머로 바다가 보였다.\n\n그는 밖으로 나갔다.',
+    subject: '국어', genre: '문학', intent: 'passage'
+  });
+  const request = (turnCount, question) => ({id, mode: 'think', turnCount, question,
+    requestId: '20000000-0000-4000-8000-00000000002' + turnCount});
+  const check = {question: '무엇이 보였나요?', choices: ['숲', '바다', '길'], correct: 2,
+    feedback: '창문 너머로 바다가 보였어요.', hint: '창문 너머에 무엇이 있는지 다시 읽어 보세요.'};
+  const first = await studyChat(db, 'student', request(0, opening), async (_, options) => {
+    const payload = JSON.parse(options.body);
+    assert.equal(payload.text.format.name, 'literature_turn');
+    assert.match(payload.instructions, /문장을 처음부터 끝까지/);
+    return modelOutput({reply: '첫 문단 해설과 정리', title: '창문 너머의 바다', complete: false, check});
+  });
+  const publicCheck = {question: check.question, choices: check.choices};
+  assert.deepEqual(first.body.readingCheck, publicCheck);
+
+  const wrong = await studyChat(db, 'student', request(1, '1번'), () => assert.fail('Wrong choices reuse the stored hint.'));
+  assert.equal(wrong.body.answer, check.hint);
+  assert.deepEqual(wrong.body.readingCheck, publicCheck);
+
+  const next = await studyChat(db, 'student', request(2, '2번'), async (_, options) => {
+    const payload = JSON.parse(options.body);
+    assert.match(payload.instructions, /정답을 선택했다.*그 다음 문단 원문과 해설부터/);
+    assert.equal(payload.input[0].content, opening);
+    return modelOutput({reply: '다음 문단 해설', title: '', complete: false,
+      check: {question: '그는 어디로 갔나요?', choices: ['밖', '집', '바다'], correct: 1, feedback: '밖으로 나갔어요.', hint: '나갔다는 말 앞을 보세요.'}});
+  });
+  assert.equal(next.body.answer, '맞아요. ' + check.feedback + '\n\n다음 문단 해설');
+  assert.equal(next.body.readingCheck.question, '그는 어디로 갔나요?');
+  const retry = await studyChat(db, 'student', request(2, '2번'), () => assert.fail('Retry must return the saved turn.'));
+  assert.deepEqual(retry, next);
+  const reopened = await studyThread(db, 'student', id);
+  assert.deepEqual(reopened.body.turns[0].readingCheck, publicCheck);
+  assert.deepEqual(reopened.body.turns.at(-1).readingCheck, next.body.readingCheck);
+});
+
 test('photo questions retain the selected steps across replies, history, and request retries', async () => {
   const id = '10000000-0000-4000-8000-000000000001';
   const turns = [];

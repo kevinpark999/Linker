@@ -55,7 +55,7 @@
     const initialPlaceholder = input.placeholder;
     const attachmentURLs = new Set();
     const uploads = new Set();
-    let id, problem, reading, pending, retry, materialRequest, batch;
+    let id, problem, reading, pending, retry, materialRequest, batch, checkButtons = [];
     let turns = 0, revision = 0, enabled = false, preparing = false, writing = false;
 
     transcript.hidden = choices.hidden = readingChoices.hidden = batchChoices.hidden = true;
@@ -97,25 +97,65 @@
       busy: value => {
         preparing = value;
         send.disabled = !enabled || Boolean(pending) || preparing;
+        updateCheck();
       }
     });
+    function updateCheck() {
+      for (const control of checkButtons) control.disabled = !enabled || Boolean(pending) || preparing;
+    }
+    function clearCheck() {
+      for (const control of checkButtons) control.disabled = true;
+      checkButtons = [];
+    }
     function update(message) {
       const followup = turns > 0 || writing;
       input.hidden = send.hidden = !followup;
       composer.classList.toggle('attachment-entry', !followup);
       send.disabled = !enabled || Boolean(pending) || preparing;
+      updateCheck();
       material.lock(Boolean(pending) || preparing);
       note.textContent = message ?? (!enabled ? 'GPT 연결을 준비 중입니다.' :
         !problem && !turns ? '카메라, 파일, 갤러리 중 하나로 문제를 가져오세요.' : '');
     }
     function scrollToLatest() { reader.scrollTop = reader.scrollHeight; }
-    function message(role, text) {
+    function message(role, text, emphasis = false) {
       const node = element('p', 'live-message ' + role);
-      if (text) window.linkerMathText(node, text, {links: true});
+      if (text) {
+        const parts = emphasis ? text.split(/\*\*([^*\n]+)\*\*/gu) : [text];
+        parts.forEach((part, index) => {
+          const target = index % 2 ? element('strong') : node;
+          window.linkerMathText(target, part, {links: true});
+          if (target !== node) node.append(target);
+        });
+      }
       transcript.append(node);
       transcript.hidden = false;
       empty.hidden = true;
       return node;
+    }
+    function assistantTurn(turn, active = true) {
+      clearCheck();
+      message('assistant', turn.answer, typeof turn.literatureComplete === 'boolean');
+      if (!turn.readingCheck) return;
+      const {question, choices: options} = turn.readingCheck;
+      const group = element('div', 'reading-choices literature-check');
+      group.setAttribute('role', 'group');
+      group.setAttribute('aria-label', question);
+      group.append(element('p', 'reading-question', question));
+      options.forEach((option, index) => {
+        const answer = (index + 1) + '번';
+        const control = button(answer + '. ' + option);
+        control.disabled = true;
+        if (active) {
+          checkButtons.push(control);
+          control.addEventListener('click', () => {
+            if (!control.disabled && checkButtons.includes(control)) void sendTurn(answer, answer);
+          });
+        }
+        group.append(control);
+      });
+      transcript.append(group);
+      updateCheck();
     }
     function clearProblem() {
       reading?.abort();
@@ -166,6 +206,7 @@
       if (pending || preparing || !batch || batch.done.has(item)) return;
       id = retry = null;
       turns = 0;
+      clearCheck();
       writing = false;
       batch.current = item;
       if (item.source && batch.deferred?.source === item.source) {
@@ -242,6 +283,7 @@
       id = thread?.id;
       turns = thread?.turns.length ?? 0;
       writing = false;
+      clearCheck();
       transcript.replaceChildren();
       transcript.hidden = true;
       choices.hidden = readingChoices.hidden = batchChoices.hidden = retryAnswer.hidden = true;
@@ -249,10 +291,10 @@
       empty.hidden = false;
       input.value = '';
       input.placeholder = initialPlaceholder;
-      for (const turn of thread?.turns ?? []) {
+      (thread?.turns ?? []).forEach((turn, index) => {
         savedQuestion(turn.question);
-        message('assistant', turn.answer);
-      }
+        assistantTurn(turn, index === turns - 1);
+      });
       update();
       requestAnimationFrame(scrollToLatest);
     }
@@ -413,9 +455,10 @@
         directInput.value = '';
         input.placeholder = initialPlaceholder;
         // The original attachment remains visible until another conversation is opened.
-        completed = problem;
+        completed = typeof turn.literatureComplete === 'boolean'
+          ? (turn.literatureComplete ? batch?.current : null) : problem;
         problem = null;
-        message('assistant', turn.answer);
+        assistantTurn(turn);
         scrollToLatest();
       } catch (failure) {
         if (pending !== attempt) return;

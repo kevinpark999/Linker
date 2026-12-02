@@ -2,7 +2,9 @@ import { askGPT, askTutor, chatInput } from './services.mjs';
 import { readTutorAnswer, unverifiedTutor } from './deep-study.mjs';
 import { displayStudyTitle, studyTitle } from './study-title.mjs';
 import { lockedTransaction } from './study-profile.mjs';
-import { usesMathTutor } from './study-subjects.mjs';
+import { uploadedStudyMaterial, usesMathTutor } from './study-subjects.mjs';
+import { literatureChoice, literatureModelHistory, literatureResponseFormat, parseLiteratureResponse,
+  readLiteratureTurn, storeLiteratureTurn } from './literature-study.mjs';
 
 const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 export const isStudyId = value => typeof value === 'string' && uuid.test(value);
@@ -58,8 +60,13 @@ export async function recordStudyTime(db, userId, elapsedMs) {
     select gen_random_uuid(), $1, start_at, finish from span where not exists (select 1 from extended)`, [userId, elapsedMs]));
 }
 
-function publicTurn(turn, tutorMode) {
-  return tutorMode ? {...turn, answer: readTutorAnswer(turn.answer).answer} : turn;
+function publicTurn(turn, tutorMode, literature) {
+  if (tutorMode) return {...turn, answer: readTutorAnswer(turn.answer).answer};
+  const reading = literature && readLiteratureTurn(turn.answer);
+  if (!reading) return turn;
+  const {reply, check, complete} = reading;
+  return {...turn, answer: reply, literatureComplete: complete,
+    ...(check && {readingCheck: {question: check.question, choices: check.choices}})};
 }
 
 export async function studyThread(db, userId, id) {
@@ -71,7 +78,8 @@ export async function studyThread(db, userId, id) {
   const thread = rows[0];
   if (!thread) return missing;
   const tutorMode = usesMathTutor(thread.mode, thread.turns[0]?.question ?? '');
-  return {status: 200, body: {...thread, turns: thread.turns.map(turn => publicTurn(turn, tutorMode))}};
+  const literature = uploadedStudyMaterial(thread.turns[0]?.question ?? '')?.genre === '문학';
+  return {status: 200, body: {...thread, turns: thread.turns.map(turn => publicTurn(turn, tutorMode, literature))}};
 }
 
 export async function updateStudy(db, userId, { action, id, ids, name, folderId }) {
@@ -144,11 +152,13 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
     (select question from public.study_turns where thread_id = t.id and user_id = t.user_id and position = 1) as "firstQuestion"
     from public.study_threads t where id = $1 and user_id = $2`, [id, userId])).rows[0];
   if (!thread || thread.mode !== mode) return missing;
-  const tutorMode = usesMathTutor(mode, thread.firstQuestion ?? content);
+  const firstQuestion = thread.firstQuestion ?? content;
+  const tutorMode = usesMathTutor(mode, firstQuestion);
+  const literature = uploadedStudyMaterial(firstQuestion)?.genre === '문학';
   const previousResult = async () => (await db.query(`select position, question, answer from public.study_turns
     where thread_id = $1 and user_id = $2 and request_id = $3`, [id, userId, requestId])).rows[0];
   const matchingTurn = turn => turn && turn.question === content && turn.position === turnCount + 1
-    ? {status: 200, body: publicTurn(turn, tutorMode)} : changed;
+    ? {status: 200, body: publicTurn(turn, tutorMode, literature)} : changed;
   const repeated = await previousResult();
   if (repeated) return matchingTurn(repeated);
   if (thread.turn_count !== turnCount) return changed;
@@ -158,7 +168,7 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
   const history = tutorMode ? rows.map(row => ({...row, ...readTutorAnswer(row.answer)})) : rows;
   const messages = history.flatMap(row => [
     {role: 'user', content: row.question},
-    {role: 'assistant', content: row.answer}
+    {role: 'assistant', content: literature ? literatureModelHistory(row.answer) : row.answer}
   ]);
   messages.push({ role: 'user', content });
   let length = messages.reduce((sum, message) => sum + message.content.length, 0);
@@ -174,6 +184,21 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
     const turn = await askTutor(input, previous, fetcher);
     if (!turn) return unverifiedTutor;
     ({stored: answer, title} = turn);
+  } else if (literature) {
+    const previousCheck = rows.length ? readLiteratureTurn(rows.at(-1).answer)?.check : null;
+    const choice = literatureChoice(content, previousCheck);
+    let turn;
+    if (choice && choice !== previousCheck.correct) {
+      turn = {reply: previousCheck.hint, title: '', complete: false, check: previousCheck};
+    } else {
+      if (choice) input.instructions += '\n학생은 직전 이해 확인에서 정답을 선택했다. 앱이 정답 근거를 먼저 보여 준다. reply는 그 다음 문단 원문과 해설부터 시작한다. 마지막 문단이었다면 선택한 학습 방식에 따라 문항 해설을 시작하거나 지문 읽기를 마친다. 완료한 부분을 반복하거나 진행 여부를 다시 묻지 않는다.';
+      const response = await askGPT({...input, text: {format: literatureResponseFormat}}, fetcher);
+      turn = parseLiteratureResponse(response);
+      if (!turn) return {status: 422, body: {error: '문학 해설을 표시하지 못했어요. 다시 보내 주세요.'}};
+      if (choice) turn.reply = `맞아요. ${previousCheck.feedback}\n\n${turn.reply}`;
+    }
+    answer = storeLiteratureTurn(turn);
+    title = Array.from(turn.title.trim()).slice(0, 28).join('');
   } else {
     if (turnCount === 0) input.instructions += ' 답변의 마지막 줄에 [학습 제목] 뒤에 문항 출처나 핵심 학습 내용을 28자 이내 한국어 한 줄로 써라.';
     const response = await askGPT(input, fetcher);
