@@ -142,6 +142,35 @@ test('quick literature uses plain responses and retires checks from older quick 
   assert.deepEqual(result.body, {position: 2, question: request.question, answer: '창문 너머로 보이는 풍경을 묘사한 장면이에요.'});
 });
 
+test('plain replies stream before saving and the generated title stays out of live text', async () => {
+  const id = '10000000-0000-4000-8000-000000000041';
+  const turns = [];
+  const db = studyDatabase(id, turns, 'solve');
+  const request = {id, mode: 'solve', turnCount: 0, question: '답은 얼마인가요?',
+    requestId: '20000000-0000-4000-8000-000000000041'};
+  const reply = '정답은 ②입니다.';
+  const events = [reply, '\n[학습', ' 제목] 예제 제목'].map(delta =>
+    ({type: 'response.output_text.delta', delta}));
+  events.push({type: 'response.completed', response: {status: 'completed', output: [
+    {type: 'message', content: [{type: 'output_text', text: reply + '\n[학습 제목] 예제 제목'}]}
+  ]}});
+  const bytes = new TextEncoder().encode(events.map(event => 'data: ' + JSON.stringify(event) + '\r\n\r\n').join(''));
+  const deltas = [];
+  const result = await studyChat(db, 'student', request, async (_, options) => {
+    assert.equal(JSON.parse(options.body).stream, true);
+    return new Response(new ReadableStream({start(controller) {
+      for (let i = 0; i < bytes.length; i += 7) controller.enqueue(bytes.slice(i, i + 7));
+      controller.close();
+    }}), {headers: {'Content-Type': 'text/event-stream'}});
+  }, delta => {
+    assert.equal(turns.length, 0);
+    deltas.push(delta);
+  });
+  assert.equal(deltas.join('').trim(), reply);
+  assert.equal(result.body.answer, reply);
+  assert.equal(turns[0].title, '예제 제목');
+});
+
 test('photo questions retain the selected steps across replies, history, and request retries', async () => {
   const id = '10000000-0000-4000-8000-000000000001';
   const turns = [];

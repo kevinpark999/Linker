@@ -118,24 +118,40 @@
         !problem && !turns ? '카메라, 파일, 갤러리 중 하나로 문제를 가져오세요.' : '');
     }
     function scrollToLatest() { reader.scrollTop = reader.scrollHeight; }
-    function message(role, text, emphasis = false) {
-      const node = element('p', 'live-message ' + role);
-      if (text) {
-        const parts = emphasis ? text.split(/\*\*([^*\n]+)\*\*/gu) : [text];
+    function renderAnswer(node, text) {
+      node.replaceChildren();
+      for (const block of text.trim().split(/\n[ \t]*\n+/u)) {
+        const heading = block.match(/^(?:#{1,6})\s+([^\n]+)(?:\n|$)/u);
+        if (heading) {
+          node.append(element('h3', 'answer-heading', heading[1]));
+        }
+        const content = heading ? block.slice(heading[0].length) : block;
+        if (!content) continue;
+        const paragraph = element('div', 'answer-paragraph');
+        const parts = content.split(/\*\*([^*\n]+)\*\*/gu);
         parts.forEach((part, index) => {
-          const target = index % 2 ? element('strong') : node;
+          const target = index % 2 ? element('strong') : paragraph;
           window.linkerMathText(target, part, {links: true});
-          if (target !== node) node.append(target);
+          if (target !== paragraph) paragraph.append(target);
         });
+        node.append(paragraph);
       }
+    }
+    function message(role, text) {
+      const node = element(role === 'assistant' ? 'div' : 'p', 'live-message ' + role);
+      if (text && role === 'assistant') renderAnswer(node, text);
+      else if (text) window.linkerMathText(node, text, {links: true});
       transcript.append(node);
       transcript.hidden = false;
       empty.hidden = true;
       return node;
     }
-    function assistantTurn(turn, active = true) {
+    function assistantTurn(turn, active = true, draft) {
       clearCheck();
-      message('assistant', turn.answer, typeof turn.literatureComplete === 'boolean');
+      if (draft) {
+        draft.removeAttribute('aria-hidden');
+        renderAnswer(draft, turn.answer);
+      } else message('assistant', turn.answer);
       if (!turn.readingCheck) return;
       const {question, choices: options} = turn.readingCheck;
       const group = element('div', 'reading-choices literature-check');
@@ -466,8 +482,18 @@
       scrollToLatest();
       let error;
       let completed;
+      let draft;
+      const showDelta = delta => {
+        if (pending !== attempt) return;
+        if (!draft) {
+          draft = message('assistant', '');
+          draft.setAttribute('aria-hidden', 'true');
+        }
+        draft.textContent += delta;
+        scrollToLatest();
+      };
       try {
-        const turn = await post('/api/chat', attempt);
+        const turn = await post('/api/chat', attempt, {onDelta: showDelta});
         onSaved(attempt.id, pending === attempt);
         if (pending !== attempt) return;
         turns = turn.position;
@@ -479,12 +505,22 @@
         completed = typeof turn.literatureComplete === 'boolean'
           ? (turn.literatureComplete ? batch?.current : null) : problem;
         problem = null;
-        assistantTurn(turn);
+        if (!draft && !document.hidden && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+          const characters = Array.from(turn.answer);
+          const batchSize = Math.max(2, Math.ceil(characters.length / 36));
+          for (let index = 0; index < characters.length && pending === attempt; index += batchSize) {
+            showDelta(characters.slice(index, index + batchSize).join(''));
+            await new Promise(resolve => setTimeout(resolve, 22));
+          }
+        }
+        if (pending !== attempt) return;
+        assistantTurn(turn, true, draft);
         scrollToLatest();
       } catch (failure) {
         if (pending !== attempt) return;
         error = failure.message;
         bubble?.remove();
+        draft?.remove();
         choices.hidden = !wasChoice;
         readingChoices.hidden = !wasReadingChoice;
         retryAnswer.hidden = !problem;

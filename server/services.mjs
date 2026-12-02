@@ -112,7 +112,7 @@ export function chatInput(body) {
 
 export const configuredGPTModel = () => process.env.OPENAI_MODEL?.trim() || 'gpt-6-luna';
 
-export async function askGPTResponse(input, fetcher = fetch, timeout = 50000) {
+async function requestGPT(input, fetcher, timeout) {
   const response = await fetcher('https://api.openai.com/v1/responses', {
     method: 'POST',
     headers: { Authorization: 'Bearer ' + process.env.OPENAI_API_KEY, 'Content-Type': 'application/json' },
@@ -126,11 +126,40 @@ export async function askGPTResponse(input, fetcher = fetch, timeout = 50000) {
       ? '_' + code.toUpperCase() : '';
     throw Object.assign(new Error('OpenAI request failed'), { code: `OPENAI_${response.status}${safeCode}` });
   }
-  const data = await response.json();
+  return response;
+}
+
+function completedGPTResponse(data) {
   const answer = data.output?.flatMap(item => item.type === 'message' ? item.content ?? [] : [])
     .filter(item => item.type === 'output_text').map(item => item.text).join('\n').trim();
   if (!answer || data.status !== 'completed' || answer.length > 12000) throw new Error('OpenAI response incomplete');
   return { answer, output: data.output };
+}
+
+export async function askGPTResponse(input, fetcher = fetch, timeout = 50000) {
+  const response = await requestGPT(input, fetcher, timeout);
+  return completedGPTResponse(await response.json());
+}
+
+export async function streamGPT(input, fetcher, onDelta) {
+  const response = await requestGPT({...input, stream: true}, fetcher, 50000);
+  if (!response.headers.get('content-type')?.includes('text/event-stream')) {
+    return completedGPTResponse(await response.json()).answer;
+  }
+  let buffered = '';
+  for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+    buffered += chunk;
+    const lines = buffered.split('\n');
+    buffered = lines.pop();
+    for (const line of lines) {
+      if (!line.startsWith('data:') || line.trim() === 'data: [DONE]') continue;
+      const event = JSON.parse(line.slice(5));
+      if (event.type === 'response.output_text.delta' && typeof event.delta === 'string') onDelta(event.delta);
+      if (event.type === 'response.completed') return completedGPTResponse(event.response).answer;
+      if (['error', 'response.failed', 'response.incomplete'].includes(event.type)) throw new Error('OpenAI response incomplete');
+    }
+  }
+  throw new Error('OpenAI response ended before completion');
 }
 
 export async function askGPT(input, fetcher = fetch) {

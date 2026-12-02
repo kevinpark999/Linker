@@ -156,7 +156,15 @@ export default async function handler(req, res) {
       return json(res, 200, await findProblem(description));
     }
     if (Object.hasOwn(body, 'id')) {
-      const result = await studyChat(db, userId, body);
+      const streaming = req.headers.accept?.includes('application/x-ndjson');
+      const onDelta = streaming ? delta => {
+        if (res.destroyed || res.writableEnded) return;
+        if (!res.headersSent) res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+        res.write(JSON.stringify({delta}) + '\n');
+      } : undefined;
+      const result = await studyChat(db, userId, body, fetch, onDelta);
+      if (res.destroyed) return;
+      if (res.headersSent) return res.end(JSON.stringify({result}) + '\n');
       return json(res, result.status, result.body);
     }
     const input = chatInput(body);
@@ -172,6 +180,8 @@ export default async function handler(req, res) {
     const code = typeof error?.code === 'string' && /^[A-Z0-9_]{1,60}$/.test(error.code) ? error.code : '';
     console.error('Linker API failure', route.startsWith('/api/auth/') ? 'auth' : route, error?.name, code);
     if (!res.headersSent) return json(res, 503, { error: '서비스 연결에 문제가 있습니다. 잠시 뒤 다시 시도해 주세요.' });
-    if (!res.writableEnded) res.end();
+    if (!res.writableEnded && !res.destroyed) res.end(JSON.stringify({
+      result: {status: 503, body: {error: '서비스 연결에 문제가 있습니다. 잠시 뒤 다시 시도해 주세요.'}}
+    }) + '\n');
   }
 }

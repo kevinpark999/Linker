@@ -1,4 +1,4 @@
-import { askGPT, askTutor, chatInput } from './services.mjs';
+import { askGPT, askTutor, chatInput, streamGPT } from './services.mjs';
 import { readTutorAnswer, unverifiedTutor } from './deep-study.mjs';
 import { displayStudyTitle, studyTitle } from './study-title.mjs';
 import { lockedTransaction } from './study-profile.mjs';
@@ -135,7 +135,7 @@ export async function updateStudy(db, userId, { action, id, ids, name, folderId 
   return { status: 200, body: await studyOverview(db, userId) };
 }
 
-export async function studyChat(db, userId, { id, requestId, mode, question, turnCount, folderId = null }, fetcher = fetch) {
+export async function studyChat(db, userId, { id, requestId, mode, question, turnCount, folderId = null }, fetcher = fetch, onDelta) {
   const content = typeof question === 'string' ? question.trim() : '';
   if (!isStudyId(id) || !isStudyId(requestId) || !['think', 'solve'].includes(mode) ||
       !Number.isSafeInteger(turnCount) || turnCount < 0 || turnCount > 2147483646 || !content || content.length > 4000) {
@@ -204,7 +204,8 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
     title = Array.from(turn.title.trim()).slice(0, 28).join('');
   } else {
     if (turnCount === 0) input.instructions += ' 답변의 마지막 줄에 [학습 제목] 뒤에 문항 출처나 핵심 학습 내용을 28자 이내 한국어 한 줄로 써라.';
-    const response = await askGPT(input, fetcher);
+    const response = onDelta ? await streamGPT(input, fetcher, turnCount ? onDelta : withoutStudyTitle(onDelta)) :
+      await askGPT(input, fetcher);
     const heading = turnCount === 0 && response.match(/\n+\[학습 제목\]\s*([^\r\n]+)\s*$/u);
     answer = heading ? response.slice(0, heading.index).trim() || response : response;
     title = heading && Array.from(heading[1].trim()).slice(0, 28).join('');
@@ -217,4 +218,18 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
     select id, user_id, turn_count, $4, $5, $6 from advanced returning position, question, answer`,
   [id, userId, turnCount, requestId, content, answer, title || null]);
   return matchingTurn(saved.rows[0] ?? await previousResult());
+}
+
+function withoutStudyTitle(onDelta) {
+  const marker = '[학습 제목]';
+  let tail = '', title = false;
+  return delta => {
+    if (title) return;
+    tail += delta;
+    const markerAt = tail.indexOf(marker);
+    const safe = markerAt >= 0 ? markerAt : Math.max(0, tail.length - marker.length + 1);
+    if (safe) onDelta(tail.slice(0, safe));
+    tail = tail.slice(safe);
+    title = markerAt >= 0;
+  };
 }

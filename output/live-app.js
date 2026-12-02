@@ -1,17 +1,46 @@
 (() => {
+  async function readChatStream(response, onDelta) {
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffered = '';
+    try {
+      while (true) {
+        const {done, value} = await reader.read();
+        if (done) throw new Error('응답이 완료되기 전에 연결이 끊겼어요.');
+        buffered += value;
+        const lines = buffered.split('\n');
+        buffered = lines.pop();
+        for (const line of lines.filter(Boolean)) {
+          const event = JSON.parse(line);
+          if (typeof event.delta === 'string') onDelta(event.delta);
+          if (event.result) return {status: event.result.status, data: event.result.body};
+        }
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
+  }
+
   async function request(url, options) {
+    const {onDelta, ...fetchOptions} = options ?? {};
     let response;
     let data;
+    let status;
     try {
-      response = await fetch(url, { ...options, credentials: 'same-origin', cache: 'no-store' });
-      data = await response.json();
+      response = await fetch(url, { ...fetchOptions, credentials: 'same-origin', cache: 'no-store' });
+      if (onDelta && response.headers.get('content-type')?.includes('application/x-ndjson')) {
+        ({status, data} = await readChatStream(response, onDelta));
+      } else {
+        status = response.status;
+        data = await response.json();
+      }
     } catch (error) {
       if (error.name === 'AbortError') throw error;
       throw new Error('연결 상태를 확인하고 다시 시도해 주세요.');
     }
-    if (!response.ok) {
+    if (status < 200 || status >= 300) {
       const error = new Error(data.error || '요청을 처리하지 못했습니다.');
-      error.status = response.status;
+      error.status = status;
       error.code = data.code;
       throw error;
     }
@@ -19,7 +48,8 @@
   }
 
   const post = (url, body, options) => request(url, {
-    ...options, method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+    ...options, method: 'POST', headers: {'Content-Type': 'application/json',
+      ...(options?.onDelta && {Accept: 'application/x-ndjson'})}, body: JSON.stringify(body)
   });
   let gptEnabled = false;
   let refreshGPT = () => {};
