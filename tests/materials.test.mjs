@@ -62,7 +62,8 @@ test('first attachment returns the subject alongside the original-language trans
 test('fast attachment classification identifies different passages without returning a transcript', async () => {
   const result = await classifyMaterial('data:image/png;base64,example', async (url, options) => {
     const payload = JSON.parse(options.body);
-    assert.equal(payload.input[0].content[0].type, 'input_image');
+    assert.equal(payload.input[0].content[0].type, 'input_text');
+    assert.equal(payload.input[0].content[1].type, 'input_image');
     assert.match(payload.instructions, /자료를 받아쓰거나 문제를 풀지 않는다/);
     assert.ok(payload.max_output_tokens < 2000);
     return mock(JSON.stringify({
@@ -76,6 +77,11 @@ test('fast attachment classification identifies different passages without retur
     {number: 1, label: '4–9번 경마식 보도', subject: '국어', genre: '비문학'},
     {number: 2, label: '10–13번 고전 소설', subject: '국어', genre: '문학'}
   ]});
+});
+test('a transcript above the chat limit provides a marked excerpt instead of a retry error', async () => {
+  const result = await readMaterial('data:image/png;base64,example', mock('가'.repeat(3001)));
+  assert.equal(result.text.length, 3000);
+  assert.match(result.text, /\[나머지 생략\]$/);
 });
 test('verified result supplies source links, refuses unsafe citations and handles no match', async () => {
   const json = JSON.stringify({found: true, problem: 'f(1)=1, f(2)를 구하시오.'});

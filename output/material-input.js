@@ -158,7 +158,7 @@
         if (file.size > 12000) throw new Error('텍스트 파일은 12KB 이하로 선택해 주세요.');
         const text = (await file.text()).trim();
         if (!text || text.length > 3000) throw new Error('내용이 있는 3000자 이하의 텍스트 파일을 선택해 주세요.');
-        return {file, classify: options => post('/api/material', {text}, options),
+        return {file, sample: text.slice(0, 300), classify: options => post('/api/material', {text}, options),
           read: async (options, section) => section ? post('/api/material', {text, section}, options) : {text}};
       }
       if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {

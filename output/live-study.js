@@ -15,6 +15,17 @@
     return node;
   };
 
+  function subjectHint(item) {
+    const label = item.file.name + '\n' + (item.sample ?? '');
+    if (/비문학|국어\s*독서/.test(label)) return {subject: '국어', genre: '비문학'};
+    if (/문학|고전소설|현대시/.test(label)) return {subject: '국어', genre: '문학'};
+    const subject = ['국어', '영어', '수학', '과학', '사회'].find(name =>
+      new RegExp('(?:^|[^가-힣])' + name + '(?:[^가-힣]|영역|문제|지문|해설|$)').test(label));
+    return subject ? {subject} : {subject: '기타'};
+  }
+
+  const isNonfiction = ({subject, genre}) => subject === '국어' && genre === '비문학';
+
   function setupChat(view, mode, post, onSaved, onNew) {
     const composer = view.querySelector('.composer');
     const input = view.querySelector('.message');
@@ -27,6 +38,8 @@
     const readingChoices = element('div', 'reading-choices');
     const batchChoices = element('div', 'reading-choices batch-choices');
     const readingQuestion = element('p', 'reading-question', '어떤 도움을 원하세요?');
+    const quickExplain = button('첨부 자료 해설');
+    const readingPresets = [];
     const directLabel = element('label', 'reading-direct');
     const directInput = element('textarea');
     const retryAnswer = button('해설 다시 요청');
@@ -48,12 +61,14 @@
     readingChoices.setAttribute('aria-label', readingQuestion.textContent);
     batchChoices.setAttribute('role', 'group');
     batchChoices.setAttribute('aria-label', '어떤 자료를 해설할까요?');
-    readingChoices.append(readingQuestion);
+    quickExplain.addEventListener('click', () => sendOpening('첨부 자료를 해설해 주세요.', 'direct'));
+    readingChoices.append(readingQuestion, quickExplain);
     for (const [intent, label] of [
       ['passage', '지문 해설'], ['both', '지문 해설과 문제 해설'], ['questions', '문제 해설만']
     ]) {
       const control = button(label);
       control.addEventListener('click', () => sendOpening(label, intent));
+      readingPresets.push(control);
       readingChoices.append(control);
     }
     directInput.rows = 2;
@@ -151,6 +166,11 @@
       turns = 0;
       writing = false;
       batch.current = item;
+      if (item.source && batch.deferred?.source === item.source) {
+        item.request = batch.deferred.request;
+        item.draft = batch.deferred.draft;
+        batch.deferred = null;
+      }
       batchChoices.hidden = true;
       stageProblem(item, true);
     }
@@ -184,7 +204,7 @@
         card.append(link);
       }
       choices.hidden = readingChoices.hidden = retryAnswer.hidden = true;
-      directInput.value = '';
+      directInput.value = item.draft ?? '';
       input.value = '';
       input.placeholder = initialPlaceholder;
       void showOpening(item);
@@ -239,73 +259,99 @@
       }
       return item.recognition;
     }
-    async function showOpening(item) {
-      retryAnswer.hidden = true;
-      reading = new AbortController();
-      if (!item.classification) {
-        update('과목을 확인하고 있어요.');
-        try {
-          item.classification = await item.classify({signal: reading.signal});
-        } catch (error) {
-          if (problem !== item) return;
-          retryAnswer.hidden = false;
-          update(error.message || '과목을 확인하지 못했어요. 다시 시도해 주세요.');
-          return;
-        }
-      }
-      if (problem !== item || !enabled) return;
-      const {subject, genre, sections} = item.classification;
-      if (sections?.length > 1) {
-        const grouped = sections.map(section => ({
-          file: item.file, image: item.image, source: item, section,
-          read: item.read, classification: {subject: section.subject, genre: section.genre}
-        }));
-        if (batch?.current === item) {
-          batch.items.splice(batch.items.indexOf(item), 1, ...grouped);
-          if (batch.all) { startBatchItem(grouped[0]); return; }
-          batch.current = null;
-        } else {
-          batch = {items: grouped, done: new Set(), current: null, all: false};
-        }
-        problem = null;
-        showBatchChoices();
-        update('');
-        return;
-      }
-      void readOpening(item);
-      if (batch?.all && batch.current === item) {
-        const nonfiction = subject === '국어' && genre === '비문학';
-        const request = nonfiction
-          ? '이 자료에 있는 지문이나 문제를 순서대로 해설해 주세요.'
-          : mode === 'think' ? '처음부터 모르겠어요' : '';
-        await sendOpening(request, nonfiction ? 'direct' : undefined);
-        return;
-      }
-      if (subject === '국어' && genre === '비문학') {
+    function showInitialQuestion(classification, quick = false) {
+      choices.hidden = true;
+      readingChoices.hidden = true;
+      if (isNonfiction(classification) || (quick && (classification.subject !== '수학' || mode === 'solve'))) {
+        const generic = !isNonfiction(classification);
+        quickExplain.hidden = !generic;
+        readingPresets.forEach(control => { control.hidden = generic; });
         readingChoices.hidden = false;
-        readingChoices.querySelector('button')?.focus({preventScroll: true});
-      } else if (mode === 'solve') {
-        await sendOpening('');
-        return;
-      } else {
+      } else if (mode === 'think') {
         choices.hidden = false;
-        choices.querySelector('button')?.focus({preventScroll: true});
       }
       update();
       scrollToLatest();
     }
+    function splitOpening(item, sections) {
+      const grouped = sections.map(section => ({
+        file: item.file, image: item.image, source: item, section,
+        read: item.read, classification: {subject: section.subject, genre: section.genre}
+      }));
+      const deferred = {source: item, request: item.request, draft: directInput.value || input.value};
+      preparing = writing = false;
+      choices.hidden = readingChoices.hidden = retryAnswer.hidden = true;
+      if (batch?.current === item) {
+        batch.items.splice(batch.items.indexOf(item), 1, ...grouped);
+        if (batch.all) { startBatchItem(grouped[0]); return; }
+        batch.current = null;
+      } else {
+        batch = {items: grouped, done: new Set(), current: null, all: false};
+      }
+      batch.deferred = deferred;
+      problem = null;
+      showBatchChoices();
+      update('');
+    }
+    function inspectOpening(item) {
+      item.hint ??= subjectHint(item);
+      if (item.inspection) return item.inspection;
+      const {signal} = reading;
+      item.inspection = Promise.resolve().then(async () => {
+        if (problem !== item) return false;
+        let found = item.classification;
+        if (!found) {
+          try { found = await item.classify({signal}); }
+          catch { found = item.hint; }
+        }
+        if (problem !== item || !enabled) return false;
+        if (!found?.subject || found.subject === '기타') item.classification = {...found, ...item.hint};
+        else if (found.subject === item.hint.subject) item.classification = {...item.hint, ...found};
+        else item.classification = found;
+        if (item.classification.sections?.length > 1) {
+          splitOpening(item, item.classification.sections);
+          return false;
+        }
+        return true;
+      });
+      return item.inspection;
+    }
+    async function showOpening(item) {
+      retryAnswer.hidden = true;
+      reading ??= new AbortController();
+      const inspection = inspectOpening(item);
+      if (!item.classification && !batch?.all) showInitialQuestion(item.hint, true);
+      if (!await inspection || problem !== item) return;
+      void readOpening(item);
+      if (preparing || writing || directInput.value.trim() && !item.request) return;
+      if (item.request) {
+        await sendOpening(item.request.response, item.request.intent);
+      } else if (batch?.all && batch.current === item) {
+        const nonfiction = isNonfiction(item.classification);
+        const request = nonfiction
+          ? '이 자료에 있는 지문이나 문제를 순서대로 해설해 주세요.'
+          : mode === 'think' ? '처음부터 모르겠어요' : '';
+        await sendOpening(request, nonfiction ? 'direct' : undefined);
+      } else if (mode === 'solve' && item.classification.subject !== '기타' && !isNonfiction(item.classification)) {
+        await sendOpening('');
+      } else {
+        showInitialQuestion(item.classification, item.classification.subject === '기타');
+      }
+    }
     async function sendOpening(response, intent) {
       if (!enabled || !problem || pending || preparing) return;
       const item = problem, current = revision;
+      item.request = {response, intent};
       const opening = mode === 'think' ? thinkOpening : solveOpening;
       retryAnswer.hidden = true;
       preparing = true;
       update('첨부 자료를 읽는 대로 시작할게요.');
+      if (!await inspectOpening(item) || current !== revision || problem !== item) return;
       const {text, error} = await readOpening(item);
       if (current !== revision || problem !== item) return;
       preparing = false;
       if (!text) {
-        retryAnswer.hidden = !batch?.all && (mode !== 'solve' || !readingChoices.hidden);
+        retryAnswer.hidden = false;
         update(error?.message || '첨부한 자료에서 문제를 읽지 못했어요. 다른 자료를 선택해 주세요.');
         return;
       }
@@ -352,7 +398,7 @@
         bubble?.remove();
         choices.hidden = !wasChoice;
         readingChoices.hidden = !wasReadingChoice;
-        retryAnswer.hidden = !problem || (!batch?.all && (mode !== 'solve' || wasReadingChoice));
+        retryAnswer.hidden = !problem;
         if (!wasReadingChoice) input.value ||= response;
       } finally {
         if (pending === attempt) { pending = null; update(error); }
