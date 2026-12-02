@@ -2,7 +2,7 @@ const openingPrefix = question => ['[사고 모드 시작]\n', '[첨부 문제]\
 const clean = text => text.trim().replace(/\s+/g, ' ');
 const limit = (text, size) => Array.from(text).slice(0, size).join('');
 
-function details(question) {
+export function studyQuestionDetails(question) {
   const opening = openingPrefix(question);
   if (opening) {
     try {
@@ -29,7 +29,7 @@ const topics = [
 ];
 
 export function studyTitle(question) {
-  const {description, context, fileName} = details(question);
+  const {description, context, fileName} = studyQuestionDetails(question);
   const text = [description, context].join(' ');
   const examText = text.replace(/대학수학능력시험/g, '수능');
   const exam = examText.match(/(?:(20\d{2})(?:학년도|년)?\s*)?(수능|(?:[369]|10)월\s*(?:모의평가|학력평가|모의고사))[^.!?]{0,35}?(\d{1,2})\s*번/);
@@ -45,7 +45,7 @@ export function studyTitle(question) {
 
 export function displayStudyTitle(title, question) {
   if (!question) return title;
-  const {description, fileName} = details(question);
+  const {description, fileName} = studyQuestionDetails(question);
   const original = openingPrefix(question) ? description || fileName || '사고 모드 문제' : clean(question);
   return title === limit(original, 100) ? studyTitle(question) : title;
 }

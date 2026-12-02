@@ -1,5 +1,5 @@
-import { askGPT, chatInput } from './services.mjs';
-import { readTutorAnswer, tutorRequest, tutorResponse } from './deep-study.mjs';
+import { askGPT, askTutor, chatInput } from './services.mjs';
+import { readTutorAnswer, unverifiedTutor } from './deep-study.mjs';
 import { displayStudyTitle, studyTitle } from './study-title.mjs';
 import { lockedTransaction } from './study-profile.mjs';
 
@@ -167,8 +167,9 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
   let answer, title;
   if (mode === 'think') {
     const previous = history.at(-1)?.state ?? null;
-    const result = await askGPT(tutorRequest(input, previous, turnCount === 0), fetcher);
-    ({stored: answer, title} = tutorResponse(result, previous));
+    const turn = await askTutor(input, previous, fetcher);
+    if (!turn) return unverifiedTutor;
+    ({stored: answer, title} = turn);
   } else {
     if (turnCount === 0) input.instructions += ' 답변의 마지막 줄에 [학습 제목] 뒤에 문항 출처나 핵심 수학 개념을 28자 이내 한국어 한 줄로 써라.';
     const response = await askGPT(input, fetcher);

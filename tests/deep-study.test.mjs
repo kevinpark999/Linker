@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readTutorAnswer, tutorResponse } from '../server/deep-study.mjs';
+import { checkedStudyProblem } from '../server/study-math.mjs';
 import { studyChat, studyThread } from '../server/study.mjs';
 
 const plan = {
@@ -20,10 +21,8 @@ const plan = {
 const guide = {status: 'guide', plan, step: 2, hintLevel: 1,
   reply: '교점은 맞아요. 두 교점 사이의 x=1에서 어느 함수의 값이 더 클까요?', title: '두 곡선 사이의 넓이'};
 
-test('photo questions retain the selected steps across replies, history, and request retries', async () => {
-  const id = '10000000-0000-4000-8000-000000000001';
-  const turns = [];
-  const db = {async query(sql, params) {
+function studyDatabase(id, turns) {
+  return {async query(sql, params) {
     if (sql.startsWith('insert into public.study_threads')) return {rows: []};
     if (sql.includes('select mode, turn_count')) return {rows: [{mode: 'think', turn_count: turns.length}]};
     if (sql.includes('and request_id = $3')) return {rows: turns.filter(turn => turn.requestId === params[2])
@@ -40,6 +39,17 @@ test('photo questions retain the selected steps across replies, history, and req
     }
     assert.fail('Unexpected database query');
   }};
+}
+
+function modelOutput(result) {
+  return Response.json({status: 'completed', output: [{type: 'message',
+    content: [{type: 'output_text', text: JSON.stringify(result)}]}]});
+}
+
+test('photo questions retain the selected steps across replies, history, and request retries', async () => {
+  const id = '10000000-0000-4000-8000-000000000001';
+  const turns = [];
+  const db = studyDatabase(id, turns);
   const opening = '[사고 모드 시작]\n' + JSON.stringify({
     fileName: '적분.png',
     context: 'y=x²와 y=2x로 둘러싸인 부분의 넓이를 구하여라.',
@@ -53,8 +63,7 @@ test('photo questions retain the selected steps across replies, history, and req
     assert.equal(payload.text.format.strict, true);
     assert.equal(payload.store, false);
     check(payload);
-    return Response.json({status: 'completed', output: [{type: 'message',
-      content: [{type: 'output_text', text: JSON.stringify(result)}]}]});
+    return modelOutput({...result, calculation: null});
   };
 
   const first = await studyChat(db, 'student', request(0, opening), model(guide, payload => {
@@ -103,6 +112,77 @@ test('photo questions retain the selected steps across replies, history, and req
   assert.deepEqual(retry, second);
 });
 
+const cubicProblem = String.raw`22. 최고차항의 계수가 \(\frac{1}{2}\)인 삼차함수 \(f(x)\)와 실수 \(t\)에 대하여 방정식 \(f'(x)=0\)이 닫힌구간 \([t,t+2]\)에서 갖는 실근의 개수를 \(g(t)\)라 할 때, 함수 \(g(t)\)는 다음 조건을 만족시킨다.
+(가) 모든 실수 \(a\)에 대하여 \(\lim_{t\to a^+}g(t)+\lim_{t\to a^-}g(t)\le2\)이다.
+(나) \(g(f(1))=g(f(4))=2,\quad g(f(0))=1\)
+\(f(5)\)의 값을 구하시오. [4점]`;
+
+test('the original cubic conversation blocks incorrect claims without publishing or saving them', async () => {
+  const id = '10000000-0000-4000-8000-000000000002';
+  const opening = '[사고 모드 시작]\n' + JSON.stringify({fileName: '22.png', context: cubicProblem, response: '처음부터 모르겠어요'});
+  const turns = [];
+  const db = studyDatabase(id, turns);
+  async function send(question, calculation, {status = 'guide', reply = ''} = {}) {
+    const turnCount = turns.length;
+    const requestId = '30000000-0000-4000-8000-00000000000' + (turnCount + 1);
+    let modelCalls = 0;
+    const result = await studyChat(db, 'student', {id, mode: 'think', turnCount, question, requestId}, async (_, options) => {
+      assert.equal(++modelCalls, 1);
+      assert.equal(turns.length, turnCount);
+      const payload = JSON.parse(options.body);
+      assert.equal(payload.input[0].content, opening);
+      assert.equal(payload.input.at(-1).content, question);
+      assert.match(payload.instructions, /서버가 원문 조건을 직접 계산해 답을 쓰므로/);
+      return modelOutput({status, plan: null, step: 0, hintLevel: 0, reply, title: '', calculation});
+    });
+    assert.equal(modelCalls, 1);
+    return result;
+  }
+  const claim = (kind, value = null, root = null) => ({kind, root, value});
+  assert.equal((await send(opening, claim('start'))).status, 200);
+  assert.match((await send('두 실근 사이에 거리가 2보다 긴가요?', claim('distance', '2'))).body.answer, /간격은 정확히 2/);
+  const explanation = await send('(나)에서 길이 2인 구간에 두 실근이 함께 들어가야 한다고? 그런말은안보이는데 거리가 2라고도 안나와있고', claim('equal-values'));
+  assert.ok(explanation.body.answer.includes('\\(f(1)=f(4)=\\alpha\\)'));
+
+  const question = '둘다 알파여야해요';
+  const blocked = await send(question, null, {reply: '이 적분을 계산하면 0이 될 수 없어 조건과 모순돼요.'});
+  assert.equal(blocked.status, 422);
+  assert.equal(blocked.body.answer, undefined);
+  assert.equal(turns.length, 3);
+  assert.equal((await send(question, claim('contradiction'))).status, 422);
+  const next = await send(question, claim('integral'));
+  assert.ok(next.body.answer.includes('\\(f(1)=f(4)=\\alpha\\)'));
+  assert.match(next.body.answer, /\\int_\{1\}\^\{4\} f\\prime\(x\)\\,dx=0/);
+  assert.doesNotMatch(next.body.answer, /모순|\[\?m|f\(5\)=9/);
+
+  const full = '검산을 포함해 전체 해설을 보여 주세요. f(5)는 얼마인가요?';
+  assert.equal((await send(full, claim('complete', '(19+5sqrt(3))/2', '(3-sqrt(3))/2'), {status: 'complete'})).status, 422);
+  assert.equal((await send(full, claim('complete', '9', '2'), {status: 'complete'})).status, 422);
+  assert.equal((await send(full, claim('complete', '8', '1'), {status: 'complete'})).status, 422);
+  assert.equal(turns.length, 4);
+  const final = await send(full, claim('complete', '9', '1'), {status: 'complete', reply: '잘못된 자유 형식 초안 \\(f(5)=8\\)'});
+  assert.equal(final.status, 200);
+  assert.match(final.body.answer, /f\(5\)=9/);
+  assert.ok(final.body.answer.includes('\\frac{9}{2}(\\alpha-1)(\\alpha-2)'));
+  assert.doesNotMatch(final.body.answer, /f\(5\)=8/);
+  assert.match(final.body.answer, /g\(f\(0\)\)=1/);
+  const stored = await studyThread(db, 'student', id);
+  assert.equal(stored.body.turns.length, 5);
+  assert.equal(stored.body.turns[4].answer, final.body.answer);
+});
+
+test('the checker evaluates the target from the supplied original conditions', () => {
+  const problem = content => checkedStudyProblem([{role: 'user', content}]);
+  const checked = problem(cubicProblem);
+  assert.deepEqual(checked.candidates.map(({root, singleCount}) => [root, singleCount]), [['1', 1], ['2', 0]]);
+  assert.equal(checked.solution.value, '9');
+  assert.equal(problem(cubicProblem.replace('f(5)', 'f(6)')).solution.value, '26');
+  const scaled = cubicProblem.replace('{1}{2}', '{1}{8}').replace('[t,t+2]', '[t,t+4]')
+    .replace('g(f(4))', 'g(f(8))').replace('g(f(1))', 'g(f(2))').replace('f(5)', 'f(10)');
+  assert.deepEqual([problem(scaled).solution.root, problem(scaled).solution.value], ['2', '18']);
+  assert.equal(problem(cubicProblem.replace('\\le2', '\\le1')), null);
+  assert.equal(tutorResponse(JSON.stringify({...guide, status: 'complete', reply: '정답은 4/3입니다.'}), null), null);
+});
 test('unreadable problems request a correction and uncertain progress shows only stage names', () => {
   const clarified = readTutorAnswer(tutorResponse(JSON.stringify({
     status: 'clarify', plan: null, step: 0, hintLevel: 0, title: '',
@@ -124,9 +204,11 @@ test('invalid step references are rejected and historical plain-text answers are
   assert.deepEqual(readTutorAnswer('기존 설명입니다.'), {answer: '기존 설명입니다.', state: null});
 });
 
-test('control characters are removed from rendered formulas while line breaks remain', () => {
-  const reply = '구간 \u001B\\(-1\u0000,3\\)\u001B을 확인해 보세요.\n다음 식을 세워 보세요.';
+test('terminal sequences and their remnants are removed from new and saved formulas', () => {
+  const reply = '구간 \u001B[?m\\(-1\u0000,3\\)[?m을 확인해 보세요.\n\u001B[0m다음 식을 세워 보세요.';
   const result = tutorResponse(JSON.stringify({...guide, reply}), null);
   const {answer} = readTutorAnswer(result.stored);
   assert.ok(answer.endsWith('구간 \\(-1,3\\)을 확인해 보세요.\n다음 식을 세워 보세요.'));
+  assert.equal(readTutorAnswer(result.stored.replace('구간 ', '구간 [?m')).answer, answer);
+  assert.equal(readTutorAnswer('[?m\\(x\\)\u001B[0m').answer, '\\(x\\)');
 });

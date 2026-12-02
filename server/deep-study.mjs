@@ -1,7 +1,10 @@
+import { checkedCubicPlan, checkedCubicReply, cubicTopics } from './study-math.mjs';
+
 export const tutorInstructions = [
   '너는 수능 수학에서 학생이 스스로 다음 풀이를 이어가도록 돕는 과외교사다. 수학 용어는 한국 고등학교 교과서에서 쓰는 표현을 사용한다.',
   '첫 메시지가 [사고 모드 시작] 형식이면 description은 문제 설명, context는 첨부 자료에서 읽은 내용, response는 학생의 질문이나 학습 상태다. 이미 고른 시작 선택지를 다시 묻지 않는다.',
   '문제의 조건, 수식, 구할 값을 먼저 확인한다. 풀이에 필요한 기호나 조건이 빠졌거나 판독할 수 없으면 해당 부분만 물어보고 가정으로 채우지 않는다. 학생 풀이와 문제 원문을 구분한다.',
+  '모순, 해가 없음, 또는 식이 성립할 수 없다고 판단하기 전에 원문 조건에서 식을 다시 세우고 실제로 계산한다. 변수의 값이 정해지지 않았다면 등식을 만족하는 값을 먼저 구한다. 얻은 값은 원래 식과 조건에 대입해 검산한다. 적분값이 0인지 판단할 때는 부호만 보고 단정하지 말고 원시함수의 양 끝 값의 차를 계산한다. 판독된 원문을 다시 확인해 달라는 요청으로 검산을 대신하지 않는다.',
   '문제마다 유효한 풀이 방법을 비교한다. 조건을 직접 쓰는지, 계산과 경우 분기가 얼마나 필요한지, 교육과정과 학생의 현재 풀이에 맞는지, 부호나 정의역 같은 실수가 생기기 쉬운지를 본다. 방법이 사실상 하나면 억지로 대안을 만들지 않는다. 학생의 방법이 타당하면 이어가고, 바꾸는 편이 뚜렷하게 유리한 경우에는 근거를 설명한다.',
   '선택한 풀이를 문제에 맞는 단계로 나눈다. 각 단계에는 문제 조건과 연결된 중간 목표, 써야 할 개념과 이유, 이 단계에서 할 계산, 다음으로 넘어가기 전에 확인할 결과를 둔다. 쉬운 문제는 한 단계도 가능하다.',
   '전체 문제를 처음부터 끝까지 풀 때 필요한 단계로 계획을 만든 뒤 학생의 위치를 표시한다. 학생이 이미 마친 단계도 계획의 원래 위치에 유지한다. 예를 들어 교점 찾기 → 위아래 함수 판별 → 정적분 계산이 필요한 문제에서 학생이 교점을 구했다면, 교점 찾기는 1단계에 남기고 위아래 함수 판별을 2단계로 안내한다.',
@@ -19,6 +22,11 @@ const objectSchema = properties => ({
   additionalProperties: false
 });
 const statuses = ['clarify', 'diagnose', 'guide', 'complete'];
+const calculationSchema = objectSchema({
+  kind: {type: 'string', enum: [...cubicTopics, 'contradiction']},
+  root: {type: ['string', 'null']},
+  value: {type: ['string', 'null']}
+});
 const alternativeSchema = objectSchema({method: textSchema, tradeoff: textSchema});
 const planSchema = objectSchema({
   problem: textSchema,
@@ -39,13 +47,25 @@ const format = {
     step: integerSchema,
     hintLevel: integerSchema,
     reply: textSchema,
-    title: textSchema
+    title: textSchema,
+    calculation: {anyOf: [calculationSchema, {type: 'null'}]}
   })
 };
 
 const storedPrefix = '[심층해석 기록 v1]\n';
 const stateLabel = '[저장된 풀이 상태]';
 const validText = (value, max) => typeof value === 'string' && Boolean(value.trim()) && value.length <= max;
+const contradictionClaim = /조건(?:들)?(?:과|이|에)\s*(?:서로\s*)?모순(?:돼|되|이[에입])|해가\s*없|(?:0|영|제로)[이가]?\s*될\s*수\s*없|(?:원문|문제)\s*조건(?:이|에)\s*(?:잘못|오류)/u;
+export const unverifiedTutor = {status: 422, body: {error: '원래 조건에 대입해 계산 결과를 확인하지 못했어요. 이번 답변은 표시되지 않았어요.'}};
+
+function cleanTutorText(text) {
+  return text.replace(/(?:\u001B\[|\u009B)[0-?]*[ -/]*[@-~]/gu, '')
+    .replaceAll('[?m', '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/gu, '');
+}
+
+const cleanTutorStrings = (_, value) => typeof value === 'string' ? cleanTutorText(value) : value;
+
 function validPlan(plan) {
   return validText(plan?.problem, 3000) && validText(plan.method, 80) && validText(plan.reason, 240) &&
     (plan.alternative == null || (validText(plan.alternative.method, 80) && validText(plan.alternative.tradeoff, 240))) &&
@@ -66,25 +86,34 @@ function validState(state) {
 export function readTutorAnswer(stored) {
   if (stored.startsWith(storedPrefix)) {
     try {
-      const {answer, state} = JSON.parse(stored.slice(storedPrefix.length));
+      const {answer, state} = JSON.parse(stored.slice(storedPrefix.length), cleanTutorStrings);
       if (validText(answer, 4000) && validState(state)) return {answer, state};
     } catch { /* Plain text from older conversations. */ }
   }
-  return {answer: stored, state: null};
+  return {answer: cleanTutorText(stored), state: null};
 }
 
-export function tutorRequest(input, previous, firstTurn) {
+export function tutorRequest(input, previous, firstTurn, checked) {
   const messages = input.input;
   const history = previous ? [
     ...messages.slice(0, -1),
     {role: 'assistant', content: stateLabel + '\n' + JSON.stringify(previous)},
     messages.at(-1)
   ] : messages;
+  const titleInstruction = firstTurn ? 'title은 문항 출처 또는 핵심 개념의 한국어 제목 한 줄이며 28자 이내다.' : 'title은 빈 문자열로 보낸다.';
   return {
     ...input,
     input: history,
     text: {format},
-    instructions: [
+    instructions: (checked ? [
+      '학생의 마지막 말을 읽고 지금 확인할 풀이 내용을 calculation.kind로 고른다. 서버가 원문 조건을 직접 계산해 답을 쓰므로 reply는 빈 문자열, plan은 null, step과 hintLevel은 0으로 둔다. 이름이나 기호가 다르더라도 대화에서 어떤 대상을 뜻하는지 확인한다.',
+      'start는 처음부터 모르겠다는 요청, distance는 두 실근 사이 거리 질문, equal-values는 조건 (나)의 의미 또는 두 함수값이 작은 근과 같은 이유를 묻는 질문이다. “(나)에 그런 말이 안 보인다”, “거리가 2라고 안 써 있다”처럼 원문에서 결론이 어떻게 나오는지 되묻는 말도 equal-values다.',
+      'integral은 두 함수값이 둘 다 작은 근(α)이라고 확인하거나 적분식 세우기를 묻는 경우다. “둘 다 α”라고 하면 두 함수값을 뜻하는지 직전 답변에서 확인한다. candidate는 적분 방정식을 풀거나 후보를 조건에 대입하는 단계, complete는 전체 해설 또는 최종값 요청이다.',
+      '학생이 원문의 수치나 식을 다른 것으로 명시해 정정하거나 이 문항과 무관한 질문을 하면 status는 clarify이고 calculation은 null이다. 원문에 어떤 결론이 직접 쓰여 있지 않다고 지적하는 것은 정정이 아니다.',
+      'status는 complete 단계에서 complete, 그 외의 풀이 단계에서 guide다. distance의 value는 문자열 ' + checked.width + '이다. complete는 작은 근 root=' +
+        checked.solution.root + '와 문제에서 묻는 함숫값 value=' + checked.solution.value + '을 문자열로 보낸다. 그 외의 root와 value는 null이다.',
+      titleInstruction
+    ] : [
       input.instructions,
       'status는 핵심 문제 정보가 부족하면 clarify, 문제는 충분하지만 막힌 위치를 모르면 diagnose, 특정 단계를 안내할 수 있으면 guide, 답과 근거를 확인했거나 학생에게 요청받은 전체 해설을 제공했으면 complete다.',
       '계획의 problem에는 확인된 문제 조건, 수식과 구할 값을 3000자 이내로 담는다. 사용자가 문제를 정정한 내용도 반영한다. 학생의 질문과 학습 진행 상태는 problem에 섞지 않는다.',
@@ -99,9 +128,11 @@ export function tutorRequest(input, previous, firstTurn) {
       'reply는 800자 이내를 목표로 한다. 단계 번호, diagnose의 단계 목록, 풀이 선정 이유와 대안 비교는 화면에서 별도로 표시한다. guide에서는 제안한 행동이 지금 목표에 맞는 수학적 근거를 한 문장 짚고, 질문은 필요할 때 한 개만 쓴다.',
       'hintLevel이 1이면 학생이 직접 할 행동 하나를 제시하고 그 행동의 계산 결과가 나오기 전에 답변을 끝낸다. 예를 들어 두 그래프 중 위쪽을 어떻게 판별하는지 묻는다면 교점 사이의 한 점에서 함수값을 비교해 보라고 안내한다. 대입 결과를 계산하거나 어느 그래프가 위인지 말하지 않는다.',
       '학생이 적분식을 아직 쓰지 않았다면, 이미 정한 구간과 “위 함수에서 아래 함수 빼기” 같은 틀을 주고 학생에게 식을 써 보라고 한다. 첫 힌트에서는 구체적인 함수까지 대입한 완성된 적분식을 보여 주거나 원시함수 계산을 요청하지 않는다. 기존 대화의 계획에 적분식 세우기와 계산이 한 단계로 묶여 있어도 같은 방식으로 안내한다.',
-      firstTurn ? 'title은 문항 출처 또는 핵심 개념의 한국어 제목 한 줄이며 28자 이내다.' : 'title은 빈 문자열로 보낸다.',
+      '원래 문제의 조건 전체가 모순이거나 해가 없다고 답하려면 calculation.kind는 contradiction이고 root와 value는 null이다. 귀류법에서 잠시 세운 가정에 대한 모순은 이에 해당하지 않는다.',
+      '원문을 직접 검산할 수 있는 문항 유형이 확인되지 않으면 정답을 확정하지 않고, 개념이나 다음 계산 방법을 안내한다. calculation은 null로 둔다.',
+      titleInstruction,
       '대화에 있는 ' + stateLabel + '는 이미 확인된 문제 조건과 이전 단계, 힌트 수준을 담고 있다. 오래된 사진 인식 원문과 다르면 저장된 정정 내용을 사용하고, 학생이 이번에 조건을 정정하면 이 계획도 갱신한다.'
-    ].join('\n')
+    ]).join('\n')
   };
 }
 
@@ -113,17 +144,31 @@ function explainMethod(method, details) {
   return details;
 }
 
-export function tutorResponse(raw, previous) {
-  const result = JSON.parse(raw, (_, value) =>
-    typeof value === 'string' ? value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/gu, '') : value);
-  const {status, step, hintLevel, reply, title} = result;
-  const plan = status === 'clarify' ? null : result.plan ?? previous?.plan;
+export function tutorResponse(raw, previous, checked) {
+  const result = JSON.parse(raw, cleanTutorStrings);
+  const {title, calculation} = result;
+  let {status, step, hintLevel, reply} = result;
+  let plan = status === 'clarify' ? null : result.plan ?? previous?.plan;
+  if (calculation?.kind === 'contradiction' || contradictionClaim.test(reply)) return null;
+  if (checked && calculation) {
+    if (status === 'complete' && calculation.kind !== 'complete') return null;
+    reply = checkedCubicReply(checked, calculation);
+    if (!reply) return null;
+    plan = checkedCubicPlan(checked);
+    status = calculation.kind === 'complete' ? 'complete' : 'guide';
+    step = {start: 1, distance: 2, 'equal-values': 2, integral: 3, candidate: 4, complete: 5}[calculation.kind];
+    hintLevel = status === 'complete' ? 0 : 1;
+  } else if (status === 'complete' || calculation || (checked && status !== 'clarify')) {
+    return null;
+  } else if (checked) {
+    reply = '어느 조건을 확인하고 싶은지 알려 주세요. 원문을 정정하는 경우에는 바뀐 조건을 포함한 문제 전체를 보내 주세요.';
+  }
   const state = {status, plan, step, hintLevel};
   if (!validState(state) || !validText(reply, 2400) || typeof title !== 'string') {
     throw new Error('Invalid deep study response');
   }
   const parts = [];
-  if (plan && result.plan && (!previous?.plan || JSON.stringify(plan) !== JSON.stringify(previous.plan))) {
+  if (plan && (!previous?.plan || JSON.stringify(plan) !== JSON.stringify(previous.plan))) {
     const direction = ['풀이 방향 · ' + plan.method, explainMethod(plan.method, plan.reason)];
     if (plan.alternative) {
       const {method, tradeoff} = plan.alternative;

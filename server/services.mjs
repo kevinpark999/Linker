@@ -1,4 +1,5 @@
-import { tutorInstructions } from './deep-study.mjs';
+import { tutorInstructions, tutorRequest, tutorResponse } from './deep-study.mjs';
+import { checkedStudyProblem } from './study-math.mjs';
 
 const schoolTypes = new Set(['중학교', '고등학교', '졸업 / N수', '기타']);
 const grades = new Set(['1학년', '2학년', '3학년']);
@@ -94,4 +95,10 @@ export async function askGPTResponse(input, fetcher = fetch) {
 
 export async function askGPT(input, fetcher = fetch) {
   return (await askGPTResponse(input, fetcher)).answer;
+}
+
+export async function askTutor(input, previous, fetcher) {
+  const checked = checkedStudyProblem(input.input);
+  const request = tutorRequest(input, previous, input.input.length === 1, checked);
+  return tutorResponse(await askGPT(request, fetcher), previous, checked);
 }
