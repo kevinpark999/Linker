@@ -171,6 +171,7 @@
       if (item.source && batch.deferred?.source === item.source) {
         item.request = batch.deferred.request;
         item.draft = batch.deferred.draft;
+        item.selection = batch.deferred.selection;
         batch.deferred = null;
       }
       batchChoices.hidden = true;
@@ -217,9 +218,12 @@
       const prefix = [thinkOpening, solveOpening].find(value => text.startsWith(value));
       if (prefix) {
         try {
-          const {description, fileName, context, response} = JSON.parse(text.slice(prefix.length));
-          message('user', [description, fileName && '첨부 · ' + fileName,
-            prefix === thinkOpening && context, response].filter(Boolean).join('\n\n'));
+          const {description, fileName, context, selection, response} = JSON.parse(text.slice(prefix.length));
+          const material = [description, fileName && '첨부 · ' + fileName,
+            prefix === thinkOpening && context].filter(Boolean).join('\n\n');
+          if (material) message('user', material);
+          if (selection) message('user', selection);
+          if (response) message('user', response);
           return;
         } catch { /* Earlier records can contain ordinary text. */ }
       }
@@ -276,7 +280,9 @@
         file: item.file, image: item.image, source: item, section,
         read: item.read, classification: {subject: section.subject, genre: section.genre}
       }));
-      const deferred = {source: item, request: item.request, draft: directInput.value || input.value};
+      const deferred = {
+        source: item, request: item.request, selection: item.selection, draft: directInput.value || input.value
+      };
       preparing = writing = false;
       choices.hidden = readingChoices.hidden = retryAnswer.hidden = true;
       if (batch?.current === item) {
@@ -322,6 +328,10 @@
       if (!await inspection || problem !== item) return;
       void readOpening(item);
       if (preparing || writing) return;
+      if (item.selection && !item.request) {
+        showMathEntry(item.selection, item.draft);
+        return;
+      }
       if (item.classification.subject === '수학' && directInput.value.trim() && !item.request) {
         input.value = directInput.value;
         directInput.value = '';
@@ -346,11 +356,16 @@
     async function sendOpening(response, intent) {
       if (!enabled || !problem || pending || preparing) return;
       const item = problem, current = revision;
-      item.request = {response, intent};
+      if (item.request?.response !== response || item.request?.intent !== intent) {
+        item.request?.bubble?.remove();
+        item.request = {response, intent, bubble: response ? message('user', response) : null};
+      }
       const opening = mode === 'think' ? thinkOpening : solveOpening;
+      choices.hidden = readingChoices.hidden = true;
       retryAnswer.hidden = true;
       preparing = true;
-      update('첨부 자료를 읽는 대로 시작할게요.');
+      update('첨부 자료를 분석하고 있어요.');
+      scrollToLatest();
       if (!await inspectOpening(item) || current !== revision || problem !== item) return;
       const {text, error} = await readOpening(item);
       if (current !== revision || problem !== item) return;
@@ -362,15 +377,20 @@
       }
       const {subject, genre} = item.classification;
       const question = opening + JSON.stringify({
-        fileName: batchItemLabel(item).slice(0, 160), context: text, subject, genre, response, intent
+        fileName: batchItemLabel(item).slice(0, 160), context: text, subject, genre,
+        response, intent, selection: item.selection
       });
       if (question.length > 4000) {
+        if (!writing && intent === 'direct') {
+          readingChoices.hidden = false;
+          directInput.focus();
+        }
         update('문제와 설명을 합쳐 4000자 이내로 보내 주세요.');
         return;
       }
-      await sendTurn(question, response);
+      await sendTurn(question);
     }
-    async function sendTurn(question, response) {
+    async function sendTurn(question, response = '') {
       id ??= crypto.randomUUID();
       const wasChoice = !choices.hidden;
       const wasReadingChoice = !readingChoices.hidden;
@@ -404,7 +424,7 @@
         choices.hidden = !wasChoice;
         readingChoices.hidden = !wasReadingChoice;
         retryAnswer.hidden = !problem;
-        if (!wasReadingChoice) input.value ||= response;
+        if (writing || !wasReadingChoice) input.value ||= problem?.request?.response || response;
       } finally {
         if (pending === attempt) { pending = null; update(error); }
       }
@@ -420,6 +440,16 @@
         if (batch.all && next) startBatchItem(next);
         else showBatchChoices();
       }
+    }
+    function showMathEntry(label, draft = '') {
+      writing = true;
+      choices.hidden = readingChoices.hidden = true;
+      input.value = draft;
+      input.placeholder = label === '풀이 확인해주세요'
+        ? '풀이를 적거나 자료를 첨부해 주세요.' : '어디까지 풀었는지 또는 궁금한 점을 적어 주세요.';
+      update();
+      scrollToLatest();
+      input.focus();
     }
     async function submit(value) {
       if (!enabled || pending || preparing || (!turns && !writing)) return;
@@ -441,11 +471,9 @@
       control.addEventListener('click', () => {
         if (pending || preparing || !problem) return;
         if (index < 2) return void sendOpening(label);
-        writing = true;
-        choices.hidden = true;
-        input.placeholder = index === 2 ? '풀이를 적거나 자료를 첨부해 주세요.' : '어디까지 풀었는지 또는 궁금한 점을 적어 주세요.';
-        update();
-        input.focus();
+        problem.selection = label;
+        message('user', label);
+        showMathEntry(label);
       });
       choices.append(control);
     });
