@@ -145,7 +145,10 @@ export default async function handler(req, res) {
       const material = validateImage(body) || validatePDF(body);
       if (!material) return json(res, 400, {error: '첨부를 읽을 수 없어요. 사진이나 10MB 이하의 PDF를 다시 선택해 주세요.'});
       if (body.classifyOnly === true) return json(res, 200, await classifyMaterial(material));
-      return json(res, 200, await readMaterial(material, fetch, {classify: body.classify === true, section: materialSection(body.section)}));
+      const section = materialSection(body.section);
+      return json(res, 200, await readMaterial(material, fetch, {
+        classify: body.classify === true, section, inspect: body.inspect === true && !section
+      }));
     }
     if (route === '/api/problem-search') {
       const description = typeof body.description === 'string' ? body.description.trim() : '';

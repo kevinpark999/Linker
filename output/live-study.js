@@ -92,7 +92,7 @@
 
     const material = window.linkerMaterial(view, post, {
       status: text => { note.textContent = text; },
-      stage: stageProblem,
+      stage: stageAttachment,
       stageBatch,
       busy: value => {
         preparing = value;
@@ -195,12 +195,32 @@
     }
     function stageBatch(items) {
       if (pending || preparing) return false;
+      if (batch && !batch.current) {
+        batch.items.push(...items);
+        showBatchChoices();
+        update('');
+        return true;
+      }
+      if (problem && !turns && !writing) {
+        const source = problem.source ?? problem;
+        const {file, image, sample, classify, read, release, classification} = source;
+        const queued = {file, image, sample, classify, read, release,
+          classification: classification?.text ? classification : undefined};
+        const remaining = batch?.items.filter(item => !batch.done.has(item)) ?? [source];
+        const position = remaining.findIndex(item => (item.source ?? item) === source);
+        items = [...remaining.filter(item => (item.source ?? item) !== source), ...items];
+        items.splice(position, 0, queued);
+      }
       open();
       onNew();
       batch = {items, done: new Set(), current: null, all: false};
       showBatchChoices();
       update('');
       return true;
+    }
+    function stageAttachment(item) {
+      if ((problem && !turns && !writing) || (batch && !batch.current)) return stageBatch([item]);
+      return stageProblem(item);
     }
     function startBatchItem(item) {
       if (pending || preparing || !batch || batch.done.has(item)) return;
@@ -299,6 +319,7 @@
       requestAnimationFrame(scrollToLatest);
     }
     function readOpening(item) {
+      if (item.classification?.text) return Promise.resolve({text: item.classification.text});
       if (!item.recognition) {
         item.recognition = item.read({signal: reading.signal}, item.section).catch(error => {
           item.recognition = null;

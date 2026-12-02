@@ -78,6 +78,16 @@ test('fast attachment classification identifies different passages without retur
     {number: 2, label: '10–13번 고전 소설', subject: '국어', genre: '문학'}
   ]});
 });
+
+test('one inspection returns either the transcript or the list of independent passages', async () => {
+  const image = 'data:image/png;base64,example';
+  const single = {text: '새는 날았다.', subject: '국어', genre: '문학', sections: []};
+  assert.deepEqual(await readMaterial(image, mock(JSON.stringify(single)), {inspect: true}),
+    {text: single.text, subject: '국어', genre: '문학'});
+  const sections = [{label: '첫 문제', subject: '수학'}, {label: '둘째 문제', subject: '수학'}];
+  assert.deepEqual(await readMaterial(image, mock(JSON.stringify({text: '', subject: '수학', sections})), {inspect: true}),
+    {subject: '수학', sections: sections.map((section, index) => ({...section, number: index + 1}))});
+});
 test('a transcript above the chat limit provides a marked excerpt instead of a retry error', async () => {
   const result = await readMaterial('data:image/png;base64,example', mock('가'.repeat(3001)));
   assert.equal(result.text.length, 3000);

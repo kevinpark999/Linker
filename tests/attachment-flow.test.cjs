@@ -1,0 +1,90 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const test = require('node:test');
+const vm = require('node:vm');
+
+test('multipart PDF uploads overlap and finish in file order', async () => {
+  class FileReader {
+    async readAsDataURL(blob) {
+      this.result = 'data:application/pdf;base64,' + Buffer.from(await blob.arrayBuffer()).toString('base64');
+      this.onload();
+    }
+  }
+  const window = {};
+  const source = fs.readFileSync('output/material-input.js', 'utf8')
+    .replace('  function draw(', '  window.readPDF = readPDF;\n  function draw(');
+  vm.runInNewContext(source, {window, document: {addEventListener() {}}, FileReader});
+  const data = Buffer.alloc(8000001);
+  data.write('%PDF-1.7');
+  for (let index = 1; index <= 4; index++) data[index * 2000000] = index;
+  const waiting = new Map();
+  const completed = [];
+  const result = await window.readPDF(new Blob([data]), async (path, request) => {
+    assert.equal(path, '/api/material');
+    if (request.action === 'start-pdf') return {ticket: 'test-ticket', partId: 'first'};
+    if (request.action === 'pdf-part') {
+      const index = Buffer.from(request.pdf.split(',')[1], 'base64')[0];
+      return new Promise(resolve => {
+        waiting.set(index, resolve);
+        if (waiting.size === 4) {
+          for (const part of [4, 2, 3, 1]) {
+            completed.push(part);
+            waiting.get(part)({partId: 'part_' + part});
+          }
+        }
+      });
+    }
+    assert.equal(request.action, 'finish-pdf');
+    assert.equal(request.inspect, true);
+    assert.deepEqual(Array.from(request.parts), ['first', 'part_1', 'part_2', 'part_3', 'part_4']);
+    return {text: '지문'};
+  }, {}, {inspect: true});
+  assert.deepEqual(completed, [4, 2, 3, 1]);
+  assert.equal(result.text, '지문');
+});
+
+test('staging multiple files or adding files one by one asks what to explain', async () => {
+  class Element {
+    constructor() { this.children = []; this.dataset = {}; this.value = ''; this.handlers = {}; this.classList = {add() {}, toggle() {}}; }
+    append(...nodes) { this.children.push(...nodes); }
+    replaceChildren(...nodes) { this.children = nodes; }
+    before() {}
+    setAttribute() {}
+    addEventListener(event, handler) { this.handlers[event] = handler; }
+  }
+  const nodes = [];
+  const document = {createElement() { const node = new Element(); nodes.push(node); return node; }};
+  const view = {querySelector: () => new Element()};
+  let material;
+  const window = {
+    linkerMaterial(view, post, hooks) { material = hooks; return {reset() {}, lock() {}, enable() {}}; },
+    linkerMathText() {}
+  };
+  const source = fs.readFileSync('output/live-study.js', 'utf8')
+    .replace('  window.linkerStudy =', '  window.setupChat = setupChat;\n  window.linkerStudy =');
+  vm.runInNewContext(source, {window, document, AbortController, requestAnimationFrame: callback => callback()});
+  const post = () => assert.fail('Nothing should be submitted before a file is chosen');
+  const chat = window.setupChat(view, 'solve', post, () => {}, () => {});
+  chat.enable(true);
+  const file = name => ({file: {name}, image: 'image-data',
+    classify: async () => ({subject: '국어', genre: '문학', text: '지문'}),
+    read: () => assert.fail('Reuse the transcript returned by inspection')});
+  const list = nodes.find(node => node.className === 'reading-choices batch-choices');
+  const assertList = () => {
+    assert.equal(list.hidden, false);
+    assert.deepEqual(list.children.map(node => node.textContent),
+      ['어떤 자료를 해설할까요?', '1. 첫째.jpg', '2. 둘째.jpg', '모두 순서대로 해설']);
+  };
+  assert.equal(material.stageBatch([file('첫째.jpg'), file('둘째.jpg')]), true);
+  assertList();
+  chat.open();
+  assert.equal(material.stage(file('첫째.jpg')), true);
+  assert.equal(material.stage(file('둘째.jpg')), true);
+  assertList();
+  await new Promise(resolve => setImmediate(resolve));
+  assertList();
+  list.children[1].handlers.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(list.hidden, true);
+  assert.ok(nodes.some(node => node.textContent === '지문 해설'));
+});

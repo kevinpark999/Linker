@@ -111,6 +111,18 @@ export async function uploadPDF(body, userId, fetcher = fetch) {
   const {file} = await request(path + '/complete', {part_ids: parts});
   const id = file?.id;
   if (typeof id !== 'string' || !fileIdPattern.test(id)) throw new Error('Invalid PDF file ID');
+  if (body.inspect === true) {
+    let keep = false;
+    try {
+      const material = await readUploadedPDF(id, fetcher, false, undefined, true);
+      if (!material.sections) return ok(material);
+      const recognitionTicket = issueTicket({fileId: id, sectionCount: material.sections.length}, userId);
+      keep = true;
+      return ok({...material, recognitionTicket});
+    } finally {
+      if (!keep) await deleteFile(id);
+    }
+  }
   if (body.classifyOnly !== true) return recognizeFile(id, body.classify === true, materialSection(body.section));
   try {
     const classification = await classifyUploadedPDF(id, fetcher);

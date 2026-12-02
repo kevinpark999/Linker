@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { uploadPDF } from '../server/material-upload.mjs';
 
-test('a 10MB PDF is classified first and reused for recognition before deletion', async t => {
+test('a 10MB PDF with multiple passages is inspected once and reused for selected readings', async t => {
   const previousSecret = process.env.BETTER_AUTH_SECRET;
   process.env.BETTER_AUTH_SECRET = 'test-key-for-material-upload-routing';
   t.after(() => {
@@ -34,7 +34,8 @@ test('a 10MB PDF is classified first and reused for recognition before deletion'
     if (pathname === '/v1/responses') {
       const input = JSON.parse(body);
       assert.deepEqual(input.input[0].content.at(-1), {type: 'input_file', file_id: 'file-test'});
-      const answer = input.max_output_tokens < 2000 ? JSON.stringify({
+      const answer = input.instructions.includes('text는 빈 문자열') ? JSON.stringify({
+        text: '',
         subject: '국어', genre: '비문학', sections: [
           {label: '첫 지문', subject: '국어', genre: '비문학'},
           {label: '둘째 지문', subject: '국어', genre: '문학'}
@@ -61,7 +62,7 @@ test('a 10MB PDF is classified first and reused for recognition before deletion'
     assert.equal(next.status, 200);
     parts.push(next.body.partId);
   }
-  const complete = await uploadPDF({action: 'finish-pdf', ticket, parts, classifyOnly: true}, 'student', fetcher);
+  const complete = await uploadPDF({action: 'finish-pdf', ticket, parts, inspect: true}, 'student', fetcher);
   const {recognitionTicket, ...classification} = complete.body;
   assert.equal(complete.status, 200);
   assert.deepEqual(classification, {subject: '국어', genre: '비문학', sections: [

@@ -17,10 +17,10 @@
   const jpeg = canvas => new Promise((resolve, reject) => canvas.toBlob(
     blob => blob ? resolve(blob) : reject(new Error('사진을 저장하지 못했어요.')), 'image/jpeg', .85
   ));
-  async function readPDF(file, post, options, {classifyOnly, section} = {}) {
+  async function readPDF(file, post, options, {inspect, section} = {}) {
     if (file.size <= pdfPartSize) {
       const pdf = await dataURL(file);
-      return post('/api/material', {pdf, classifyOnly, section}, options);
+      return post('/api/material', {pdf, inspect, section}, options);
     }
 
     let ticket;
@@ -28,13 +28,18 @@
       const first = await dataURL(file.slice(0, pdfPartSize, 'application/pdf'));
       const start = await post('/api/material', {action: 'start-pdf', size: file.size, pdf: first}, options);
       ticket = start.ticket;
-      const parts = [start.partId];
-      for (let offset = pdfPartSize; offset < file.size; offset += pdfPartSize) {
+      const offsets = Array.from({length: Math.ceil(file.size / pdfPartSize) - 1},
+        (_, index) => (index + 1) * pdfPartSize);
+      const uploaded = await Promise.allSettled(offsets.map(async offset => {
         const pdf = await dataURL(file.slice(offset, offset + pdfPartSize, 'application/pdf'));
         const part = await post('/api/material', {action: 'pdf-part', ticket, pdf}, options);
-        parts.push(part.partId);
-      }
-      return await post('/api/material', {action: 'finish-pdf', ticket, parts, classifyOnly, section}, options);
+        return part.partId;
+      }));
+      const parts = [start.partId, ...uploaded.map(part => {
+        if (part.status === 'rejected') throw part.reason;
+        return part.value;
+      })];
+      return await post('/api/material', {action: 'finish-pdf', ticket, parts, inspect, section}, options);
     } catch (error) {
       if (ticket) await post('/api/material', {action: 'cancel-pdf', ticket}).catch(() => {});
       throw error;
@@ -168,7 +173,12 @@
         return {
           file,
           async classify(options) {
-            const result = await readPDF(pdf, post, options, {classifyOnly: true});
+            const result = await readPDF(pdf, post, options, {inspect: true});
+            if (options.signal?.aborted) {
+              if (result.recognitionTicket) void post('/api/material',
+                {action: 'release-pdf', ticket: result.recognitionTicket}).catch(() => {});
+              return result;
+            }
             recognitionTicket = result.recognitionTicket;
             return result;
           },
@@ -188,7 +198,7 @@
       const image = await imageData(file);
       return {
         file, image,
-        classify: options => post('/api/material', {image, classifyOnly: true}, options),
+        classify: options => post('/api/material', {image, inspect: true}, options),
         read: (options, section) => post('/api/material', {image, section}, options)
       };
     }
@@ -208,9 +218,11 @@
         loading = false;
         busy(false); sync();
         if (!items.length) { status(failures.join('\n')); return; }
-        if (items.length > 1 && stageBatch?.(items)) {
-          clear();
-          if (failures.length) status(failures.join('\n'));
+        if (items.length > 1) {
+          if (stageBatch?.(items)) {
+            clear();
+            if (failures.length) status(failures.join('\n'));
+          } else status('자료 선택을 열지 못했어요. 첨부를 다시 선택해 주세요.');
           return;
         }
         const [item] = items;
