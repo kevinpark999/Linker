@@ -95,6 +95,8 @@ test('literature checks hide the answer, retry locally on a wrong choice, and co
     assert.match(payload.instructions, /현대소설·고전소설·수필에서 번호 하나는.*원문 대목 전체/);
     assert.match(payload.instructions, /첫 답변.*작품 전체의 흐름/);
     assert.match(payload.instructions, /원문과 해설 사이에 빈 줄로 둘러싼 단독 줄 ---/);
+    assert.match(payload.instructions, /번호 하나당 보통 2~3문장/);
+    assert.match(payload.instructions, /고전소설에서 같은 인물이.*두 호칭을 직접 연결/);
     return modelOutput({reply: '첫 문단 해설', summary: '창문 너머로 바다가 보여요.', title: '창문 너머의 바다', complete: false, check});
   });
   const publicCheck = {question: check.question, choices: check.choices};
