@@ -1,10 +1,28 @@
 (() => {
   const tokens = /\\\[([\s\S]+?)\\\]|\\\((.+?)\\\)|\$\$([\s\S]+?)\$\$|\$([^\n$]+?)\$|(https:\/\/[^\s<>()[\]]+)|\b([a-z]|\d+)\^(?:\((\d+)\/(\d+)\)|(-?\d+))(?!\w)|\b(sqrt)\(([a-z]|\d+)\)/g;
-  window.linkerMathText = function(node, text, {links = false} = {}) {
+  const mathOptions = displayMode => ({output: 'mathml', displayMode, trust: false, throwOnError: true, maxExpand: 100, maxSize: 20});
+  function* mathParts(text) {
     let cursor = 0;
     for (const match of text.matchAll(tokens)) {
-      node.append(document.createTextNode(text.slice(cursor, match.index)));
+      if (match.index > cursor) yield {text: text.slice(cursor, match.index)};
       const [, block, inline, dollarBlock, dollarInline, url, base, numerator, denominator, exponent, root, radicand] = match;
+      if (url) yield {url, text: url};
+      else {
+        const power = base && (exponent ? base + '^{' + exponent + '}' : base + '^{\\frac{' + numerator + '}{' + denominator + '}}');
+        const formula = block || inline || dollarBlock || dollarInline || power || '\\sqrt{' + radicand + '}';
+        yield {text: match[0], formula: formula.trim(), displayMode: Boolean(block || dollarBlock)};
+      }
+      cursor = match.index + match[0].length;
+    }
+    if (cursor < text.length) yield {text: text.slice(cursor)};
+  }
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {mathParts, mathOptions};
+    return;
+  }
+  window.linkerMathText = function(node, text, {links = false} = {}) {
+    for (const part of mathParts(text)) {
+      const {url, formula, displayMode} = part;
       if (url) {
         if (links) {
           const link = document.createElement('a');
@@ -14,22 +32,16 @@
           link.textContent = url;
           node.append(link);
         } else node.append(document.createTextNode(url));
-      } else {
-        const displayMode = Boolean(block || dollarBlock);
-        const legacyPower = base && (exponent ? base + '^{' + exponent + '}' :
-          base + '^{\\frac{' + numerator + '}{' + denominator + '}}');
-        const formula = block || inline || dollarBlock || dollarInline || legacyPower || (root && '\\sqrt{' + radicand + '}');
+      } else if (formula !== undefined) {
         const wrapper = document.createElement('span');
         wrapper.className = displayMode ? 'math-block' : 'math-inline';
         try {
-          window.katex.render(formula.trim(), wrapper, {output: 'mathml', displayMode, trust: false, maxExpand: 100, maxSize: 20});
+          window.katex.render(formula, wrapper, mathOptions(displayMode));
           node.append(wrapper);
         } catch {
-          node.append(document.createTextNode(match[0]));
+          node.append(document.createTextNode(part.text));
         }
-      }
-      cursor = match.index + match[0].length;
+      } else node.append(document.createTextNode(part.text));
     }
-    node.append(document.createTextNode(text.slice(cursor)));
   };
 })();

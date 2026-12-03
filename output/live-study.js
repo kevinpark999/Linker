@@ -155,7 +155,9 @@
         }
         const heading = block.match(/^(?:#{1,6})\s+([^\n]+)(?:\n|$)/u);
         if (heading) {
-          node.append(element('h3', 'answer-heading', heading[1]));
+          const title = element('h3', 'answer-heading');
+          window.linkerMathText(title, heading[1], {links: true});
+          node.append(title);
         }
         const content = heading ? block.slice(heading[0].length) : block;
         if (!content) continue;

@@ -6,6 +6,9 @@ import { verifySubmittedValues } from '../server/study-guidance.mjs';
 import { studyChat, studyThread } from '../server/study.mjs';
 import { askTutor, chatInput } from '../server/services.mjs';
 import { readLiteratureTurn, storeLiteratureTurn } from '../server/literature-study.mjs';
+import { TutorMathFormatError, normalizeTutorMath } from '../server/tutor-math-format.mjs';
+import browserMath from '../output/math-text.js';
+import katex from 'katex';
 
 const plan = {
   problem: 'y=x²와 y=2x로 둘러싸인 부분의 넓이',
@@ -389,6 +392,95 @@ test('terminal sequences and their remnants are removed from new and saved formu
   assert.ok(answer.endsWith('구간 \\(-1,3\\)을 확인해 보세요.\n다음 식을 세워 보세요.'));
   assert.equal(readTutorAnswer(result.stored.replace('구간 ', '구간 [?m')).answer, answer);
   assert.equal(readTutorAnswer('[?m\\(x\\)\u001B[0m').answer, '\\(x\\)');
+});
+
+test('recovered delimiters reach the browser as renderable math, including historical replies', () => {
+  const formula = '\\alpha<\\beta';
+  const expected = '\\(' + formula + '\\)';
+  for (const source of [
+    expected, '$' + formula + '$', '[math]' + formula + '[/math]',
+    '\x1b[math]' + formula + '\x1b[/math]', '\x9bmath]' + formula + '\x9b/math]',
+    'ath]' + formula + 'ath]', '`' + formula + '`'
+  ]) {
+    const reply = '두 근 ' + source + '를 보세요.';
+    const turn = tutorResponse(JSON.stringify({...guide, reply}), null);
+    const saved = JSON.parse(turn.stored.slice(turn.stored.indexOf('\n') + 1)).answer;
+    assert.equal(saved, '두 근 ' + expected + '를 보세요.');
+    assert.equal(turn.review.reply, saved);
+    assert.equal(readTutorAnswer(reply).answer, saved);
+    const formulas = [...browserMath.mathParts(saved)].filter(part => part.formula);
+    assert.deepEqual(formulas.map(part => part.formula), [formula]);
+    assert.match(katex.renderToString(formula, browserMath.mathOptions(false)), /<math\b/u);
+  }
+  const block = '```math\n\\frac{1}{2}\n```';
+  assert.equal(normalizeTutorMath(block), '\\[\\frac{1}{2}\\]');
+  const reported = '두 근을 ath]\\alpha<\\betaath]라 하면 ath]\\beta-2ath]에서 좌우 극한의 합은 ath]1+2=3ath]이에요.';
+  assert.equal(normalizeTutorMath(reported), '두 근을 \\(\\alpha<\\beta\\)라 하면 \\(\\beta-2\\)에서 좌우 극한의 합은 \\(1+2=3\\)이에요.');
+  assert.equal(normalizeTutorMath('`g(t)`의 구간 `[t,t+2]`'), '\\(g(t)\\)의 구간 \\([t,t+2]\\)');
+  assert.equal(normalizeTutorMath('가격은 $20 입니다.'), '가격은 $20 입니다.');
+  for (const malformed of ['ath]\\alpha', '[math]x', '\\(\\frac{1}\\)', '\\(\\unknownCommand{x}\\)',
+    '이 값은 \\alpha예요.', '\\(\beta\\)', '\\(\frac{1}{2}\\)', '$x', '$2x', '\\[a\n\n+b\\]']) {
+    assert.throws(() => normalizeTutorMath(malformed), TutorMathFormatError, JSON.stringify(malformed));
+  }
+});
+
+test('unrenderable tutoring replies are rewritten once and reviewed before any database write', async () => {
+  const id = '10000000-0000-4000-8000-000000000073';
+  const question = '[사고 모드 시작]\n' + JSON.stringify({context: 'x+2=5', response: '처음부터 모르겠어요'});
+  const request = {id, question, mode: 'think', turnCount: 0, requestId: '20000000-0000-4000-8000-000000000073'};
+  for (const [rewrite, allowed] of [['양쪽에서 $2$를 빼 보세요.', true], ['\\(x=3\\)이에요.', false],
+    ['아직도 \\(\\brokenCommand\\)예요.', false]]) {
+    const turns = [], calls = [];
+    const db = studyDatabase(id, turns);
+    const run = studyChat(db, 'student', request, async (_, {body}) => {
+      const payload = JSON.parse(body);
+      const name = payload.text.format.name;
+      calls.push(name);
+      assert.equal(turns.length, 0);
+      if (name === 'deep_study_turn') return modelOutput({...guide, reply: '양변에 \\(\\frac{1}\\)을 써요.'});
+      if (name === 'study_math_rewrite') {
+        assert.equal(payload.input[0].content, question);
+        return modelOutput({reply: rewrite});
+      }
+      assert.equal(name, 'study_reply_review');
+      assert.equal(JSON.parse(payload.input[0].content).draft, normalizeTutorMath(rewrite));
+      return modelOutput({allowed, misread: false});
+    });
+    if (rewrite.includes('brokenCommand')) {
+      await assert.rejects(run, TutorMathFormatError);
+      assert.deepEqual(calls, ['deep_study_turn', 'study_math_rewrite']);
+      assert.equal(turns.length, 0);
+    } else {
+      const result = await run;
+      assert.deepEqual(calls, ['deep_study_turn', 'study_math_rewrite', 'study_reply_review']);
+      assert.equal(turns.length, 1);
+      if (allowed) assert.equal(result.body.answer, normalizeTutorMath(rewrite));
+      else assert.doesNotMatch(turns[0].answer, /x=3/u);
+      assert.doesNotMatch(turns[0].answer, /frac/u);
+    }
+  }
+});
+
+test('a rewrite after a numeric check keeps the verified outcome and uses the same disclosure review', async () => {
+  const question = '[사고 모드 시작]\n' + JSON.stringify({context: 'x+2=5', response: 'x는 4인가요?'});
+  const calls = [];
+  const turn = await askTutor(chatInput({mode: 'think', messages: [{role: 'user', content: question}]}), null,
+    async (_, {body}) => {
+      const payload = JSON.parse(body);
+      const name = payload.text.format.name;
+      calls.push(name);
+      if (name === 'deep_study_turn') return modelOutput({...guide, calculation: {kind: 'check', target: 'equation-root', values: ['4']}});
+      if (name === 'study_checked_followup') return modelOutput({reply: '대입하면 \\(\\badFormula\\)예요.', step: 2, hintLevel: 2, clarifyTarget: false});
+      if (name === 'study_math_rewrite') {
+        assert.equal(JSON.parse(payload.input.at(-1).content).verification.outcome, 'incorrect');
+        return modelOutput({reply: '대입한 왼쪽 값 \\(4+2\\)와 오른쪽을 비교해 볼까요?'});
+      }
+      assert.equal(name, 'study_reply_review');
+      assert.equal(JSON.parse(payload.input[0].content).verification.outcome, 'incorrect');
+      return modelOutput({allowed: true, misread: false});
+    });
+  assert.deepEqual(calls, ['deep_study_turn', 'study_checked_followup', 'study_math_rewrite', 'study_reply_review']);
+  assert.match(readTutorAnswer(turn.stored).answer, /4\+2/u);
 });
 
 function conversation(source) {

@@ -1,4 +1,5 @@
-import { checkedTutorRequest, checkedTutorTurn, continueTutor, solutionApprovalRequest, tutorInstructions, tutorMeaningRequest, tutorReplyReviewRequest, tutorRequest, tutorResponse } from './deep-study.mjs';
+import { checkedTutorRequest, checkedTutorTurn, continueTutor, solutionApprovalRequest, tutorInstructions, tutorMathRewriteRequest, tutorMeaningRequest, tutorReplyReviewRequest, tutorRequest, tutorResponse } from './deep-study.mjs';
+import { TutorMathFormatError } from './tutor-math-format.mjs';
 import { studyProblemContext } from './study-math.mjs';
 import { uploadedStudyMaterial } from './study-subjects.mjs';
 import { nonfictionStudyInstructions } from './nonfiction-study.mjs';
@@ -191,6 +192,17 @@ export async function askTutor(input, previous, fetcher) {
     {role: 'user', content: '현재 문제 원문\n' + context.source}, ...input.input.slice(2).slice(-2 * previous.revised - 1)
   ]};
   const request = tutorRequest(input, previous, firstTurn);
+  async function prepareReply(proposal, build, verification) {
+    try { return build(proposal); }
+    catch (error) {
+      if (!(error instanceof TutorMathFormatError)) throw error;
+      const rewrite = tutorMathRewriteRequest(request.input, proposal.reply, error.message, verification);
+      const {answer} = await askGPTResponse(rewrite, fetcher, remaining(15000, 4000));
+      const {reply} = JSON.parse(answer);
+      // Only the public wording may change. Run the original turn builder and review again.
+      return build({...proposal, reply});
+    }
+  }
   // Resolve the reference before showing the model any candidate answer or arithmetic verdict.
   const meaning = input.input.at(-2)?.role === 'assistant'
     ? await askGPTResponse(tutorMeaningRequest(input, context.latest), fetcher, remaining(8000))
@@ -205,7 +217,7 @@ export async function askTutor(input, previous, fetcher) {
       request.input = [...request.input.slice(0, position),
         {role: 'assistant', content: '[현재 학생 발화의 맥락 해석]\n' + meaning.text}, ...request.input.slice(position)];
     }
-    const {answer} = await askGPTResponse(request, fetcher, remaining(45000, 5000));
+    const {answer} = await askGPTResponse(request, fetcher, remaining(45000, 11000));
     draft = JSON.parse(answer);
   }
   let solutionApproved = false;
@@ -213,13 +225,15 @@ export async function askTutor(input, previous, fetcher) {
     const approval = await askGPTResponse(solutionApprovalRequest(input, context.latest), fetcher, remaining(10000));
     solutionApproved = JSON.parse(approval.answer).allowed === true;
   }
-  let turn = tutorResponse(JSON.stringify(draft), previous, context, solutionApproved) ?? continueTutor(previous, context);
+  let turn = await prepareReply(draft, proposal =>
+    tutorResponse(JSON.stringify(proposal), previous, context, solutionApproved)) ?? continueTutor(previous, context);
   if (turn.check) {
     const followupRequest = checkedTutorRequest(input, turn.check);
     if (configuredGPTModel() === 'gpt-6-luna') followupRequest.reasoning = {effort: 'low'};
-    const followup = await askGPTResponse(followupRequest, fetcher, remaining(20000, 5000))
+    const followup = await askGPTResponse(followupRequest, fetcher, remaining(20000, 11000))
       .then(({answer}) => JSON.parse(answer)).catch(() => null);
-    turn = checkedTutorTurn(turn.check, followup);
+    const check = turn.check;
+    turn = await prepareReply(followup, proposal => checkedTutorTurn(check, proposal), check.verification);
   }
   if (!turn.review) return turn;
   const {review, ...checkedTurn} = turn;
