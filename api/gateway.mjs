@@ -146,7 +146,8 @@ export default async function handler(req, res) {
         if (!text || text.length > 3000) return json(res, 400, {error: '내용이 있는 3000자 이하의 텍스트를 보내 주세요.'});
         if (body.headerOnly === true) return json(res, 200, await classifyTextHeader(text));
         const section = materialSection(body.section);
-        if (section) return json(res, 200, await readTextSection(text, section, fetch, body.classify === true));
+        const focus = materialFocus(body.focus);
+        if (section || focus?.verifyMissing) return json(res, 200, await readTextSection(text, section, fetch, body.classify === true, focus));
         return json(res, 200, await classifyTextMaterial(text));
       }
       const material = validateImage(body) || validatePDF(body);

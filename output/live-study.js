@@ -276,18 +276,11 @@
         name: extra.file.name.slice(0, 80), ...(await extra.read({signal}))
       }))).then(results => {
         if (problem !== item || signal.aborted) return;
-        for (const extra of items) {
-          extra.release?.();
-          uploads.delete(extra);
-        }
         preparing = false;
         const recognized = results.filter(result => result.status === 'fulfilled' && result.value.text)
           .map(({value}) => `[추가 자료 ${value.name}]\n${value.text}`);
-        if (!recognized.length) {
-          missingChoices.hidden = false;
-          update('추가 자료에서 내용을 읽지 못했어요. 다른 파일을 올릴 수 있어요.');
-          return;
-        }
+        item.request.sources = [...(item.request.sources ?? []), ...items];
+        item.request.checkedContext = null;
         item.request.supplements = [...(item.request.supplements ?? []), ...recognized];
         void sendOpening(item.request.response, item.request.intent);
       });
@@ -419,6 +412,18 @@
         }
         return focused;
       } catch { return result; }
+    }
+    async function verifyMissingMaterial(item, request, recognized, missing, signal) {
+      update('이미 올린 자료에서 빠진 부분을 다시 확인하고 있어요.');
+      const focus = {intent: request.intent, response: request.response, verifyMissing: missing, recognized};
+      const results = await Promise.allSettled([item, ...(request.sources ?? [])]
+        .map(async source => source.read({signal}, source.section, focus)));
+      const verified = results.map(result => result.status === 'fulfilled' ? result.value : null);
+      const absent = verified.every(value => value?.verification === 'absent');
+      const found = verified.filter(value => value?.verification === 'present' && value.text)
+        .map(value => value.text);
+      return {missing: absent ? verified.find(value => value.missing)?.missing || missing : '',
+        checkedOriginal: !absent, found: [...new Set(found)].join('\n\n')};
     }
     function showInitialQuestion({subject}) {
       choices.hidden = subject !== '수학';
@@ -561,10 +566,12 @@
       request.text = text;
       const {subject, genre} = item.classification;
       const context = [text, ...(request.supplements ?? [])].join('\n\n');
-      const question = opening + JSON.stringify({
-        fileName: batchItemLabel(item).slice(0, 160), context, subject, genre, response, intent,
-        selection: item.selection, ...(request.allowPartial && {allowPartial: true})
+      const encodeQuestion = source => opening + JSON.stringify({
+        fileName: batchItemLabel(item).slice(0, 160), context: source, subject, genre, response, intent,
+        selection: item.selection, ...(request.allowPartial && {allowPartial: true}),
+        ...(request.checkedOriginal && {checkedOriginal: true})
       });
+      const question = encodeQuestion(context);
       if (question.length > 4000 && request.supplements?.length) {
         request.supplements = request.checkedSupplements ?? [];
         preparing = false;
@@ -588,7 +595,11 @@
             const checked = await post('/api/material', {action: 'check-opening', text: context,
               focus: {intent, response}}, {signal: reading.signal});
             if (current !== revision || problem !== item) return;
-            request.missing = checked.missing;
+            const verified = checked.missing ? await verifyMissingMaterial(item, request, context, checked.missing, reading.signal) : null;
+            if (current !== revision || problem !== item) return;
+            request.missing = verified?.missing || '';
+            request.checkedOriginal = verified?.checkedOriginal;
+            request.recovered = verified?.found;
             request.checkedContext = context;
             request.checkedSupplements = request.supplements;
           }
@@ -609,7 +620,18 @@
         }
       }
       preparing = false;
-      await sendTurn(question);
+      let finalContext = context;
+      if (request.recovered) {
+        const heading = '\n\n[원본에서 다시 확인한 부분]\n';
+        let extra = request.recovered;
+        while (extra) {
+          const combined = context + heading + extra;
+          const excess = encodeQuestion(combined).length - 4000;
+          if (excess <= 0) { finalContext = combined; break; }
+          extra = extra.slice(0, Math.max(0, extra.length - excess));
+        }
+      }
+      await sendTurn(encodeQuestion(finalContext));
     }
     async function sendTurn(question, response = '') {
       id ??= crypto.randomUUID();
@@ -719,6 +741,10 @@
         if (problem && !batch) {
           problem.release?.();
           uploads.delete(problem);
+        }
+        for (const extra of problem?.request?.sources ?? []) {
+          extra.release?.();
+          uploads.delete(extra);
         }
         problem = null;
         if (!draft && !buffer.length && animate()) showDelta(turn.answer);

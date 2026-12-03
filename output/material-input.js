@@ -176,8 +176,8 @@
         const text = (await file.text()).trim();
         if (!text || text.length > 3000) throw new Error('내용이 있는 3000자 이하의 텍스트 파일을 선택해 주세요.');
         return {file, sample: text.slice(0, 300), classify: options => post('/api/material', {text, headerOnly: true}, options),
-          read: async (options, section, focus, opening) => opening || section
-            ? post('/api/material', {text, section, classify: Boolean(section)}, options) : {text}};
+          read: async (options, section, focus, opening) => opening || section || focus?.verifyMissing
+            ? post('/api/material', {text, section, focus, classify: Boolean(section)}, options) : {text}};
       }
       if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
         if (file.size > pdfLimit) throw new Error('PDF는 10MB 이하로 선택해 주세요.');

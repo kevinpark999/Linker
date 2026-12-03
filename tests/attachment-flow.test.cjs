@@ -88,7 +88,9 @@ test('a missing opening attachment offers both choices before any explanation is
       reviews.push({focus, text});
       return {missing: text.includes('13번 문제') ? '' : '지문만 있어요. 13번 문제와 선택지가 필요해요.'};
     });
-    material.stage({file: {name: '국어 지문.jpg'}, image: 'image-data', read: async () => ({text: '지문 본문'})});
+    material.stage({file: {name: '국어 지문.jpg'}, image: 'image-data',
+      read: async (options, section, focus) => focus?.verifyMissing
+        ? {verification: 'absent', missing: '13번 문제와 선택지를 올려 주세요.'} : {text: '지문 본문'}});
     await new Promise(setImmediate);
     await nodes.find(node => node.className === 'reading-choices').children[2].handlers.click();
     const gate = nodes.find(node => node.className === 'reading-choices question-entrance');
@@ -113,6 +115,24 @@ test('a missing opening attachment offers both choices before any explanation is
     assert.equal(sent[0].intent, 'both');
     assert.equal(gate.hidden, true);
   }
+});
+
+test('material found on the original cancels an incorrect missing-material warning', async () => {
+  const sent = [];
+  const {material, nodes} = setupAttachmentChat(async (path, request) => {
+    sent.push(JSON.parse(request.question.split('\n')[1]));
+    return {position: 1, answer: '지문과 문항 해설'};
+  }, undefined, () => ({missing: '문항이 필요해요.'}));
+  material.stage({file: {name: '국어 시험.jpg'}, image: 'image-data',
+    read: async (options, section, focus) => focus?.verifyMissing
+      ? {verification: 'present', text: '1. 윗글의 내용과 일치하는 것은?\n① 앞 문단의 설명과 일치한다.'}
+      : {text: '누락 없이 찍힌 지문의 인식 내용'}});
+  await new Promise(setImmediate);
+  await nodes.find(node => node.className === 'reading-choices').children[2].handlers.click();
+  assert.equal(nodes.find(node => node.className === 'reading-choices question-entrance').hidden, true);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].checkedOriginal, true);
+  assert.match(sent[0].context, /원본에서 다시 확인한 부분[\s\S]*윗글의 내용/);
 });
 
 test('independent sections in a single upload get a choice before any explanation', async () => {
