@@ -192,7 +192,8 @@ test('staging multiple files or adding files one by one asks what to explain', a
   const assertList = () => {
     assert.equal(list.hidden, false);
     assert.deepEqual(list.children.map(node => node.textContent),
-      ['어떤 자료를 해설할까요?', '1. 첫째.jpg', '2. 둘째.jpg', '모두 순서대로 해설']);
+      ['첨부한 자료를 어떻게 볼까요?', '한 문제로 묶어 보기 (이어지는 페이지·풀이)',
+        '1. 첫째.jpg', '2. 둘째.jpg', '각각 순서대로 해설']);
   };
   assert.equal(material.stageBatch([file('첫째.jpg'), file('둘째.jpg')]), true);
   assertList();
@@ -202,10 +203,79 @@ test('staging multiple files or adding files one by one asks what to explain', a
   assertList();
   await new Promise(resolve => setImmediate(resolve));
   assertList();
-  list.children[1].handlers.click();
+  list.children[2].handlers.click();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(list.hidden, true);
   assert.ok(nodes.some(node => node.textContent === '지문 해설'));
+});
+
+test('joined pages use one opening and retry an unread page before explaining', async () => {
+  const sent = [], joined = [], released = [];
+  const {material, nodes} = setupAttachmentChat(async (path, request) => {
+    if (request.action === 'join-pages') {
+      joined.push(request.pages.map(page => page.text).join('|'));
+      return {subject: '국어', genre: '비문학', text: request.pages.map(page => page.text).join('\n')};
+    }
+    sent.push(JSON.parse(request.question.split('\n')[1]));
+    return {position: 1, answer: '두 장에 이어진 지문의 해설'};
+  });
+  let reads = 0;
+  const page = (name, read) => ({file: {name}, image: 'image-data', read, release: () => released.push(name)});
+  material.stageBatch([page('앞.jpg', async () => ({text: '지문 앞부분'})),
+    page('뒤.jpg', async () => {
+      if (++reads === 1) throw new Error('다시 시도해 주세요.');
+      return {text: '이어지는 지문과 문항'};
+    })]);
+  const list = nodes.find(node => node.className === 'reading-choices batch-choices');
+  list.children[1].handlers.click();
+  await new Promise(setImmediate);
+  assert.equal(list.hidden, true);
+  assert.deepEqual(sent, []);
+  const retry = nodes.find(node => node.textContent === '해설 다시 요청');
+  assert.equal(retry.hidden, false);
+  retry.handlers.click();
+  await new Promise(setImmediate);
+  await nodes.find(node => node.className === 'reading-choices').children[2].handlers.click();
+  assert.deepEqual(joined, ['지문 앞부분|이어지는 지문과 문항']);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].context, '지문 앞부분\n이어지는 지문과 문항');
+  assert.equal(sent[0].intent, 'both');
+  assert.deepEqual(released, ['앞.jpg', '뒤.jpg']);
+  assert.equal(list.hidden, true);
+});
+
+test('separate explanations still send the files to distinct chats in order', async () => {
+  const sent = [];
+  const {material, nodes} = setupAttachmentChat(async (path, request) => {
+    sent.push({id: request.id, context: JSON.parse(request.question.split('\n')[1]).context});
+    return {position: 1, answer: '해설'};
+  });
+  material.stageBatch(['첫 지문', '다른 지문'].map(text => ({file: {name: text + '.jpg'}, image: 'image-data',
+    classification: {subject: '국어', genre: '비문학', text}})));
+  nodes.find(node => node.className === 'reading-choices batch-choices').children.at(-1).handlers.click();
+  await new Promise(setImmediate);
+  assert.deepEqual(sent.map(turn => turn.context), ['첫 지문', '다른 지문']);
+  assert.notEqual(sent[0].id, sent[1].id);
+});
+
+test('asking to check an attached solution starts one math conversation without a second submission', async () => {
+  const sent = [];
+  const {material, nodes} = setupAttachmentChat(async (path, request) => {
+    if (request.action === 'join-pages') return {subject: '수학', hasWork: true, text: 'x+1=4\n\n[첨부 풀이]\n\nx=5'};
+    sent.push(JSON.parse(request.question.split('\n')[1]));
+    return {position: 1, answer: '양변에서 같은 수를 뺐는지 확인해 보세요.'};
+  });
+  const page = (name, text) => ({file: {name}, image: 'image-data', read: async () => ({text})});
+  material.stage(page('수학 문제.jpg', 'x+1=4'));
+  material.stage(page('내 풀이.jpg', 'x=5'));
+  nodes.find(node => node.className === 'reading-choices batch-choices').children[1].handlers.click();
+  await new Promise(setImmediate);
+  nodes.find(node => node.textContent === '풀이 확인해주세요').handlers.click();
+  await new Promise(setImmediate);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].response, '풀이 확인해주세요');
+  assert.equal(sent[0].subject, '수학');
+  assert.match(sent[0].context, /x\+1=4[\s\S]*첨부 풀이[\s\S]*x=5/u);
 });
 
 test('classification and transcription begin together, and the opening needs only the subject', async () => {

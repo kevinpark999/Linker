@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {validateImage, validatePDF, readMaterial, classifyMaterial, classifyTextHeader, classifyTextMaterial, checkOpeningMaterial, findProblem} from '../server/materials.mjs';
+import {validateImage, validatePDF, readMaterial, classifyMaterial, classifyTextHeader, classifyTextMaterial, checkOpeningMaterial, findProblem, joinMaterialPages} from '../server/materials.mjs';
+import {checkedStudyProblem, studyProblemContext} from '../server/study-math.mjs';
 
 const mock = (answer, annotations = []) => async (_, options) => {
   const payload = JSON.parse(options.body);
@@ -13,6 +14,32 @@ test('attachment accepts actual image bytes and rejects URLs, spoofing and overs
   assert.equal(validateImage({image: 'https://internal.example/photo'}), null);
   assert.equal(validateImage({image: 'data:image/png;base64,' + Buffer.from('this is not an image').toString('base64')}), null);
   assert.equal(validateImage({image: 'data:image/png;base64,' + 'A'.repeat(2800000)}), null);
+});
+
+test('joined originals retain later conditions and keep supplied work out of numeric verification', async () => {
+  const pages = [{name: '첫 파일.jpg', text: '나는 x=2라고 생각했다.'},
+    {name: '앞.jpg', text: '방정식 x²-x-6=0\n[지문 뒷부분 미첨부]\n[학생 필기]\n계산 메모'},
+    {name: '뒤.jpg', text: '의 모든 실근을 구하시오.'}];
+  const parts = [[1, 'source', true], [2, 'source', false], [0, 'work', false]]
+    .map(([index, role, continued]) => ({index, role, continued, excerpt: ''}));
+  const output = pages => mock(JSON.stringify({subject: '수학', genre: null, pages}));
+  const result = await joinMaterialPages(pages, undefined, output(parts));
+  assert.equal(result.hasWork, true);
+  assert.equal(result.text, '방정식 x²-x-6=0\n\n의 모든 실근을 구하시오.\n\n[첨부 풀이]\n\n나는 x=2라고 생각했다.\n\n[학생 필기]\n\n계산 메모');
+  const first = '[사고 모드 시작]\n' + JSON.stringify({context: result.text, response: '풀이를 확인해 줘'});
+  const {source} = studyProblemContext([{role: 'user', content: first}]);
+  assert.equal(checkedStudyProblem(source).answer, '-2,3');
+  await assert.rejects(joinMaterialPages(pages, undefined, output([parts[0], parts[1], parts[1]])), /첨부 순서/);
+});
+
+test('long joined material keeps an excerpt from each page and marks omitted text', async () => {
+  const pages = ['앞쪽 문장', '이어지는 문장'].map(text => ({name: '자료.txt', text: (text + ' ').repeat(290)}));
+  const parts = pages.map((page, index) => ({index, role: 'source', continued: false, excerpt: page.text.slice(0, 65)}));
+  const result = await joinMaterialPages(pages, {intent: 'questions', response: '선지 해설'}, mock(JSON.stringify({
+    subject: '국어', genre: '비문학', pages: parts
+  })));
+  assert.equal(result.hasWork, false);
+  assert.match(result.text, /앞쪽 문장[\s\S]*\[나머지 생략\][\s\S]*이어지는 문장[\s\S]*\[나머지 생략\]/u);
 });
 test('material recognition passes a vision input and returns editable transcription', async () => {
   const result = await readMaterial('data:image/png;base64,example', async (url, options) => {

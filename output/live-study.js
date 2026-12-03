@@ -221,14 +221,29 @@
     }
     function showBatchChoices(scroll = true) {
       if (!batch) return;
-      batchChoices.replaceChildren(element('p', 'reading-question', '어떤 자료를 해설할까요?'));
+      const remaining = batch.items.filter(item => !batch.done.has(item));
+      const multipleFiles = new Set(remaining.map(item => item.file)).size > 1;
+      const heading = multipleFiles ? '첨부한 자료를 어떻게 볼까요?' : '어떤 자료를 해설할까요?';
+      batchChoices.setAttribute('aria-label', heading);
+      batchChoices.replaceChildren(element('p', 'reading-question', heading));
+      if (multipleFiles) {
+        const together = button('한 문제로 묶어 보기 (이어지는 페이지·풀이)');
+        together.addEventListener('click', () => {
+          if (pending || preparing || !batch || batch.current) return;
+          if (remaining.length > 50) { update('한 번에 묶을 자료는 50개까지 선택해 주세요.'); return; }
+          const joined = joinedAttachment(remaining);
+          batch.items = [...batch.items.filter(item => batch.done.has(item)), joined];
+          startBatchItem(joined);
+        });
+        batchChoices.append(together);
+      }
       batch.items.forEach((item, index) => {
         const control = button((index + 1) + '. ' + batchItemLabel(item));
         control.disabled = batch.done.has(item);
         control.addEventListener('click', () => startBatchItem(item));
         batchChoices.append(control);
       });
-      const all = button('모두 순서대로 해설');
+      const all = button(multipleFiles ? '각각 순서대로 해설' : '모두 순서대로 해설');
       all.addEventListener('click', () => {
         if (pending || preparing || !batch) return;
         const next = batch.items.find(item => !batch.done.has(item));
@@ -241,6 +256,29 @@
       empty.hidden = !batchChoices.hidden || !transcript.hidden;
       if (scroll) scrollToLatest();
     }
+    function joinedAttachment(members) {
+      const transcripts = new Map();
+      const started = members.find(member => member.selection || member.draft);
+      return {
+        members, file: {name: members.map(batchItemLabel).join(' · ')}, selection: started?.selection, draft: started?.draft,
+        async read(options, section, focus) {
+          const pages = await Promise.all(members.map(async member => {
+            let text = transcripts.get(member) ?? member.classification?.text;
+            if (!text || (focus && text.includes('[나머지 생략]'))) {
+              const page = await member.read(options, member.section, focus);
+              text = page.text;
+              if (!text?.trim()) throw new Error(batchItemLabel(member) + ' 내용을 읽지 못했어요. 다시 시도해 주세요.');
+              if (!focus) transcripts.set(member, text);
+            }
+            return {name: batchItemLabel(member).slice(0, 160), text};
+          }));
+          return post('/api/material', {action: 'join-pages', pages, focus}, options);
+        },
+        release() {
+          for (const source of new Set(members.map(member => member.source ?? member))) source.release?.();
+        }
+      };
+    }
     function stageBatch(items) {
       if (pending || preparing) return false;
       if (problem?.request?.missing) return addOpeningFiles(problem, items);
@@ -250,10 +288,14 @@
         update('');
         return true;
       }
-      if (problem && !turns && !writing) {
+      if (problem?.members && !turns) {
+        items = [...problem.members, ...items];
+        uploads.delete(problem);
+      } else if (problem && !turns) {
         const source = problem.source ?? problem;
         const {file, image, sample, classify, read, release, classification} = source;
-        const queued = {file, image, sample, classify, read, release,
+        const queued = {file, image, sample, classify, read, release, selection: problem.selection,
+          draft: input.value.trim() || directInput.value.trim(),
           classification: classification?.text ? classification : undefined};
         const remaining = batch?.items.filter(item => !batch.done.has(item)) ?? [source];
         const position = remaining.findIndex(item => (item.source ?? item) === source);
@@ -312,6 +354,10 @@
       stageProblem(item, true);
     }
     function showAttachmentCard(item, keepHistory) {
+      if (item.members) {
+        for (const member of item.members) showAttachmentCard(member, true);
+        return;
+      }
       const card = message('user', '');
       card.classList.add('problem-original');
       if (keepHistory) card.append(element('span', 'batch-file-name', batchItemLabel(item)));
@@ -425,7 +471,7 @@
     async function verifyMissingMaterial(item, request, recognized, missing, signal) {
       update('이미 올린 자료에서 빠진 부분을 다시 확인하고 있어요.');
       const focus = {intent: request.intent, response: request.response, verifyMissing: missing, recognized};
-      const results = await Promise.allSettled([item, ...(request.sources ?? [])]
+      const results = await Promise.allSettled([...(item.members ?? [item]), ...(request.sources ?? [])]
         .map(async source => source.read({signal}, source.section, focus)));
       const verified = results.map(result => result.status === 'fulfilled' ? result.value : null);
       const absent = verified.every(value => value?.verification === 'absent');
@@ -496,6 +542,19 @@
     async function showOpening(item) {
       retryAnswer.hidden = true;
       reading ??= new AbortController();
+      if (item.members && !item.classification) {
+        update('첨부한 자료를 한 문제로 함께 읽고 있어요.');
+        const joined = await readOpening(item);
+        if (problem !== item || !enabled) return;
+        if (!joined.text) {
+          item.recognition = null;
+          retryAnswer.hidden = false;
+          update(joined.error?.message || '첨부한 자료를 함께 읽지 못했어요.');
+          return;
+        }
+        item.classification = {subject: joined.subject, genre: joined.genre};
+        item.attachedWork = joined.hasWork;
+      }
       if (!item.classification) update('과목을 확인하고 있어요.');
       item.hint ??= subjectHint(item);
       let deadline;
@@ -527,6 +586,10 @@
         return;
       }
       if (item.selection && !item.request) {
+        if (item.selection === '풀이 확인해주세요' && item.attachedWork && !item.draft) {
+          await sendOpening(item.selection);
+          return;
+        }
         showMathEntry(item.selection, item.draft);
         return;
       }
@@ -834,6 +897,7 @@
         if (pending || preparing || !problem) return;
         if (index < 2) return void sendOpening(label);
         problem.selection = label;
+        if (index === 2 && problem.attachedWork) return void sendOpening(label);
         message('user', label);
         showMathEntry(label);
       });

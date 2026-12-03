@@ -97,7 +97,8 @@ export function studyProblemContext(messages, previous) {
   const first = studyQuestionDetails(messages[0].content);
   const {description, response} = studyQuestionDetails(messages.at(-1).content);
   const saved = previous?.problemSource;
-  const source = (saved === true ? previous.plan?.problem : saved) ?? (first.context || first.description);
+  const source = (saved === true ? previous.plan?.problem : saved) ??
+    (first.context || first.description).split(/\[(?:학생 필기|첨부 풀이)\]/u, 1)[0].trimEnd();
   return {source, latest: response || description};
 }
 
