@@ -92,10 +92,11 @@ test('literature checks hide the answer, retry locally on a wrong choice, and co
     const payload = JSON.parse(options.body);
     assert.equal(payload.text.format.name, 'literature_turn');
     assert.match(payload.instructions, /문장을 처음부터 끝까지/);
-    return modelOutput({reply: '첫 문단 해설과 정리', title: '창문 너머의 바다', complete: false, check});
+    return modelOutput({reply: '첫 문단 해설', summary: '창문 너머로 바다가 보여요.', title: '창문 너머의 바다', complete: false, check});
   });
   const publicCheck = {question: check.question, choices: check.choices};
   assert.deepEqual(first.body.readingCheck, publicCheck);
+  assert.match(first.body.answer, /\*\*정리\.\*\* 창문 너머로 바다가 보여요\.$/);
 
   const wrong = await studyChat(db, 'student', request(1, '1번'), () => assert.fail('Wrong choices reuse the stored hint.'));
   assert.equal(wrong.body.answer, check.hint);

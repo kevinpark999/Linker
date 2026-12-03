@@ -115,8 +115,8 @@ export async function uploadPDF(body, userId, fetcher = fetch) {
     let keep = false;
     try {
       const material = await readUploadedPDF(id, fetcher, false, undefined, true);
-      if (!material.sections) return ok(material);
-      const recognitionTicket = issueTicket({fileId: id, sectionCount: material.sections.length}, userId);
+      if (material.text) return ok(material);
+      const recognitionTicket = issueTicket({fileId: id, sectionCount: material.sections?.length}, userId);
       keep = true;
       return ok({...material, recognitionTicket});
     } finally {

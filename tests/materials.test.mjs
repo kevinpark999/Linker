@@ -116,6 +116,29 @@ test('a cropped history-themed reading question routes to Korean, excluding stud
   assert.deepEqual(await run(notes), {text: notes, subject: '사회'});
 });
 
+test('a self-contained informational passage is classified as Korean and a classroom activity stays science', async () => {
+  const paragraph = ('연구자들은 제도가 바뀌면 시장의 거래 방식도 달라진다고 보았다. ' +
+    '그 제도가 도입되는 과정에서는 여러 기관의 합의가 필요했다. ' +
+    '이 과정은 한 나라의 문제에만 그치지 않고 여러 나라의 정책에 영향을 주었다. ' +
+    '거래 비용이 낮아진다는 주장과 조정 비용이 높아진다는 주장이 나란히 제기되었다. ').repeat(3);
+  const run = text => readMaterial('data:image/png;base64,example',
+    mock(JSON.stringify({text, subject: '과학', sections: []})), {inspect: true});
+  assert.equal((await run(paragraph)).genre, '비문학');
+  assert.equal((await run('탐구 활동\n' + paragraph)).subject, '과학');
+});
+
+test('inspection can recover a subject without a transcript when the vision response is incomplete', async () => {
+  let invocation = 0;
+  const result = await readMaterial('data:image/png;base64,example', async (url, options) => {
+    invocation++;
+    if (invocation === 1) return Response.json({status: 'incomplete', output: []});
+    assert.equal(JSON.parse(options.body).max_output_tokens, 1536);
+    return mock('{"subject":"국어","genre":"문학","sections":[]}')(url, options);
+  }, {inspect: true});
+  assert.deepEqual(result, {subject: '국어', genre: '문학'});
+  assert.equal(invocation, 2);
+});
+
 test('Luna reduces attachment reasoning and retries unclear transcription at default effort', async t => {
   const previous = process.env.OPENAI_MODEL;
   process.env.OPENAI_MODEL = 'gpt-6-luna';
