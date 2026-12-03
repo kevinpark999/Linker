@@ -168,9 +168,10 @@ export async function askGPT(input, fetcher = fetch) {
 
 export async function askTutor(input, previous, fetcher) {
   const context = studyProblemContext(input.input, previous);
+  context.previousReply = input.input.at(-2)?.content;
   if (context.changed) previous = null;
   const {checked} = context;
-  if (checked) checked.expected = previousTarget(previous, input.input.at(-2)?.content);
+  if (checked) checked.expected = previousTarget(previous, context.previousReply);
   const revealAnswer = tutorAllowsSolution(input.input.at(-1).content, checked);
   const feedback = localStudyFeedback(context, previous, revealAnswer);
   if (feedback) return feedback;

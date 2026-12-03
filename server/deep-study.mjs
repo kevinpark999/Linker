@@ -1,5 +1,5 @@
 import { cubicTopics } from './study-math.mjs';
-import { checkedGuidance } from './study-guidance.mjs';
+import { askWhereStuck, checkedGuidance, studyHelpRequested } from './study-guidance.mjs';
 import { studyQuestionDetails } from './study-title.mjs';
 
 export const tutorInstructions = [
@@ -186,6 +186,7 @@ export function tutorRequest(input, previous, firstTurn, checked, revealAnswer) 
       'clarify에서는 plan을 null로, step과 hintLevel을 0으로 둔다. 계획이 처음 생기거나 문제 정정 또는 유효한 접근 변경이 있을 때 plan을 채운다. 이미 저장된 계획을 이어가는 경우 plan은 null로 보내고 저장된 단계 번호를 사용한다.',
       'diagnose의 step과 hintLevel은 0이다. guide의 step은 1부터 시작하는 현재 단계 번호다. hintLevel은 조건과 개념을 연결하는 힌트 1, 식이나 계산 일부 2, 현재 단계 계산 설명 3이다. 같은 단계에서 학생이 다시 막히면 직전 힌트보다 구체적으로 돕는다. complete는 마지막 단계 번호와 hintLevel 0을 쓴다.',
       '저장된 상태가 guide이고 학생이 진행한 풀이 없이 “그래도 모르겠어요”처럼 힌트를 더 요청하면 plan은 null로 두고 직전 step을 그대로 유지한다. hintLevel은 최대 3까지 한 단계 높인다. 2에서는 직전 힌트의 첫 대입이나 계산을 실제로 보여 준 뒤 학생이 이어서 할 부분 하나를 남긴다. 3에서는 현재 단계의 계산을 설명한다.',
+      '“그런가요? 잘 모르겠어요”처럼 학생이 이해하지 못했다고 하면 직전과 같은 설명을 표현만 바꿔 반복하지 않는다. 그 설명에서 빠진 연결 하나를 더 작은 예나 한 줄의 대입으로 보여 준다. 막힌 지점을 특정하기 어렵거나 이미 자세히 설명했다면, 방금 단계의 구체적인 두 지점 중 어디에서 막혔는지 질문 하나로 확인한다.',
       'reply는 800자 이내를 목표로 한다. 단계 번호, 단계명, 단계 목록과 풀이 방향 제목은 내부 계획에만 둔다. 학생에게는 제목 없이 설명을 바로 시작한다. 풀이 선택 이유나 다른 풀이가 질문에 도움이 되면 자연스러운 문장으로 설명한다. guide에서는 제안한 행동이 지금 목표에 맞는 수학적 근거를 한 문장 짚고, 질문은 필요할 때 한 개만 쓴다.',
       'hintLevel이 1이면 학생이 직접 할 행동 하나를 제시하고 그 행동의 계산 결과가 나오기 전에 답변을 끝낸다. 예를 들어 두 그래프 중 위쪽을 어떻게 판별하는지 묻는다면 교점 사이의 한 점에서 함수값을 비교해 보라고 안내한다. 대입 결과를 계산하거나 어느 그래프가 위인지 말하지 않는다.',
       '학생이 적분식을 아직 쓰지 않았다면, 이미 정한 구간과 “위 함수에서 아래 함수 빼기” 같은 틀을 주고 학생에게 식을 써 보라고 한다. 첫 힌트에서는 구체적인 함수까지 대입한 완성된 적분식을 보여 주거나 원시함수 계산을 요청하지 않는다. 기존 대화의 계획에 적분식 세우기와 계산이 한 단계로 묶여 있어도 같은 방식으로 안내한다.',
@@ -232,6 +233,7 @@ export function localStudyFeedback(context, previous, reveal) {
   const teachingQuestion = /(?:모르겠(?:어요|습니다)|힌트(?:를?\s*(?:주세요|줘))?|어떻게\s*[^.!?]{0,24}(?:나요|까요|죠|해요)|(?:뭘|무엇을|왜)\s*[^.!?]{0,30}(?:나요|까요|죠)|(?:개념|방법)(?:을|만)?\s*설명해\s*(?:주세요|줘))[.!?]?$/u.test(latest);
   const assessment = /맞(?:나요|는지|아요|죠|을까)|틀렸|틀린|오답|정답|제\s*답|인가요|인\s*것\s*같|나왔|검산|확인해/u.test(latest);
   const containsWork = /[\d=√±]|\\(?:frac|sqrt)|나와(?:요|서)|구했|얻었|답했/u.test(latest);
+  if (!containsWork && studyHelpRequested(latest)) return null;
   if (!assessment && (!followup || teachingQuestion && !containsWork)) return null;
   const state = previous && !changed ? {...previous} : initial;
   if (initial.revised) state.revised = initial.revised;
@@ -241,13 +243,15 @@ export function localStudyFeedback(context, previous, reveal) {
   return packTurn(hint, state);
 }
 
+const comparableReply = text => text.trim().replace(/[.!?。！？]+$/u, '').replace(/\s+/gu, ' ');
+
 export function tutorResponse(raw, previous, checked, revealAnswer = false, context) {
   const result = JSON.parse(raw, cleanTutorStrings);
   const {title} = result;
   let {status, step, hintLevel, reply, calculation} = result;
   let plan = status === 'clarify' ? null : result.plan ?? previous?.plan;
   let expected;
-  const verified = checked && checkedGuidance(checked, previous, calculation, revealAnswer);
+  const verified = checked && checkedGuidance(checked, previous, calculation, revealAnswer, context?.previousReply);
   if (verified) {
     ({reply, plan, status, step, hintLevel, expected} = verified);
   } else if (calculation?.kind === 'contradiction' || contradictionClaim.test(reply)) {
@@ -258,6 +262,12 @@ export function tutorResponse(raw, previous, checked, revealAnswer = false, cont
     reply = '어느 조건을 확인하고 싶은지 알려 주세요. 원문을 정정하는 경우에는 바뀐 조건을 포함한 문제 전체를 보내 주세요.';
   } else if (!revealAnswer && (finalAnswerLabel.test(reply) || /^(?:아니[요오]|틀렸|오답)/u.test(reply.trim()))) {
     reply = retryHint;
+  }
+  if (!checked && context?.previousReply && !context.changed && studyHelpRequested(context.latest) &&
+      comparableReply(studentReply(reply, plan)) === comparableReply(context.previousReply)) {
+    const question = '방금 풀이에서 식을 세우는 이유와 식을 세운 뒤 계산하는 방법 중 어느 쪽에서 막혔나요?';
+    reply = context.previousReply === question ? askWhereStuck : question;
+    if (previous) ({status, plan, step, hintLevel} = previous);
   }
   const state = {status, plan, step, hintLevel};
   if (context) state.problemSource = context.source === plan?.problem ? true : context.source;

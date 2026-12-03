@@ -204,7 +204,7 @@ test('photo questions retain the selected steps across replies, history, and req
   assert.deepEqual(readTutorAnswer(turns[0].answer).state.plan, plan);
   assert.equal(turns[0].title, guide.title);
 
-  const moreHelp = '그래도 모르겠어요.';
+  const moreHelp = '그런가요? 잘 모르겠어요.';
   const second = await studyChat(db, 'student', request(1, moreHelp),
     model({...guide, plan: null, hintLevel: 2, reply: '포물선에 x=1을 대입하면 x²=1이에요. 직선에도 x=1을 대입해 보세요.', title: ''}, payload => {
       assert.equal(payload.input[1].content, first.body.answer);
@@ -245,6 +245,22 @@ test('photo questions retain the selected steps across replies, history, and req
   assert.deepEqual(firstRetry, first);
   const retry = await studyChat(db, 'student', request(1, moreHelp), () => assert.fail('retry must reuse the stored answer'));
   assert.deepEqual(retry, second);
+});
+
+test('a repeated model explanation becomes a focused question about the current step', async () => {
+  const opening = '[사고 모드 시작]\n' + JSON.stringify({context: plan.problem, response: '어디서 막혔는지 모르겠어요'});
+  const messages = [{role: 'user', content: opening}];
+  const first = await askTutor(chatInput({mode: 'think', messages}), null, () => modelOutput({...guide, calculation: null}));
+  const {answer, state} = readTutorAnswer(first.stored);
+  messages.push({role: 'assistant', content: answer}, {role: 'user', content: '맞나요? 잘 모르겠어요.'});
+  const repeat = await askTutor(chatInput({mode: 'think', messages}), state, async (_, {body}) => {
+    assert.match(JSON.parse(body).instructions, /같은 설명을.*반복/);
+    return modelOutput({...guide, plan: null, reply: answer + ' ', calculation: null});
+  });
+  const retry = readTutorAnswer(repeat.stored);
+  assert.notEqual(retry.answer, answer);
+  assert.match(retry.answer, /어느 쪽에서 막혔나요\?/u);
+  assert.equal(retry.state.step, state.step);
 });
 
 const cubicProblem = String.raw`22. 최고차항의 계수가 \(\frac{1}{2}\)인 삼차함수 \(f(x)\)와 실수 \(t\)에 대하여 방정식 \(f'(x)=0\)이 닫힌구간 \([t,t+2]\)에서 갖는 실근의 개수를 \(g(t)\)라 할 때, 함수 \(g(t)\)는 다음 조건을 만족시킨다.
@@ -537,12 +553,29 @@ test('unverified submissions never publish or save a model answer in feedback', 
 test('repeated hints stay on the current problem and advance in detail', async () => {
   const send = conversation('x²-x-6=0');
   const first = await send('처음부터 모르겠어요', 'start');
-  const next = await send('모르겠어요');
+  const next = await send('그런가요? 잘 모르겠어요');
   const third = await send('그래도 모르겠어요', 'complete', '-2,3');
   assert.deepEqual([first, next, third].map(t => t.state.hintLevel), [1, 2, 3]);
+  assert.ok(next.answer.includes(String.raw`x^{2}-x-6-\left(0\right)=0`));
   assert.equal(third.state.step, first.state.step);
   assert.equal(new Set([first, next, third].map(t => t.answer)).size, 3);
+  const stuck = await send('아직도 잘 모르겠어요');
+  assert.match(stuck.answer, /판별식.*어느 쪽에서 막혔나요\?/u);
+  assert.notEqual(stuck.answer, third.answer);
+  assert.equal(stuck.state.step, first.state.step);
   assert.match((await send('25')).answer, /맞아요.*근의 공식/u);
+});
+
+test('integral follow-ups show the antiderivative and then substitute the current bound', async () => {
+  const send = conversation('∫_{-1}^{2}(3x²+2x+1)dx');
+  await send('처음부터 모르겠어요', 'start');
+  const firstHint = await send('그런가요? 잘 모르겠어요');
+  assert.ok(firstHint.answer.includes('F(x)=x^{3}+x^{2}+x'));
+  const nextHint = await send('아직 잘 모르겠어요');
+  assert.ok(nextHint.answer.includes(String.raw`F(2)=\left(2\right)^{3}+\left(2\right)^{2}+\left(2\right)`));
+  assert.equal(nextHint.state.step, firstHint.state.step);
+  assert.equal(nextHint.state.expected, 'upper');
+  assert.match((await send('14')).answer, /맞아요.*하한/u);
 });
 
 test('radical submissions are substituted exactly in both original sides', async () => {
