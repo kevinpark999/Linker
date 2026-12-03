@@ -57,13 +57,13 @@ export function verifySubmittedValues(problem, question, {target, values}) {
       if (typeof literal !== 'string' || !literal.trim() || literal.length > 80 || !hasLiteral(question, literal.trim())) return null;
       const candidates = readCandidates(literal);
       if (!candidates) return null;
-      results.push(...candidates.map(check));
+      results.push({literal, matches: candidates.map(check)});
     }
   } catch (error) {
     if (error instanceof RangeError) return null;
     throw error;
   }
-  if (results.every(Boolean)) return '제시한 값은 해당 조건을 만족해요.';
-  if (results.some(Boolean)) return '제시한 값 중 일부는 해당 조건을 만족하지 않아요.';
-  return '제시한 값은 해당 조건을 만족하지 않아요.';
+  const matches = results.flatMap(result => result.matches);
+  const outcome = matches.every(Boolean) ? 'correct' : matches.some(Boolean) ? 'partial' : 'incorrect';
+  return {target, outcome, results};
 }

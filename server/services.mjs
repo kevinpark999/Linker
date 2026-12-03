@@ -1,4 +1,4 @@
-import { continueTutor, solutionApprovalRequest, tutorInstructions, tutorReplyReviewRequest, tutorRequest, tutorResponse } from './deep-study.mjs';
+import { checkedTutorRequest, checkedTutorTurn, continueTutor, solutionApprovalRequest, tutorInstructions, tutorMeaningRequest, tutorReplyReviewRequest, tutorRequest, tutorResponse } from './deep-study.mjs';
 import { studyProblemContext } from './study-math.mjs';
 import { uploadedStudyMaterial } from './study-subjects.mjs';
 import { nonfictionStudyInstructions } from './nonfiction-study.mjs';
@@ -180,6 +180,8 @@ export async function askGPT(input, fetcher = fetch) {
 }
 
 export async function askTutor(input, previous, fetcher) {
+  const deadline = Date.now() + 55000;
+  const remaining = (limit, reserve = 0) => Math.max(1, Math.min(limit, deadline - Date.now() - reserve));
   const context = studyProblemContext(input.input, previous);
   const firstTurn = input.input.length === 1;
   // The original photo stays in saved history. Once corrected it must not
@@ -188,19 +190,43 @@ export async function askTutor(input, previous, fetcher) {
     {role: 'user', content: '현재 문제 원문\n' + context.source}, ...input.input.slice(2).slice(-2 * previous.revised - 1)
   ]};
   const request = tutorRequest(input, previous, firstTurn);
-  const {answer} = await askGPTResponse(request, fetcher, 45000);
-  const draft = JSON.parse(answer);
+  // Resolve the reference before showing the model any candidate answer or arithmetic verdict.
+  const meaning = input.input.at(-2)?.role === 'assistant'
+    ? await askGPTResponse(tutorMeaningRequest(input, context.latest), fetcher, remaining(8000))
+      .then(({answer}) => JSON.parse(answer)).catch(() => null)
+    : null;
+  let draft;
+  if (meaning?.ambiguous === true && typeof meaning.text === 'string' && meaning.text.trim()) {
+    draft = {status: 'disambiguate', reply: meaning.text, title: ''};
+  } else {
+    if (meaning?.ambiguous === false && typeof meaning.text === 'string') {
+      const position = previous ? -2 : -1;
+      request.input = [...request.input.slice(0, position),
+        {role: 'assistant', content: '[현재 학생 발화의 맥락 해석]\n' + meaning.text}, ...request.input.slice(position)];
+    }
+    const {answer} = await askGPTResponse(request, fetcher, remaining(45000, 5000));
+    draft = JSON.parse(answer);
+  }
   let solutionApproved = false;
   if (draft.status === 'complete' && draft.calculation?.kind === 'solution') {
-    const approval = await askGPTResponse(solutionApprovalRequest(input, context.latest), fetcher, 10000);
+    const approval = await askGPTResponse(solutionApprovalRequest(input, context.latest), fetcher, remaining(10000));
     solutionApproved = JSON.parse(approval.answer).allowed === true;
   }
-  const turn = tutorResponse(answer, previous, context, solutionApproved) ?? continueTutor(previous, context);
+  let turn = tutorResponse(JSON.stringify(draft), previous, context, solutionApproved) ?? continueTutor(previous, context);
+  if (turn.check) {
+    const followupRequest = checkedTutorRequest(input, turn.check);
+    if (configuredGPTModel() === 'gpt-6-luna') followupRequest.reasoning = {effort: 'low'};
+    const followup = await askGPTResponse(followupRequest, fetcher, remaining(20000, 5000))
+      .then(({answer}) => JSON.parse(answer)).catch(() => null);
+    turn = checkedTutorTurn(turn.check, followup);
+  }
   if (!turn.review) return turn;
   const {review, ...checkedTurn} = turn;
   const reviewRequest = tutorReplyReviewRequest(input, context, review);
-  if (configuredGPTModel() === 'gpt-6-luna') reviewRequest.reasoning = {effort: 'none'};
-  const allowed = await askGPTResponse(reviewRequest, fetcher, 10000)
-    .then(({answer}) => JSON.parse(answer).allowed === true).catch(() => false);
-  return allowed ? checkedTurn : review.fallback();
+  if (configuredGPTModel() === 'gpt-6-luna') reviewRequest.reasoning = {effort: 'low'};
+  const decision = await askGPTResponse(reviewRequest, fetcher, remaining(12000))
+    .then(({answer}) => JSON.parse(answer)).catch(() => null);
+  if (decision?.misread === true) return review.unclearTarget();
+  if (review.verification && decision?.misread !== false) return review.unavailable();
+  return decision?.allowed === true ? checkedTurn : review.fallback();
 }
