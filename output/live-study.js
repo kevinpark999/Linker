@@ -56,7 +56,7 @@
     const initialPlaceholder = input.placeholder;
     const attachmentURLs = new Set();
     const uploads = new Set();
-    let id, problem, reading, pending, retry, materialRequest, batch, checkButtons = [];
+    let id, problem, reading, pending, retry, materialRequest, batch, cancelDraft, checkButtons = [];
     let turns = 0, revision = 0, enabled = false, preparing = false, writing = false;
 
     transcript.hidden = choices.hidden = readingChoices.hidden = batchChoices.hidden = true;
@@ -188,7 +188,7 @@
     function batchItemLabel(item) {
       return item.section ? item.file.name + ' · ' + item.section.label : item.file.name;
     }
-    function showBatchChoices() {
+    function showBatchChoices(scroll = true) {
       if (!batch) return;
       batchChoices.replaceChildren(element('p', 'reading-question', '어떤 자료를 해설할까요?'));
       batch.items.forEach((item, index) => {
@@ -208,7 +208,7 @@
       batchChoices.append(all);
       batchChoices.hidden = !batch.items.some(item => !batch.done.has(item));
       empty.hidden = !batchChoices.hidden || !transcript.hidden;
-      scrollToLatest();
+      if (scroll) scrollToLatest();
     }
     function stageBatch(items) {
       if (pending || preparing) return false;
@@ -314,6 +314,7 @@
     function open(thread) {
       revision++;
       pending = null;
+      cancelDraft?.();
       materialRequest?.abort();
       materialRequest = null;
       clearProblem();
@@ -522,15 +523,74 @@
       let error;
       let completed;
       let draft;
-      const showDelta = delta => {
-        if (pending !== attempt) return;
+      let draftText;
+      let followedTop;
+      let follow = true;
+      const followAnswer = () => {
+        if (!follow) return;
+        const top = reader.scrollTop;
+        if (followedTop !== undefined && Math.abs(top - followedTop) > 2) {
+          follow = false;
+          return;
+        }
+        const readerTop = reader.getBoundingClientRect().top + reader.clientTop;
+        const answerStart = draft.getBoundingClientRect().top - readerTop;
+        const latest = reader.scrollHeight - reader.clientHeight;
+        const target = Math.min(latest, top + Math.max(0, answerStart - 8));
+        if (target > top) reader.scrollTop = target;
+        followedTop = reader.scrollTop;
+      };
+      const animate = () => !document.hidden && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      const buffer = [];
+      let frame, lastFrame, credit = 0, finishRate, finish;
+      const append = text => {
         if (!draft) {
           draft = message('assistant', '');
           draft.setAttribute('aria-hidden', 'true');
+          draftText = document.createTextNode('');
+          draft.append(draftText);
         }
-        draft.textContent += delta;
-        scrollToLatest();
+        draftText.appendData(text);
+        if (!document.hidden) followAnswer();
       };
+      const stop = () => {
+        if (frame !== undefined) cancelAnimationFrame(frame);
+        frame = undefined;
+        document.removeEventListener('visibilitychange', flushWhenHidden);
+        if (cancelDraft === stop) cancelDraft = null;
+        finish?.();
+      };
+      function flushWhenHidden() {
+        if (!document.hidden) return;
+        if (frame !== undefined) cancelAnimationFrame(frame);
+        frame = lastFrame = undefined;
+        if (buffer.length && pending === attempt) append(buffer.splice(0).join(''));
+        finish?.();
+      }
+      const tick = now => {
+        frame = undefined;
+        if (pending !== attempt) { stop(); return; }
+        const rate = finishRate ?? Math.max(55, Math.min(480, buffer.length * 3));
+        credit += rate * Math.min(40, lastFrame === undefined ? 16 : now - lastFrame) / 1000;
+        lastFrame = now;
+        const count = Math.min(buffer.length, Math.floor(credit));
+        credit -= count;
+        if (count) append(buffer.splice(0, count).join(''));
+        if (buffer.length) frame = requestAnimationFrame(tick);
+        else {
+          lastFrame = undefined;
+          credit = 0;
+          finish?.();
+        }
+      };
+      const showDelta = delta => {
+        if (pending !== attempt || !delta) return;
+        if (!animate() && frame === undefined) { append(delta); return; }
+        buffer.push(...Array.from(delta));
+        frame ??= requestAnimationFrame(tick);
+      };
+      cancelDraft = stop;
+      document.addEventListener('visibilitychange', flushWhenHidden);
       try {
         const turn = await post('/api/chat', attempt, {onDelta: showDelta});
         onSaved(attempt.id, pending === attempt);
@@ -548,17 +608,16 @@
           uploads.delete(problem);
         }
         problem = null;
-        if (!draft && !document.hidden && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-          const characters = Array.from(turn.answer);
-          const batchSize = Math.max(2, Math.ceil(characters.length / 36));
-          for (let index = 0; index < characters.length && pending === attempt; index += batchSize) {
-            showDelta(characters.slice(index, index + batchSize).join(''));
-            await new Promise(resolve => setTimeout(resolve, 22));
-          }
+        if (!draft && !buffer.length && animate()) showDelta(turn.answer);
+        if (buffer.length) {
+          finishRate = Math.max(90, Math.min(820, buffer.length / 1.25));
+          if (animate()) await new Promise(resolve => { finish = resolve; });
+          else append(buffer.splice(0).join(''));
         }
         if (pending !== attempt) return;
+        if (!draft && !document.hidden) append('');
         assistantTurn(turn, true, draft);
-        scrollToLatest();
+        if (draft && !document.hidden) followAnswer();
       } catch (failure) {
         if (pending !== attempt) return;
         error = failure.message;
@@ -569,6 +628,7 @@
         retryAnswer.hidden = !problem;
         if (writing || !wasReadingChoice) input.value ||= problem?.request?.response || response;
       } finally {
+        stop();
         if (pending === attempt) { pending = null; update(error); }
       }
       if (completed && batch?.current === completed) {
@@ -581,7 +641,7 @@
         batch.current = null;
         const next = batch.items.find(item => !batch.done.has(item));
         if (batch.all && next) startBatchItem(next);
-        else showBatchChoices();
+        else showBatchChoices(false);
       }
     }
     function showMathEntry(label, draft = '') {

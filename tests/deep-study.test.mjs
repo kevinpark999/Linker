@@ -92,7 +92,8 @@ test('literature checks hide the answer, retry locally on a wrong choice, and co
   const first = await studyChat(db, 'student', request(0, opening), async (_, options) => {
     const payload = JSON.parse(options.body);
     assert.equal(payload.text.format.name, 'literature_turn');
-    assert.match(payload.instructions, /문장을 처음부터 끝까지/);
+    assert.match(payload.instructions, /현대소설·고전소설·수필에서 번호 하나는.*원문 대목 전체/);
+    assert.match(payload.instructions, /원문 순서와 줄바꿈을 보존하고 중간 문장도 모두/);
     return modelOutput({reply: '첫 문단 해설', summary: '창문 너머로 바다가 보여요.', title: '창문 너머의 바다', complete: false, check});
   });
   const publicCheck = {question: check.question, choices: check.choices};

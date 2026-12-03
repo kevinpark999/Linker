@@ -54,7 +54,8 @@ function setupAttachmentChat(post = () => assert.fail('Nothing should be submitt
     addEventListener(event, handler) { this.handlers[event] = handler; }
   }
   const nodes = [];
-  const document = {hidden: true, createElement() { const node = new Element(); nodes.push(node); return node; }};
+  const document = {hidden: true, addEventListener() {}, removeEventListener() {},
+    createElement() { const node = new Element(); nodes.push(node); return node; }};
   const view = {querySelector: () => new Element()};
   let material;
   const window = {
