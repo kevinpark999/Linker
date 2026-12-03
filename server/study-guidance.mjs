@@ -4,7 +4,8 @@ import { checkedCubicPlan, checkedCubicReply, submittedCubicNumber } from './stu
 
 const stepForCubic = {start: 1, distance: 2, 'equal-values': 2, integral: 3, candidate: 4, complete: 5};
 
-export const studyHelpRequested = text => /(?:^|[.!?。！？,\n])\s*(?:(?:그래도|아직도?|다시|계속|조금|좀|정말|잘)\s*)*(?:모르겠|힌트|어렵|이해(?:가|는)?\s*(?:잘\s*)?안)/u.test(text);
+export const studyHelpRequested = text => /(?:^|[.!?。！？,\n])\s*(?:(?:어|음|아)[,.]?\s*)?(?:(?:그래도|아직도?|다시|계속|조금|좀|정말|잘)\s*)*(?:모르겠|힌트|어렵|헷갈|이해(?:가|는)?\s*(?:잘\s*)?안)/u.test(text) ||
+  /(?:^|[.!?。！？,\n])\s*왜\s*(?:또\s*)?(?:똑같은|같은)\s*(?:말|설명|답변?)(?:만|을|를)?\s*(?:또\s*)?(?:하|해|반복)/u.test(text);
 
 // Old records have the tutor's visible question, but no explicit answer target.
 export function previousTarget(state, answer = '') {
@@ -68,10 +69,17 @@ function moreHelp(problem, level) {
     const substituted = texPolynomial(problem.primitive, '\\left(' + point + '\\right)');
     return '원시함수의 모든 항에 끝값을 넣으면 \\(F(' + point + ')=' + substituted + '\\)예요. 각 항을 계산한 뒤 더해 보세요.';
   }
+  const {width} = problem;
   const hints = {
     distance: ['구간의 양 끝에 두 근을 하나씩 놓아 보세요.', '두 근 사이가 구간보다 짧다고 놓고 구간을 옆으로 조금 옮겨, 양쪽에서 각각 실근이 몇 개인지 세어 보세요.'],
-    root: ['닫힌구간의 왼쪽 끝이 작은 근보다 오른쪽에 있으면 어떤 근이 빠지는지 생각해 보세요.', '두 근 사이의 거리와 구간의 길이가 같아요. 두 근을 모두 포함하려면 왼쪽 끝이 어느 근과 겹쳐야 할까요?'],
-    'root-candidate': ['두 함숫값의 차를 도함수의 정적분으로 써 보세요.', '도함수의 두 인수를 전개해 항별로 적분한 뒤 양 끝값의 차를 0으로 놓아 보세요.'],
+    root: [
+      '예를 들어 두 근이 \\(3\\)과 \\(' + (3 + width) + '\\)라면 \\([3,' + (3 + width) + ']\\)에는 둘 다 들어가요. 구간을 오른쪽으로 1만큼 밀면 작은 근 3이 빠져요. 실제 문제에서 구간의 왼쪽 끝은 어느 근이어야 할까요?',
+      '왼쪽 끝을 작은 근 \\(\\alpha\\)보다 왼쪽에 두면 오른쪽 끝이 큰 근 \\(\\alpha+' + width + '\\)에 못 미쳐요. 반대로 오른쪽에 두면 작은 근이 빠져요. 그러면 왼쪽 끝을 어디에 둬야 할까요?'
+    ],
+    'root-candidate': [
+      '인수분해한 식에서 \\(u=x-\\alpha\\)라고 놓으면 두 인수의 곱은 \\(u(u-' + width + ')=u^2-' + width + 'u\\)예요. 앞에 곱해진 상수는 적분 밖에 두고, 두 항을 적분한 뒤 \\(u=x-\\alpha\\)를 다시 넣어 볼까요?',
+      '두 인수를 곱한 식의 원시함수에 적분의 위끝과 아래끝을 각각 넣어 보세요. 위끝에서의 값에서 아래끝에서의 값을 뺀 식이 0이라는 조건으로 작은 근의 후보를 찾을 수 있어요.'
+    ],
     'root-check': ['후보 하나를 골라 마지막 조건에 나오는 함숫값을 구해 보세요.', '그 함숫값을 구간의 왼쪽 끝으로 놓고, 도함수의 두 근 중 구간 안에 들어오는 근을 하나씩 확인해 보세요.'],
     final: ['이미 확인한 함숫값을 출발점으로 잡아 보세요.', '그 지점부터 문제에서 묻는 지점까지 도함수를 적분한 뒤 출발점의 함숫값에 더해 보세요.']
   };
@@ -97,6 +105,13 @@ function helpCheckpoint({type, expected}) {
 
 export const askWhereStuck = '마지막으로 이해한 식이나 문장을 한 줄만 짚어 줄래요? 거기서 바로 다음 한 줄을 같이 볼게요.';
 
+function answersIntervalStart(problem, previous) {
+  if (previous?.status !== 'guide' || previous.step !== 2 ||
+      (problem.expected != null && problem.expected !== 'root')) return false;
+  const reply = problem.latest.normalize('NFKC').replace(/\\[()[\]]|[\s`]/gu, '');
+  return /^(?:(?:네|아),?)?(?:(?:시작점|왼쪽끝)[은는이가=]?|t=)?(?:\\?alpha|α|알파|작은(?:실)?근)(?:이?(?:요|죠|예요|에요|인가요|맞나요|맞죠|같아요))?[.!?。！？]*$/iu.test(reply);
+}
+
 export function checkedGuidance(problem, previous, calculation, reveal, previousReply) {
   const cubic = problem.type === 'cubic-conditions';
   const part = intermediate(problem);
@@ -106,14 +121,17 @@ export function checkedGuidance(problem, previous, calculation, reveal, previous
   const repeat = previous?.status === 'guide' && studyHelpRequested(problem.latest);
   const unclearAttempt = !submitted && !partValues && !partRequested && !repeat &&
     /맞(?:나요|는지)|제\s*답|(?:[=√]|답은|적분값이).*(?:인가요|같아요|맞죠|입니다)[.!?]?$|^-?\d[\d/.,\s]*[?!]?$/u.test(problem.latest);
-  if (!reveal && (submitted || partValues || partRequested || repeat || unclearAttempt || calculation?.kind === 'complete')) {
+  const intervalStartConfirmed = cubic && !reveal && !submitted && answersIntervalStart(problem, previous);
+  if (intervalStartConfirmed) {
+    calculation = {kind: 'integral', root: null, value: null};
+  } else if (!reveal && (submitted || partValues || partRequested || repeat || unclearAttempt || calculation?.kind === 'complete')) {
     calculation = {kind: 'candidate', root: null, value: null};
   }
   if (!calculation) return null;
   const {kind} = calculation;
   let turn;
   if (cubic) {
-    const reply = checkedCubicReply(problem, calculation);
+    const reply = checkedCubicReply(problem, calculation, intervalStartConfirmed);
     if (!reply) return null;
     turn = {reply, plan: checkedCubicPlan(problem), step: stepForCubic[kind],
       hintLevel: kind === 'complete' ? 0 : 1, status: kind === 'complete' ? 'complete' : 'guide'};
@@ -122,6 +140,7 @@ export function checkedGuidance(problem, previous, calculation, reveal, previous
     if (!turn) return null;
   }
   if (kind === 'complete') return turn;
+  if (intervalStartConfirmed) return {...turn, expected: 'root-candidate'};
   if (unclearAttempt) return {...turn, expected: problem.expected ?? null,
     reply: '제출한 값을 정확히 확인할 수 있도록 구한 양의 이름과 식을 함께 적어 주세요.'};
   if (partValues?.length === 1 || partRequested) {

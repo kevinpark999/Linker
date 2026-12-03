@@ -566,6 +566,43 @@ test('repeated hints stay on the current problem and advance in detail', async (
   assert.match((await send('25')).answer, /맞아요.*근의 공식/u);
 });
 
+test('the cubic conversation accepts alpha as the interval start and moves on', async () => {
+  const send = conversation(cubicProblem);
+  await send('처음부터 모르겠어요', 'start');
+  const distance = await send('두 실근 사이에 거리가 2보다 긴가요?', 'distance', '2');
+  const firstHint = await send('어 헷갈리네요', 'equal-values');
+  const secondHint = await send('그런가요? 잘모르겠어요', 'equal-values');
+  const checkpoint = await send('잘모르겠는데?', 'equal-values');
+  assert.deepEqual([firstHint, secondHint, checkpoint].map(turn => turn.state.hintLevel), [2, 3, 3]);
+  assert.ok([firstHint, secondHint, checkpoint].every(turn => turn.state.step === distance.state.step));
+  assert.equal(new Set([distance, firstHint, secondHint, checkpoint].map(turn => turn.answer)).size, 4);
+  assert.doesNotMatch(firstHint.answer, /양쪽 극한이 1과 2/u);
+
+  // Simulate the model choosing the same explanation as in the reported conversation.
+  const accepted = await send('알파?', 'equal-values');
+  assert.match(accepted.answer, /^맞아요\. 왼쪽 끝은 작은 근/u);
+  assert.match(accepted.answer, /\\int_\{1\}\^\{4\} f\\prime\(x\)\\,dx=0/u);
+  assert.doesNotMatch(accepted.answer, /양쪽 극한|f\(5\)=9/u);
+  assert.equal(accepted.state.step, 3);
+  assert.equal(accepted.state.expected, 'root-candidate');
+
+  const expanded = await send('왜똑같은말해', 'equal-values');
+  assert.match(expanded.answer, /u\^2-2u/u);
+  assert.equal(expanded.state.step, accepted.state.step);
+  assert.doesNotMatch(expanded.answer, /양쪽 극한|f\(5\)=9/u);
+  assert.match((await send('알파=1인가요?')).answer, /맞아요.*후보예요/u);
+});
+
+test('a symbolic answer also advances after an older equality explanation', async () => {
+  const send = conversation(cubicProblem);
+  await send('처음부터 모르겠어요', 'start');
+  const equality = await send('왜 두 함숫값이 같은가요?', 'equal-values');
+  assert.equal(equality.state.expected, null);
+  const accepted = await send(String.raw`\(\alpha\) 맞나요?`, null);
+  assert.equal(accepted.state.expected, 'root-candidate');
+  assert.match(accepted.answer, /^맞아요/u);
+});
+
 test('integral follow-ups show the antiderivative and then substitute the current bound', async () => {
   const send = conversation('∫_{-1}^{2}(3x²+2x+1)dx');
   await send('처음부터 모르겠어요', 'start');

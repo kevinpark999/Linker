@@ -191,7 +191,7 @@ export function checkedCubicPlan({source}) {
   };
 }
 
-export function checkedCubicReply(problem, calculation) {
+export function checkedCubicReply(problem, calculation, intervalStartConfirmed) {
   const {kind, root, value} = calculation ?? {};
   if (!cubicTopics.includes(kind)) return null;
   const {start, end, single, target, width, numerator, denominator, candidates, solution} = problem;
@@ -239,6 +239,8 @@ export function checkedCubicReply(problem, calculation) {
     ' 이하예요. 간격이 더 짧으면 큰 근이 구간으로 들어오는 순간 양쪽 극한이 1과 2가 되어 (가)에 어긋나요. 따라서 간격은 정확히 ' + width + '예요.';
   const equality = '작은 근을 \\(\\alpha\\)라 하면 두 근을 함께 포함하는 시작점은 \\(\\alpha\\) 하나예요. ' +
     '\\(g(f(' + start + '))=g(f(' + end + '))=2\\)이므로 \\(f(' + start + ')=f(' + end + ')=\\alpha\\)입니다.';
+  const confirmedEquality = '왼쪽 끝은 작은 근 \\(\\alpha\\)예요. 두 시작점 \\(f(' + start + ')\\)과 \\(f(' + end +
+    ')\\)이 같으니 \\(f(' + end + ')-f(' + start + ')=0\\)이에요.';
   const integral = '\\(f\\prime(x)=' + coefficient + '(x-\\alpha)(x-\\alpha-' + width + ')\\)이고, 두 함숫값이 같으므로 ' +
     '\\(\\int_{' + start + '}^{' + end + '} f\\prime(x)\\,dx=0\\)입니다.';
   const candidate = '두 끝에서 원시함수 값을 빼면 \\(' + integralValue + '\\)입니다. 이 값이 0이므로 \\(\\alpha=' + roots + '\\)입니다. ' + countChecks +
@@ -248,9 +250,9 @@ export function checkedCubicReply(problem, calculation) {
     '\\)에서 \\(' + start + '\\)부터 \\(' + target + '\\)까지 도함수를 적분해 더하면 \\(f(' + target + ')=' + mathNumber(solution.value) + '\\)입니다.';
   const replies = {
     start: '먼저 \\(g(f(' + start + '))=2\\)가 뜻하는 바를 보세요. 길이 ' + width + '인 닫힌구간에 도함수의 두 실근이 모두 들어가요. 구간을 움직일 때 좌우 극한을 비교하면 두 실근 사이의 거리는 얼마일까요?',
-    distance: distance + ' 두 근을 모두 담는 길이 ' + width + '인 구간의 시작점은 어디일까요?',
+    distance: distance + ' 작은 근을 \\(\\alpha\\)라고 하면 두 근을 모두 담는 길이 ' + width + '인 구간의 시작점은 어디일까요?',
     'equal-values': '이 관계는 길이가 같은 닫힌구간에 두 실근을 넣는 조건에서 따라와요. ' + distance + ' ' + equality,
-    integral: '맞아요. ' + equality + ' ' + integral + ' 적분식을 전개해서 작은 근이 될 수 있는 값을 찾아보세요.',
+    integral: '맞아요. ' + (intervalStartConfirmed ? confirmedEquality : equality) + ' ' + integral + ' 적분식을 전개해서 작은 근이 될 수 있는 값을 찾아보세요.',
     candidate: '적분값이 0이 되는 후보를 구했다면 각 후보로 \\(f(' + single + ')\\)를 계산해 보세요. 그 값에서 시작하는 닫힌구간에 실근이 하나만 들어가는 후보는 어느 쪽인가요?',
     complete: [distance, equality + ' ' + integral, candidate, final].join('\n\n')
   };
