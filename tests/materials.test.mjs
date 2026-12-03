@@ -39,6 +39,13 @@ test('a passage cut after a complete sentence still requires the continuation fo
   assert.equal(supplied.missing, '');
 });
 
+test('a readable prose passage without crop evidence is ready for passage explanation', async () => {
+  const text = '청년은 어두워지기 전에 마을에 돌아왔다. 그는 마당에 두고 온 등불을 다시 켜고 대문을 바라보았다. ' +
+    '한참 뒤 담장 밖에서 낯선 발소리가 들려오자 청년은 대문 쪽으로 천천히 걸어갔다.';
+  assert.deepEqual(await checkOpeningMaterial(text, {intent: 'passage', response: '지문 해설'},
+    () => assert.fail('Narrative suspense is not evidence of cropping')), {missing: ''});
+});
+
 test('PDF uploads require a PDF signature and use a file input', async () => {
   const prefix = 'data:application/pdf;base64,';
   const pdf = prefix + Buffer.from('%PDF-1.7\n%%EOF').toString('base64');
