@@ -198,7 +198,17 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
       const response = await askGPT({...input, text: {format: literatureResponseFormat}}, fetcher);
       turn = parseLiteratureResponse(response);
       if (!turn) return {status: 422, body: {error: '문학 해설을 표시하지 못했어요. 다시 보내 주세요.'}};
-      if (choice) turn.reply = `맞아요. ${previousCheck.feedback}\n\n${turn.reply}`;
+      if (choice) {
+        const next = turn.reply.trim().replace(/^(?:\*\*)?(?:맞아요|정답이에요|정답입니다|잘 골랐어요)[.!](?:\*\*)?[^\n]*(?:\n[ \t]*)*/u, '');
+        turn.reply = `맞아요. ${previousCheck.feedback}\n\n${next || turn.reply}`;
+        if (turn.check?.correct === previousCheck.correct) {
+          const index = turn.check.correct - 1;
+          const nextIndex = turn.check.correct % turn.check.choices.length;
+          const options = turn.check.choices;
+          [options[index], options[nextIndex]] = [options[nextIndex], options[index]];
+          turn.check.correct = nextIndex + 1;
+        }
+      }
     }
     answer = storeLiteratureTurn(turn);
     title = Array.from(turn.title.trim()).slice(0, 28).join('');
