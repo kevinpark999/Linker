@@ -177,7 +177,7 @@
         if (!text || text.length > 3000) throw new Error('내용이 있는 3000자 이하의 텍스트 파일을 선택해 주세요.');
         return {file, sample: text.slice(0, 300), classify: options => post('/api/material', {text, headerOnly: true}, options),
           read: async (options, section, focus, opening) => opening || section
-            ? post('/api/material', {text, section}, options) : {text}};
+            ? post('/api/material', {text, section, classify: Boolean(section)}, options) : {text}};
       }
       if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
         if (file.size > pdfLimit) throw new Error('PDF는 10MB 이하로 선택해 주세요.');
@@ -202,7 +202,8 @@
           },
           async read(options, section, focus, inspect) {
             const {recognitionTicket: ticket, pdf} = await prepare(options);
-            return post('/api/material', ticket ? {action: 'read-pdf', ticket, section, focus, inspect} : {pdf, section, focus, inspect}, options);
+            const request = {section, focus, inspect, classify: Boolean(section)};
+            return post('/api/material', ticket ? {action: 'read-pdf', ticket, ...request} : {pdf, ...request}, options);
           },
           release() {
             const current = prepared;
@@ -218,7 +219,8 @@
       return {
         file, image: true,
         classify: async options => post('/api/material', {image: await imageHeader(file).catch(fullImage), headerOnly: true}, options),
-        read: async (options, section, focus, inspect) => post('/api/material', {image: await fullImage(), section, focus, inspect}, options)
+        read: async (options, section, focus, inspect) => post('/api/material',
+          {image: await fullImage(), section, focus, inspect, classify: Boolean(section)}, options)
       };
     }
     async function select(selected) {
@@ -280,6 +282,7 @@
     sync();
     return {
       hasAttachment: () => Boolean(attachment),
+      openFiles() { if (enabled && !locked && !loading) files.click(); },
       enable(value) { enabled = value; sync(); },
       lock(value) { locked = value; sync(); },
       reset() { revision++; loading = false; locked = false; stopCamera(); clear(); busy(false); sync(); },

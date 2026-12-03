@@ -45,6 +45,14 @@
     const choices = element('div', 'reading-choices math-start-choices');
     const readingChoices = element('div', 'reading-choices');
     const batchChoices = element('div', 'reading-choices batch-choices');
+    const missingChoices = element('div', 'reading-choices question-entrance');
+    const missingNote = element('p', 'reading-question');
+    const continueWithMaterial = button('이대로 최대한 진행');
+    const addFiles = button('추가 파일 업로드');
+    missingChoices.append(missingNote, continueWithMaterial, addFiles);
+    missingChoices.setAttribute('role', 'group');
+    missingChoices.setAttribute('aria-label', '부족한 자료 확인');
+    missingChoices.hidden = true;
     const readingQuestion = element('p', 'reading-question', '어떤 도움을 원하세요?');
     const readingPresets = [];
     const directLabel = element('label', 'reading-direct');
@@ -88,7 +96,7 @@
     directLabel.append(element('span', '', '직접 입력'), directInput);
     readingChoices.append(directLabel);
     empty.before(reader);
-    reader.append(empty, transcript, batchChoices, choices, readingChoices, retryAnswer);
+    reader.append(empty, transcript, batchChoices, choices, readingChoices, missingChoices, retryAnswer);
     note.setAttribute('role', 'status');
     input.maxLength = 4000;
     send.setAttribute('aria-label', '메시지 보내기');
@@ -103,6 +111,13 @@
         updateCheck();
       }
     });
+    continueWithMaterial.addEventListener('click', () => {
+      const request = problem?.request;
+      if (!request?.missing) return;
+      request.allowPartial = true;
+      return sendOpening(request.response, request.intent);
+    });
+    addFiles.addEventListener('click', () => material.openFiles());
     function updateCheck() {
       for (const control of checkButtons) control.disabled = !enabled || Boolean(pending) || preparing;
     }
@@ -219,6 +234,7 @@
     }
     function stageBatch(items) {
       if (pending || preparing) return false;
+      if (problem?.request?.missing) return addOpeningFiles(problem, items);
       if (batch && !batch.current) {
         batch.items.push(...items);
         showBatchChoices();
@@ -246,6 +262,37 @@
       if ((problem && !turns && !writing) || (batch && !batch.current)) return stageBatch([item]);
       return stageProblem(item);
     }
+    function addOpeningFiles(item, items) {
+      preparing = true;
+      missingChoices.hidden = true;
+      update('추가 자료를 읽고 있어요.');
+      const {signal} = reading;
+      for (const extra of items) {
+        uploads.add(extra);
+        showAttachmentCard(extra, true);
+      }
+      scrollToLatest();
+      void Promise.allSettled(items.map(async extra => ({
+        name: extra.file.name.slice(0, 80), ...(await extra.read({signal}))
+      }))).then(results => {
+        if (problem !== item || signal.aborted) return;
+        for (const extra of items) {
+          extra.release?.();
+          uploads.delete(extra);
+        }
+        preparing = false;
+        const recognized = results.filter(result => result.status === 'fulfilled' && result.value.text)
+          .map(({value}) => `[추가 자료 ${value.name}]\n${value.text}`);
+        if (!recognized.length) {
+          missingChoices.hidden = false;
+          update('추가 자료에서 내용을 읽지 못했어요. 다른 파일을 올릴 수 있어요.');
+          return;
+        }
+        item.request.supplements = [...(item.request.supplements ?? []), ...recognized];
+        void sendOpening(item.request.response, item.request.intent);
+      });
+      return true;
+    }
     function startBatchItem(item) {
       if (pending || preparing || !batch || batch.done.has(item)) return;
       id = retry = null;
@@ -262,19 +309,7 @@
       batchChoices.hidden = true;
       stageProblem(item, true);
     }
-    function stageProblem(item, keepHistory = false) {
-      if (turns || writing) return false;
-      if (pending || preparing) return false;
-      clearProblem();
-      if (!keepHistory) {
-        clearAttachments();
-        batch = null;
-        batchChoices.hidden = true;
-        transcript.replaceChildren();
-      }
-      problem = item;
-      uploads.add(item.source ?? item);
-      writing = false;
+    function showAttachmentCard(item, keepHistory) {
       const card = message('user', '');
       card.classList.add('problem-original');
       if (keepHistory) card.append(element('span', 'batch-file-name', batchItemLabel(item)));
@@ -295,7 +330,21 @@
         link.download = item.file.name;
         card.append(link);
       }
-      choices.hidden = readingChoices.hidden = retryAnswer.hidden = true;
+    }
+    function stageProblem(item, keepHistory = false) {
+      if (turns || writing || pending || preparing) return false;
+      clearProblem();
+      if (!keepHistory) {
+        clearAttachments();
+        batch = null;
+        batchChoices.hidden = true;
+        transcript.replaceChildren();
+      }
+      problem = item;
+      uploads.add(item.source ?? item);
+      writing = false;
+      showAttachmentCard(item, keepHistory);
+      choices.hidden = readingChoices.hidden = missingChoices.hidden = retryAnswer.hidden = true;
       directInput.value = item.draft ?? '';
       input.value = '';
       input.placeholder = initialPlaceholder;
@@ -335,7 +384,7 @@
       clearCheck();
       transcript.replaceChildren();
       transcript.hidden = true;
-      choices.hidden = readingChoices.hidden = batchChoices.hidden = retryAnswer.hidden = true;
+      choices.hidden = readingChoices.hidden = batchChoices.hidden = missingChoices.hidden = retryAnswer.hidden = true;
       directInput.value = '';
       empty.hidden = false;
       input.value = '';
@@ -385,7 +434,7 @@
         source: item, request: item.request, selection: item.selection, draft: directInput.value || input.value
       };
       preparing = writing = false;
-      choices.hidden = readingChoices.hidden = retryAnswer.hidden = true;
+      choices.hidden = readingChoices.hidden = missingChoices.hidden = retryAnswer.hidden = true;
       if (batch?.current === item) {
         batch.items.splice(batch.items.indexOf(item), 1, ...grouped);
         if (batch.all) { startBatchItem(grouped[0]); return; }
@@ -441,7 +490,7 @@
           splitOpening(item, result.sections);
           return;
         }
-        if (!item.section && result.subject && (result.subject !== '기타' || !item.classification)) {
+        if (result.subject && (result.subject !== '기타' || !item.classification)) {
           const prior = item.classification;
           item.classification = result.subject === prior?.subject
             ? {...prior, subject: result.subject, genre: result.genre ?? prior.genre}
@@ -486,29 +535,40 @@
         item.request?.bubble?.remove();
         item.request = {response, intent, bubble: response ? message('user', response) : null};
       }
+      const request = item.request;
       const opening = mode === 'think' ? thinkOpening : solveOpening;
-      choices.hidden = readingChoices.hidden = true;
+      choices.hidden = readingChoices.hidden = missingChoices.hidden = true;
       retryAnswer.hidden = true;
       preparing = true;
       update('첨부 자료를 분석하고 있어요.');
       scrollToLatest();
       const result = await readOpening(item);
       if (current !== revision || problem !== item) return;
-      const {text, error} = await finishOpening(item, item.request, result);
+      const {text, error} = request.text ? {text: request.text} : await finishOpening(item, request, result);
       if (current !== revision || problem !== item) return;
-      preparing = false;
       if (!text) {
+        preparing = false;
         item.recognition = null;
         retryAnswer.hidden = false;
         update(error?.message || '첨부한 자료에서 문제를 읽지 못했어요. 다른 자료를 선택해 주세요.');
         return;
       }
+      request.text = text;
       const {subject, genre} = item.classification;
+      const context = [text, ...(request.supplements ?? [])].join('\n\n');
       const question = opening + JSON.stringify({
-        fileName: batchItemLabel(item).slice(0, 160), context: text, subject, genre,
-        response, intent, selection: item.selection
+        fileName: batchItemLabel(item).slice(0, 160), context, subject, genre, response, intent,
+        selection: item.selection, ...(request.allowPartial && {allowPartial: true})
       });
+      if (question.length > 4000 && request.supplements?.length) {
+        request.supplements = request.checkedSupplements ?? [];
+        preparing = false;
+        missingChoices.hidden = false;
+        update('추가한 자료가 길어요. 필요한 지문이나 문항 부분만 잘라 올려 주세요.');
+        return;
+      }
       if (question.length > 4000) {
+        preparing = false;
         if (!writing && intent === 'direct') {
           readingChoices.hidden = false;
           directInput.focus();
@@ -516,6 +576,34 @@
         update('문제와 설명을 합쳐 4000자 이내로 보내 주세요.');
         return;
       }
+      if (!turns && subject === '국어' && intent && !request.allowPartial) {
+        try {
+          if (request.checkedContext !== context) {
+            update('선택한 해설에 필요한 자료를 확인하고 있어요.');
+            const checked = await post('/api/material', {action: 'check-opening', text: context,
+              focus: {intent, response}}, {signal: reading.signal});
+            if (current !== revision || problem !== item) return;
+            request.missing = checked.missing;
+            request.checkedContext = context;
+            request.checkedSupplements = request.supplements;
+          }
+          if (request.missing) {
+            preparing = false;
+            missingNote.textContent = request.missing;
+            missingChoices.hidden = false;
+            update('');
+            scrollToLatest();
+            return;
+          }
+        } catch (failure) {
+          if (current !== revision || problem !== item) return;
+          preparing = false;
+          retryAnswer.hidden = false;
+          update(failure.message || '필요한 자료를 확인하지 못했어요. 다시 요청해 주세요.');
+          return;
+        }
+      }
+      preparing = false;
       await sendTurn(question);
     }
     async function sendTurn(question, response = '') {

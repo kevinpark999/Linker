@@ -4,7 +4,7 @@ import { validateProfile, searchSchools, chatInput, askGPT, askTutor } from '../
 import { readTutorAnswer, unverifiedTutor } from '../server/deep-study.mjs';
 import { recordStudyTime, studyChat, studyOverview, studyThread, updateStudy } from '../server/study.mjs';
 import { saveLearningProfile, suggestNicknames } from '../server/study-profile.mjs';
-import { validateImage, validatePDF, readMaterial, classifyMaterial, classifyMaterialHeader, classifyTextHeader, classifyTextMaterial, findProblem, materialFocus, materialSection, readTextSection } from '../server/materials.mjs';
+import { validateImage, validatePDF, readMaterial, classifyMaterial, classifyMaterialHeader, classifyTextHeader, classifyTextMaterial, checkOpeningMaterial, findProblem, materialFocus, materialSection, readTextSection } from '../server/materials.mjs';
 import { uploadPDF } from '../server/material-upload.mjs';
 import { usesMathTutor } from '../server/study-subjects.mjs';
 
@@ -131,6 +131,12 @@ export default async function handler(req, res) {
     const profile = await db.query('select 1 from public.learning_profiles where user_id = $1', [userId]);
     if (!profile.rowCount) return json(res, 403, { error: '학습 프로필을 먼저 설정해 주세요.' });
     if (route === '/api/material') {
+      if (body.action === 'check-opening') {
+        const text = typeof body.text === 'string' ? body.text.trim() : '';
+        const focus = materialFocus(body.focus);
+        if (!text || text.length > 4000 || !focus) return json(res, 400, {error: '첫 해설에 사용할 자료를 확인해 주세요.'});
+        return json(res, 200, await checkOpeningMaterial(text, focus));
+      }
       if (Object.hasOwn(body, 'action')) {
         const result = await uploadPDF(body, userId);
         return json(res, result.status, result.body);
@@ -140,7 +146,7 @@ export default async function handler(req, res) {
         if (!text || text.length > 3000) return json(res, 400, {error: '내용이 있는 3000자 이하의 텍스트를 보내 주세요.'});
         if (body.headerOnly === true) return json(res, 200, await classifyTextHeader(text));
         const section = materialSection(body.section);
-        if (section) return json(res, 200, await readTextSection(text, section));
+        if (section) return json(res, 200, await readTextSection(text, section, fetch, body.classify === true));
         return json(res, 200, await classifyTextMaterial(text));
       }
       const material = validateImage(body) || validatePDF(body);

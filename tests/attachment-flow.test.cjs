@@ -44,7 +44,8 @@ test('multipart PDF uploads overlap and finish in file order', async () => {
 });
 
 function setupAttachmentChat(post = () => assert.fail('Nothing should be submitted before a file is chosen'),
-  schedule = (callback, delay) => delay === 1000 ? queueMicrotask(callback) : setTimeout(callback, delay)) {
+  schedule = (callback, delay) => delay === 1000 ? queueMicrotask(callback) : setTimeout(callback, delay),
+  checkOpening = () => ({missing: ''})) {
   class Element {
     constructor() { this.children = []; this.dataset = {}; this.value = ''; this.handlers = {}; this.classList = {add() {}, toggle() {}}; }
     append(...nodes) { this.children.push(...nodes); }
@@ -58,18 +59,80 @@ function setupAttachmentChat(post = () => assert.fail('Nothing should be submitt
     createElement() { const node = new Element(); nodes.push(node); return node; }};
   const view = {querySelector: () => new Element()};
   let material;
+  let pickerOpened = false;
   const window = {
-    linkerMaterial(view, post, hooks) { material = hooks; return {reset() {}, lock() {}, enable() {}}; },
+    linkerMaterial(view, post, hooks) {
+      material = hooks;
+      return {reset() {}, lock() {}, enable() {}, openFiles() { pickerOpened = true; }};
+    },
     linkerMathText() {}
   };
   const source = fs.readFileSync('output/live-study.js', 'utf8')
     .replace('  window.linkerStudy =', '  window.setupChat = setupChat;\n  window.linkerStudy =');
   vm.runInNewContext(source, {window, document, AbortController, crypto, setTimeout: schedule, clearTimeout,
     requestAnimationFrame: callback => callback()});
-  const chat = window.setupChat(view, 'solve', post, () => {}, () => {});
+  const route = (path, body, options) => body.action === 'check-opening' ? checkOpening(body) : post(path, body, options);
+  const chat = window.setupChat(view, 'solve', route, () => {}, () => {});
   chat.enable(true);
-  return {chat, material, nodes};
+  return {chat, material, nodes, pickerOpened: () => pickerOpened};
 }
+
+test('a missing opening attachment offers both choices before any explanation is sent', async () => {
+  for (const addMore of [false, true]) {
+    const sent = [];
+    const reviews = [];
+    const {material, nodes, pickerOpened} = setupAttachmentChat(async (path, request) => {
+      sent.push(JSON.parse(request.question.split('\n')[1]));
+      return {position: 1, answer: '해설'};
+    }, undefined, ({focus, text}) => {
+      reviews.push({focus, text});
+      return {missing: text.includes('13번 문제') ? '' : '지문만 있어요. 13번 문제와 선택지가 필요해요.'};
+    });
+    material.stage({file: {name: '국어 지문.jpg'}, image: 'image-data', read: async () => ({text: '지문 본문'})});
+    await new Promise(setImmediate);
+    await nodes.find(node => node.className === 'reading-choices').children[2].handlers.click();
+    const gate = nodes.find(node => node.className === 'reading-choices question-entrance');
+    assert.equal(gate.hidden, false);
+    assert.match(gate.children[0].textContent, /13번 문제와 선택지/);
+    assert.deepEqual(gate.children.slice(1).map(node => node.textContent), ['이대로 최대한 진행', '추가 파일 업로드']);
+    assert.equal(sent.length, 0);
+    assert.equal(reviews[0].focus.intent, 'both');
+    if (addMore) {
+      gate.children[2].handlers.click();
+      assert.equal(pickerOpened(), true);
+      assert.equal(material.stage({file: {name: '문제.jpg'}, image: 'image-data', read: async () => ({text: '13번 문제'})}), true);
+      await new Promise(setImmediate);
+      assert.match(sent[0].context, /지문 본문[\s\S]*13번 문제/);
+      assert.equal(reviews.length, 2);
+    } else {
+      await gate.children[1].handlers.click();
+      assert.equal(sent[0].allowPartial, true);
+      assert.equal(reviews.length, 1);
+    }
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].intent, 'both');
+    assert.equal(gate.hidden, true);
+  }
+});
+
+test('independent sections in a single upload get a choice before any explanation', async () => {
+  const {material, nodes} = setupAttachmentChat();
+  const requested = [];
+  material.stage({file: {name: '국어 혼합.jpg'}, image: 'image-data', read: async (options, section) => {
+    if (section) { requested.push(section.number); return {text: '선택한 문학 지문'}; }
+    return {sections: [{number: 1, label: '독서 지문', subject: '국어'},
+      {number: 2, label: '현대소설', subject: '국어', genre: '문학'}]};
+  }});
+  await new Promise(setImmediate);
+  const chooser = nodes.find(node => node.className === 'reading-choices batch-choices');
+  assert.equal(chooser.hidden, false);
+  assert.match(chooser.children[1].textContent, /독서 지문/);
+  assert.match(chooser.children[2].textContent, /현대소설/);
+  chooser.children[2].handlers.click();
+  await new Promise(setImmediate);
+  assert.deepEqual(requested, [2]);
+  assert.equal(chooser.hidden, true);
+});
 
 test('slow classification exposes usable choices within the first-question budget', async () => {
   const sent = [];

@@ -95,7 +95,7 @@ export async function uploadPDF(body, userId, fetcher = fetch) {
     if (!upload.fileId) return bad;
     const section = materialSection(body.section);
     if (!upload.shared && (upload.sectionCount ? !section || section.number > upload.sectionCount : section)) return bad;
-    return recognizeFile(upload.fileId, false, section, Boolean(upload.shared || upload.sectionCount), materialFocus(body.focus),
+    return recognizeFile(upload.fileId, body.classify === true, section, Boolean(upload.shared || upload.sectionCount), materialFocus(body.focus),
       body.inspect === true && !section);
   }
   if (!upload.id) return bad;
