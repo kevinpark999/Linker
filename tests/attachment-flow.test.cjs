@@ -35,10 +35,10 @@ test('multipart PDF uploads overlap and finish in file order', async () => {
       });
     }
     assert.equal(request.action, 'finish-pdf');
-    assert.equal(request.inspect, true);
+    assert.equal(request.classifyOnly, true);
     assert.deepEqual(Array.from(request.parts), ['first', 'part_1', 'part_2', 'part_3', 'part_4']);
     return {text: '지문'};
-  }, {}, {inspect: true});
+  }, {}, {classifyOnly: true});
   assert.deepEqual(completed, [4, 2, 3, 1]);
   assert.equal(result.text, '지문');
 });
@@ -93,7 +93,7 @@ test('staging multiple files or adding files one by one asks what to explain', a
   assert.ok(nodes.some(node => node.textContent === '지문 해설'));
 });
 
-test('attachment shows a common opening immediately and updates it after classification', async () => {
+test('attachment shows the classified opening before transcription begins', async () => {
   const {chat, material, nodes} = setupAttachmentChat();
   const math = nodes.find(node => node.className === 'reading-choices math-start-choices');
   const reading = nodes.find(node => node.className === 'reading-choices');
@@ -103,42 +103,52 @@ test('attachment shows a common opening immediately and updates it after classif
   ]) {
     chat.open();
     const {promise, resolve} = Promise.withResolvers();
+    const {promise: recognition, resolve: finishReading} = Promise.withResolvers();
+    let readingStarted = false;
     assert.equal(material.stage({file: {name: 'scan.jpg'}, image: 'image-data',
       classify: () => promise,
-      read: () => assert.fail('Reuse the transcript returned by inspection')}), true);
+      read: () => {
+        assert.equal(reading.hidden, false);
+        assert.deepEqual(reading.children.slice(1, 4).map(node => node.textContent), labels);
+        readingStarted = true;
+        return recognition;
+      }}), true);
     await new Promise(setImmediate);
     assert.equal(math.hidden, true);
-    assert.equal(reading.hidden, false);
-    assert.equal(reading.children[0].textContent, '어떤 도움을 원하세요?');
-    assert.deepEqual(reading.children.slice(1, 4).map(node => node.textContent),
-      ['자료 해설', '핵심 개념 설명', '문제 해설']);
+    assert.equal(reading.hidden, true);
+    assert.equal(readingStarted, false);
 
-    resolve({subject, text: '자료 내용'});
+    resolve({subject});
     await new Promise(setImmediate);
     assert.equal(math.hidden, true);
     assert.equal(reading.hidden, false);
     assert.deepEqual(reading.children.slice(1, 4).map(node => node.textContent), labels);
+    assert.equal(readingStarted, true);
+    finishReading({text: '자료 내용'});
   }
 });
 
-test('an opening selected during classification is sent once with the recognized subject', async () => {
+test('an opening selected during transcription is sent once with the recognized subject', async () => {
   const sent = [];
   const {material, nodes} = setupAttachmentChat(async (path, request) => {
     sent.push({path, request});
     return {position: 1, answer: '문학 해설'};
   });
   const {promise, resolve} = Promise.withResolvers();
-  assert.equal(material.stage({file: {name: 'scan.jpg'}, image: 'image-data', classify: () => promise,
-    read: () => assert.fail('Reuse the transcript returned by inspection')}), true);
+  assert.equal(material.stage({file: {name: 'scan.jpg'}, image: 'image-data',
+    classify: async () => ({subject: '국어', genre: '문학'}),
+    read: () => promise}), true);
   const reading = nodes.find(node => node.className === 'reading-choices');
+  await new Promise(setImmediate);
+  assert.equal(reading.hidden, false);
   const submit = reading.children[3].handlers.click();
   await new Promise(setImmediate);
   assert.equal(sent.length, 0);
-  resolve({subject: '국어', genre: '문학', text: '자료 내용'});
+  resolve({text: '자료 내용'});
   await submit;
   assert.equal(sent.length, 1);
   assert.equal(sent[0].path, '/api/chat');
   const {subject, genre, context, response} = JSON.parse(sent[0].request.question.split('\n')[1]);
   assert.deepEqual({subject, genre, context, response},
-    {subject: '국어', genre: '문학', context: '자료 내용', response: '문제 해설'});
+    {subject: '국어', genre: '문학', context: '자료 내용', response: '문제 해설만'});
 });

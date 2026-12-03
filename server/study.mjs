@@ -194,7 +194,7 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
     if (choice && choice !== previousCheck.correct) {
       turn = {reply: previousCheck.hint, title: '', complete: false, check: previousCheck};
     } else {
-      if (choice) input.instructions += '\n학생은 직전 이해 확인에서 정답을 선택했다. 앱이 정답 근거를 먼저 보여 준다. reply는 그 다음 문단 원문과 해설부터 시작한다. 마지막 문단이었다면 선택한 학습 방식에 따라 문항 해설을 시작하거나 지문 읽기를 마친다. 완료한 부분을 반복하거나 진행 여부를 다시 묻지 않는다.';
+      if (choice) input.instructions += '\n학생은 직전 이해 확인에서 정답을 선택했다. 앱이 정답 근거를 먼저 보여 준다. reply는 그 다음 대목 원문과 해설부터 시작한다. 긴 소설에서는 앞서 읽은 장면 다음에 이어지는 장면이나 사건을 다룬다. 마지막 대목이었다면 선택한 학습 방식에 따라 문항 해설을 시작하거나 지문 읽기를 마친다. 완료한 부분을 반복하거나 진행 여부를 다시 묻지 않는다.';
       const response = await askGPT({...input, text: {format: literatureResponseFormat}}, fetcher);
       turn = parseLiteratureResponse(response);
       if (!turn) return {status: 422, body: {error: '문학 해설을 표시하지 못했어요. 다시 보내 주세요.'}};

@@ -344,14 +344,14 @@
       }
       return item.recognition;
     }
-    function showInitialQuestion({subject}, status) {
+    function showInitialQuestion({subject}) {
       choices.hidden = subject !== '수학';
       readingChoices.hidden = !choices.hidden;
       const presets = startPresets[subject] ?? startPresets.기타;
       readingPresets.forEach((control, index) => {
         [control.textContent, control.dataset.intent] = presets[index];
       });
-      update(status);
+      update();
       scrollToLatest();
     }
     function splitOpening(item, sections) {
@@ -402,11 +402,8 @@
     async function showOpening(item) {
       retryAnswer.hidden = true;
       reading ??= new AbortController();
-      if (!item.classification && !item.request && !batch?.all) {
-        showInitialQuestion({subject: '기타'}, '첨부 자료를 분석하고 있어요.');
-      }
+      if (!item.classification) update('과목을 확인하고 있어요.');
       if (!await inspectOpening(item) || problem !== item) return;
-      void readOpening(item);
       if (preparing || writing) return;
       if (item.selection && !item.request) {
         showMathEntry(item.selection, item.draft);
@@ -432,6 +429,9 @@
       } else {
         showInitialQuestion(item.classification);
       }
+      requestAnimationFrame(() => {
+        if (problem === item) void readOpening(item);
+      });
     }
     async function sendOpening(response, intent) {
       if (!enabled || !problem || pending || preparing) return;

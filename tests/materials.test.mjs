@@ -107,6 +107,14 @@ test('paired Korean texts stay together when the inspection initially splits the
   assert.deepEqual(material, {text: transcript, subject: '국어', genre: '문학'});
 });
 
+test('early classification keeps linked components together and uses the actual reading question', async () => {
+  const result = await classifyMaterial('data:image/png;base64,example', mock(JSON.stringify({
+    subject: '사회', evidence: '16. (가), (나)에 대한 설명으로 가장 적절한 것은? 서로 다른 견해를 비교한다.',
+    sections: [{label: '(가) 첫 지문'}, {label: '(나) 둘째 지문'}]
+  })));
+  assert.deepEqual(result, {subject: '국어', genre: '비문학'});
+});
+
 test('a cropped history-themed reading question routes to Korean, excluding student notes from routing', async () => {
   const run = text => readMaterial('data:image/png;base64,example',
     mock(JSON.stringify({text, subject: '사회', sections: []})), {inspect: true});

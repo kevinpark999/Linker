@@ -17,10 +17,10 @@
   const jpeg = canvas => new Promise((resolve, reject) => canvas.toBlob(
     blob => blob ? resolve(blob) : reject(new Error('사진을 저장하지 못했어요.')), 'image/jpeg', .85
   ));
-  async function readPDF(file, post, options, {inspect, section} = {}) {
+  async function readPDF(file, post, options, {classifyOnly, section} = {}) {
     if (file.size <= pdfPartSize) {
       const pdf = await dataURL(file);
-      return post('/api/material', {pdf, inspect, section}, options);
+      return post('/api/material', {pdf, classifyOnly, section}, options);
     }
 
     let ticket;
@@ -39,7 +39,7 @@
         if (part.status === 'rejected') throw part.reason;
         return part.value;
       })];
-      return await post('/api/material', {action: 'finish-pdf', ticket, parts, inspect, section}, options);
+      return await post('/api/material', {action: 'finish-pdf', ticket, parts, classifyOnly, section}, options);
     } catch (error) {
       if (ticket) await post('/api/material', {action: 'cancel-pdf', ticket}).catch(() => {});
       throw error;
@@ -173,7 +173,7 @@
         return {
           file,
           async classify(options) {
-            const result = await readPDF(pdf, post, options, {inspect: true});
+            const result = await readPDF(pdf, post, options, {classifyOnly: true});
             if (options.signal?.aborted) {
               if (result.recognitionTicket) void post('/api/material',
                 {action: 'release-pdf', ticket: result.recognitionTicket}).catch(() => {});
@@ -198,7 +198,7 @@
       const image = await imageData(file);
       return {
         file, image,
-        classify: options => post('/api/material', {image, inspect: true}, options),
+        classify: options => post('/api/material', {image, classifyOnly: true}, options),
         read: (options, section) => post('/api/material', {image, section}, options)
       };
     }
