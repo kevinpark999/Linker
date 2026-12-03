@@ -12,14 +12,14 @@ test('multipart PDF uploads overlap and finish in file order', async () => {
   }
   const window = {};
   const source = fs.readFileSync('output/material-input.js', 'utf8')
-    .replace('  function draw(', '  window.readPDF = readPDF;\n  function draw(');
+    .replace('  function draw(', '  window.uploadPDF = uploadPDF;\n  function draw(');
   vm.runInNewContext(source, {window, document: {addEventListener() {}}, FileReader});
   const data = Buffer.alloc(8000001);
   data.write('%PDF-1.7');
   for (let index = 1; index <= 4; index++) data[index * 2000000] = index;
   const waiting = new Map();
   const completed = [];
-  const result = await window.readPDF(new Blob([data]), async (path, request) => {
+  const result = await window.uploadPDF(new Blob([data]), async (path, request) => {
     assert.equal(path, '/api/material');
     if (request.action === 'start-pdf') return {ticket: 'test-ticket', partId: 'first'};
     if (request.action === 'pdf-part') {
@@ -35,10 +35,10 @@ test('multipart PDF uploads overlap and finish in file order', async () => {
       });
     }
     assert.equal(request.action, 'finish-pdf');
-    assert.equal(request.classifyOnly, true);
+    assert.equal(request.prepareOnly, true);
     assert.deepEqual(Array.from(request.parts), ['first', 'part_1', 'part_2', 'part_3', 'part_4']);
     return {text: '지문'};
-  }, {}, {classifyOnly: true});
+  }, {});
   assert.deepEqual(completed, [4, 2, 3, 1]);
   assert.equal(result.text, '지문');
 });
@@ -93,7 +93,7 @@ test('staging multiple files or adding files one by one asks what to explain', a
   assert.ok(nodes.some(node => node.textContent === '지문 해설'));
 });
 
-test('attachment shows the classified opening before transcription begins', async () => {
+test('classification and transcription begin together, and the opening needs only the subject', async () => {
   const {chat, material, nodes} = setupAttachmentChat();
   const math = nodes.find(node => node.className === 'reading-choices math-start-choices');
   const reading = nodes.find(node => node.className === 'reading-choices');
@@ -108,15 +108,14 @@ test('attachment shows the classified opening before transcription begins', asyn
     assert.equal(material.stage({file: {name: 'scan.jpg'}, image: 'image-data',
       classify: () => promise,
       read: () => {
-        assert.equal(reading.hidden, false);
-        assert.deepEqual(reading.children.slice(1, 4).map(node => node.textContent), labels);
+        assert.equal(reading.hidden, true);
         readingStarted = true;
         return recognition;
       }}), true);
     await new Promise(setImmediate);
     assert.equal(math.hidden, true);
     assert.equal(reading.hidden, true);
-    assert.equal(readingStarted, false);
+    assert.equal(readingStarted, true);
 
     resolve({subject});
     await new Promise(setImmediate);
@@ -126,6 +125,26 @@ test('attachment shows the classified opening before transcription begins', asyn
     assert.equal(readingStarted, true);
     finishReading({text: '자료 내용'});
   }
+});
+
+test('an incomplete transcript is focused on the request when the selected part was omitted', async () => {
+  const reads = [];
+  const sent = [];
+  const {material, nodes} = setupAttachmentChat(async (path, request) => {
+    sent.push(JSON.parse(request.question.split('\n')[1]));
+    return {position: 1, answer: '해설'};
+  });
+  material.stage({file: {name: 'scan.jpg'}, image: 'image-data',
+    classify: async () => ({subject: '국어', genre: '문학'}),
+    read: async (options, section, focus) => {
+      reads.push(focus?.intent);
+      return {text: focus ? '발문과 선지 및 지문 근거' : '지문의 처음 [나머지 생략]'};
+    }});
+  await new Promise(setImmediate);
+  const reading = nodes.find(node => node.className === 'reading-choices');
+  await reading.children[3].handlers.click();
+  assert.deepEqual(reads, [undefined, 'questions']);
+  assert.equal(sent[0].context, '발문과 선지 및 지문 근거');
 });
 
 test('an opening selected during transcription is sent once with the recognized subject', async () => {

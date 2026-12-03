@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { classifyUploadedPDF, materialSection, pdfPartBytes, readUploadedPDF } from './materials.mjs';
+import { classifyUploadedPDF, materialFocus, materialSection, pdfPartBytes, readUploadedPDF } from './materials.mjs';
 
 const partSize = 2000000;
 const maxSize = 10000000;
@@ -52,9 +52,9 @@ export async function uploadPDF(body, userId, fetcher = fetch) {
     return part.id;
   }
   const deleteFile = id => request('files/' + id, undefined, 'DELETE', 3000).catch(() => {});
-  async function recognizeFile(id, classify, section, keep) {
+  async function recognizeFile(id, classify, section, keep, focus) {
     try {
-      return ok(await readUploadedPDF(id, fetcher, classify, section));
+      return ok(await readUploadedPDF(id, fetcher, classify, section, false, focus));
     } finally {
       if (!keep) await deleteFile(id);
     }
@@ -86,11 +86,15 @@ export async function uploadPDF(body, userId, fetcher = fetch) {
     await deleteFile(upload.fileId);
     return ok({released: true});
   }
+  if (body.action === 'classify-pdf') {
+    if (!upload.fileId || !upload.shared) return bad;
+    return ok(await classifyUploadedPDF(upload.fileId, fetcher));
+  }
   if (body.action === 'read-pdf') {
     if (!upload.fileId) return bad;
     const section = materialSection(body.section);
-    if (upload.sectionCount ? !section || section.number > upload.sectionCount : section) return bad;
-    return recognizeFile(upload.fileId, false, section, Boolean(upload.sectionCount));
+    if (!upload.shared && (upload.sectionCount ? !section || section.number > upload.sectionCount : section)) return bad;
+    return recognizeFile(upload.fileId, false, section, Boolean(upload.shared || upload.sectionCount), materialFocus(body.focus));
   }
   if (!upload.id) return bad;
   const path = 'uploads/' + upload.id;
@@ -111,6 +115,7 @@ export async function uploadPDF(body, userId, fetcher = fetch) {
   const {file} = await request(path + '/complete', {part_ids: parts});
   const id = file?.id;
   if (typeof id !== 'string' || !fileIdPattern.test(id)) throw new Error('Invalid PDF file ID');
+  if (body.prepareOnly === true) return ok({recognitionTicket: issueTicket({fileId: id, shared: true}, userId)});
   if (body.inspect === true) {
     let keep = false;
     try {

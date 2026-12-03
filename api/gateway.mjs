@@ -4,7 +4,7 @@ import { validateProfile, searchSchools, chatInput, askGPT, askTutor } from '../
 import { readTutorAnswer, unverifiedTutor } from '../server/deep-study.mjs';
 import { recordStudyTime, studyChat, studyOverview, studyThread, updateStudy } from '../server/study.mjs';
 import { saveLearningProfile, suggestNicknames } from '../server/study-profile.mjs';
-import { validateImage, validatePDF, readMaterial, classifyMaterial, classifyTextMaterial, findProblem, materialSection, readTextSection } from '../server/materials.mjs';
+import { validateImage, validatePDF, readMaterial, classifyMaterial, classifyTextMaterial, findProblem, materialFocus, materialSection, readTextSection } from '../server/materials.mjs';
 import { uploadPDF } from '../server/material-upload.mjs';
 import { usesMathTutor } from '../server/study-subjects.mjs';
 
@@ -147,7 +147,7 @@ export default async function handler(req, res) {
       if (body.classifyOnly === true) return json(res, 200, await classifyMaterial(material));
       const section = materialSection(body.section);
       return json(res, 200, await readMaterial(material, fetch, {
-        classify: body.classify === true, section, inspect: body.inspect === true && !section
+        classify: body.classify === true, section, inspect: body.inspect === true && !section, focus: materialFocus(body.focus)
       }));
     }
     if (route === '/api/problem-search') {

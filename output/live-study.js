@@ -337,12 +337,21 @@
     function readOpening(item) {
       if (item.classification?.text) return Promise.resolve({text: item.classification.text});
       if (!item.recognition) {
-        item.recognition = item.read({signal: reading.signal}, item.section).catch(error => {
-          item.recognition = null;
-          return {error};
-        });
+        const {signal} = reading;
+        item.recognition = Promise.resolve().then(() => item.read({signal}, item.section)).catch(error => ({error}));
       }
       return item.recognition;
+    }
+    async function finishOpening(item, request) {
+      const result = await readOpening(item);
+      const intent = request?.intent;
+      const needsFocus = !result.text || (intent === 'questions' || intent === 'direct') &&
+        /\[나머지 생략\]/u.test(result.text);
+      if (problem !== item || item.classification.subject !== '국어' || !intent || !needsFocus) return result;
+      try {
+        const focused = await item.read({signal: reading.signal}, item.section, {intent, response: request.response});
+        return focused?.text ? focused : result;
+      } catch { return result; }
     }
     function showInitialQuestion({subject}) {
       choices.hidden = subject !== '수학';
@@ -403,7 +412,9 @@
       retryAnswer.hidden = true;
       reading ??= new AbortController();
       if (!item.classification) update('과목을 확인하고 있어요.');
-      if (!await inspectOpening(item) || problem !== item) return;
+      const inspection = inspectOpening(item);
+      void readOpening(item);
+      if (!await inspection || problem !== item) return;
       if (preparing || writing) return;
       if (item.selection && !item.request) {
         showMathEntry(item.selection, item.draft);
@@ -429,9 +440,6 @@
       } else {
         showInitialQuestion(item.classification);
       }
-      requestAnimationFrame(() => {
-        if (problem === item) void readOpening(item);
-      });
     }
     async function sendOpening(response, intent) {
       if (!enabled || !problem || pending || preparing) return;
@@ -447,10 +455,11 @@
       update('첨부 자료를 분석하고 있어요.');
       scrollToLatest();
       if (!await inspectOpening(item) || current !== revision || problem !== item) return;
-      const {text, error} = await readOpening(item);
+      const {text, error} = await finishOpening(item, item.request);
       if (current !== revision || problem !== item) return;
       preparing = false;
       if (!text) {
+        item.recognition = null;
         retryAnswer.hidden = false;
         update(error?.message || '첨부한 자료에서 문제를 읽지 못했어요. 다른 자료를 선택해 주세요.');
         return;
@@ -505,6 +514,10 @@
         // The original attachment remains visible until another conversation is opened.
         completed = typeof turn.literatureComplete === 'boolean'
           ? (turn.literatureComplete ? batch?.current : null) : problem;
+        if (problem && !batch) {
+          problem.release?.();
+          uploads.delete(problem);
+        }
         problem = null;
         if (!draft && !document.hidden && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
           const characters = Array.from(turn.answer);
