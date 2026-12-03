@@ -189,7 +189,7 @@ test('photo questions retain the selected steps across replies, history, and req
   const opening = '[사고 모드 시작]\n' + JSON.stringify({
     fileName: '적분.png',
     context: 'y=x²와 y=2x로 둘러싸인 부분의 넓이를 구하여라.',
-    response: '교점 사이에서 뭘 적분하나요?'
+    response: '교점의 x좌표는 0과 2예요. 교점 사이에서 뭘 적분하나요?'
   });
   const request = (turnCount, question) => ({id, mode: 'think', turnCount, question,
     requestId: '20000000-0000-4000-8000-00000000000' + (turnCount + 1)});
@@ -204,17 +204,20 @@ test('photo questions retain the selected steps across replies, history, and req
     return modelOutput({...result, calculation: null});
   };
 
-  const first = await studyChat(db, 'student', request(0, opening), model(guide, payload => {
+  const openingReply = '**① 교점 구하기 — 완료**\n\n두 그래프가 만나는 곳에서 적분 구간 \\([0,2]\\)를 정했어요.\n\n' +
+    '**② 위아래 함수 정하기 — 지금 할 일**\n\n세로 길이를 쓰려면 어느 그래프가 위인지 알아야 해요. 구간 안의 \\(x=1\\)에서 어느 함숫값이 더 클까요?';
+  const first = await studyChat(db, 'student', request(0, opening), model({...guide, reply: openingReply}, payload => {
     assert.deepEqual(payload.input, [{role: 'user', content: opening}]);
     assert.match(payload.instructions, /처음부터 모르겠다고 하면.*1단계/);
     assert.match(payload.instructions, /steps는 전체 풀이/);
     assert.match(payload.instructions, /짧은 수, 기호, 중간 식/);
     assert.match(payload.instructions, /유효한 다른 풀이가 있으면 alternative/);
     assert.match(payload.instructions, /가로 띠에서는 x를 y에 대한 식으로 풀어/);
-    assert.match(payload.instructions, /단계 번호, 단계명, 풀이 방향 제목을 붙이지 않는다/);
+    assert.match(payload.instructions, /실제로 확인된 이전 단계/);
+    assert.match(payload.instructions, /처음부터 시작하면 지금 할 일만/);
   }));
   assert.equal(first.status, 200);
-  assert.equal(first.body.answer, guide.reply);
+  assert.equal(first.body.answer, openingReply);
   assert.deepEqual(readTutorAnswer(turns[0].answer).state.plan, plan);
   assert.equal(turns[0].title, guide.title);
 
@@ -232,27 +235,29 @@ test('photo questions retain the selected steps across replies, history, and req
   assert.equal(readTutorAnswer(turns[1].answer).state.hintLevel, 2);
   assert.equal(readTutorAnswer(turns[1].answer).state.step, 2);
 
-  const confirmed = await studyChat(db, 'student', request(2, '그럼 적분식은 어떻게 쓰나요?'),
-    model({...guide, plan: null, step: 3, reply: '맞아요. 0에서 2까지 적분하려면 위 함수에서 아래 함수를 빼면 돼요. 이 순서로 적분식을 써 보세요.', title: ''}, payload => {
+  const nextQuestion = '그 사이에서는 직선이 위네요. 그럼 적분식은 어떻게 쓰나요?';
+  const nextReply = '**② 위아래 함수 정하기 — 완료**\n\n직선이 위에 있으니 세로 길이는 \\(2x-x^2\\)예요.\n\n' +
+    '**③ 넓이 계산하기 — 지금 할 일**\n\n이 세로 길이를 두 교점 사이에서 더하면 넓이가 돼요. 어떤 정적분으로 쓸 수 있을까요?';
+  const confirmed = await studyChat(db, 'student', request(2, nextQuestion),
+    model({...guide, plan: null, step: 3, reply: nextReply, title: ''}, payload => {
       assert.match(payload.input.at(-2).content, /"step":2,"hintLevel":2/);
-      assert.equal(payload.input.at(-1).content, '그럼 적분식은 어떻게 쓰나요?');
+      assert.equal(payload.input.at(-1).content, nextQuestion);
       assert.match(payload.instructions, /적분식 세우기와 계산을 다른 단계/);
     }));
-  assert.doesNotMatch(confirmed.body.answer, /단계|넓이 계산하기/);
-  assert.match(confirmed.body.answer, /적분식을 써 보세요/);
+  assert.equal(confirmed.body.answer, nextReply);
   assert.equal(readTutorAnswer(turns[2].answer).state.hintLevel, 1);
   assert.equal(readTutorAnswer(turns[2].answer).state.step, 3);
 
-  // History and request replay also remove headings from records written by earlier versions.
+  // Older records can prefix the student-facing reply with a generated method overview.
   const archived = [
     '풀이 방향 · ' + plan.method, plan.reason,
     '다른 풀이 · ' + plan.alternative.method,
     'x를 y에 대한 식으로 풀어 가로 띠의 왼쪽과 오른쪽 경계를 정해요. ' + plan.alternative.tradeoff,
-    '', '2단계 / 3단계 · 위아래 함수 정하기', '', guide.reply
+    '', openingReply
   ].join('\n');
-  turns[0].answer = turns[0].answer.replace(JSON.stringify(guide.reply), JSON.stringify(archived));
+  turns[0].answer = turns[0].answer.replace(JSON.stringify(openingReply), JSON.stringify(archived));
   const saved = await studyThread(db, 'student', id);
-  assert.equal(saved.body.turns[0].answer, guide.reply);
+  assert.equal(saved.body.turns[0].answer, openingReply);
   assert.equal(saved.body.turns[2].answer, confirmed.body.answer);
   const firstRetry = await studyChat(db, 'student', request(0, opening), () => assert.fail('retry must reuse the stored answer'));
   assert.deepEqual(firstRetry, first);
@@ -370,14 +375,10 @@ test('uncertain progress asks a focused question with the plan kept in the saved
 
   const diagnosed = readTutorAnswer(tutorResponse(JSON.stringify({
     status: 'diagnose', plan, step: 0, hintLevel: 0, title: '',
-    reply: '1/3 단계\n\n**교점 구하기**\n2단계 · 위아래 함수 정하기\n\n어느 식까지 세웠나요?'
+    reply: '어느 식까지 세웠나요?'
   }), clarified.state).stored);
   assert.equal(diagnosed.answer, '어느 식까지 세웠나요?');
   assert.deepEqual(diagnosed.state.plan, plan);
-
-  const archived = diagnosed.answer.replace('어느 식까지 세웠나요?', '1단계 · 교점 구하기\n2단계 · 위아래 함수 정하기\n3단계 · 넓이 계산하기\n\n어느 식까지 세웠나요?');
-  const stored = '[심층해석 기록 v1]\n' + JSON.stringify({answer: archived, state: diagnosed.state});
-  assert.deepEqual(readTutorAnswer(stored), diagnosed);
 });
 
 test('invalid step references are rejected and historical plain-text answers are readable', () => {
@@ -464,23 +465,32 @@ test('unrenderable tutoring replies are rewritten once and reviewed before any d
 test('a rewrite after a numeric check keeps the verified outcome and uses the same disclosure review', async () => {
   const question = '[사고 모드 시작]\n' + JSON.stringify({context: 'x+2=5', response: 'x는 4인가요?'});
   const calls = [];
+  const heading = '**② 후보를 원래 식에 대입하기 — 지금 할 일**\n\n';
+  const repaired = heading + '대입한 왼쪽 값 \\(4+2\\)와 오른쪽을 비교해 볼까요?';
   const turn = await askTutor(chatInput({mode: 'think', messages: [{role: 'user', content: question}]}), null,
     async (_, {body}) => {
       const payload = JSON.parse(body);
       const name = payload.text.format.name;
       calls.push(name);
       if (name === 'deep_study_turn') return modelOutput({...guide, calculation: {kind: 'check', target: 'equation-root', values: ['4']}});
-      if (name === 'study_checked_followup') return modelOutput({reply: '대입하면 \\(\\badFormula\\)예요.', step: 2, hintLevel: 2, clarifyTarget: false});
+      if (name === 'study_checked_followup') {
+        assert.match(payload.instructions, /실제로 확인된 이전 단계/);
+        return modelOutput({reply: heading + '대입하면 \\(\\badFormula\\)예요.', step: 2, hintLevel: 2, clarifyTarget: false});
+      }
       if (name === 'study_math_rewrite') {
-        assert.equal(JSON.parse(payload.input.at(-1).content).verification.outcome, 'incorrect');
-        return modelOutput({reply: '대입한 왼쪽 값 \\(4+2\\)와 오른쪽을 비교해 볼까요?'});
+        const {draft, verification} = JSON.parse(payload.input.at(-1).content);
+        assert.ok(draft.startsWith(heading));
+        assert.equal(verification.outcome, 'incorrect');
+        assert.match(payload.instructions, /지금 할 일 제목과 순서/);
+        return modelOutput({reply: repaired});
       }
       assert.equal(name, 'study_reply_review');
+      assert.equal(JSON.parse(payload.input[0].content).draft, repaired);
       assert.equal(JSON.parse(payload.input[0].content).verification.outcome, 'incorrect');
       return modelOutput({allowed: true, misread: false});
     });
   assert.deepEqual(calls, ['deep_study_turn', 'study_checked_followup', 'study_math_rewrite', 'study_reply_review']);
-  assert.match(readTutorAnswer(turn.stored).answer, /4\+2/u);
+  assert.equal(readTutorAnswer(turn.stored).answer, repaired);
 });
 
 function conversation(source) {
@@ -769,14 +779,14 @@ test('verification notices in old records or new drafts are shown as tutoring qu
   assert.deepEqual(turn.state, initial.state);
 });
 
-test('fraction-style stage titles are hidden in new, saved and legacy replies without removing mathematical fractions', () => {
+test('fraction-style stage titles and mathematical fractions survive new, saved and legacy replies', () => {
   const body = '1/3 을 곱해 보세요.\n\\(1/3\\)을 원래 식에 대입해 보세요.';
   for (const header of ['1/3 적분하기', '1/3 · 적분하기', '### **1/3 적분하기**', '1단계 / 3단계 · 적분하기']) {
     const reply = header + '\n' + body;
     const current = tutorResponse(JSON.stringify({...guide, reply}), null);
-    assert.equal(readTutorAnswer(current.stored).answer, body);
+    assert.equal(readTutorAnswer(current.stored).answer, reply);
     const state = readTutorAnswer(current.stored).state;
-    assert.equal(readTutorAnswer('[심층해석 기록 v1]\n' + JSON.stringify({answer: reply, state})).answer, body);
-    assert.equal(readTutorAnswer(reply).answer, body);
+    assert.equal(readTutorAnswer('[심층해석 기록 v1]\n' + JSON.stringify({answer: reply, state})).answer, reply);
+    assert.equal(readTutorAnswer(reply).answer, reply);
   }
 });
