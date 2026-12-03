@@ -43,7 +43,7 @@ test('multipart PDF uploads overlap and finish in file order', async () => {
   assert.equal(result.text, '지문');
 });
 
-function setupAttachmentChat() {
+function setupAttachmentChat(post = () => assert.fail('Nothing should be submitted before a file is chosen')) {
   class Element {
     constructor() { this.children = []; this.dataset = {}; this.value = ''; this.handlers = {}; this.classList = {add() {}, toggle() {}}; }
     append(...nodes) { this.children.push(...nodes); }
@@ -53,7 +53,7 @@ function setupAttachmentChat() {
     addEventListener(event, handler) { this.handlers[event] = handler; }
   }
   const nodes = [];
-  const document = {createElement() { const node = new Element(); nodes.push(node); return node; }};
+  const document = {hidden: true, createElement() { const node = new Element(); nodes.push(node); return node; }};
   const view = {querySelector: () => new Element()};
   let material;
   const window = {
@@ -62,8 +62,7 @@ function setupAttachmentChat() {
   };
   const source = fs.readFileSync('output/live-study.js', 'utf8')
     .replace('  window.linkerStudy =', '  window.setupChat = setupChat;\n  window.linkerStudy =');
-  vm.runInNewContext(source, {window, document, AbortController, requestAnimationFrame: callback => callback()});
-  const post = () => assert.fail('Nothing should be submitted before a file is chosen');
+  vm.runInNewContext(source, {window, document, AbortController, crypto, requestAnimationFrame: callback => callback()});
   const chat = window.setupChat(view, 'solve', post, () => {}, () => {});
   chat.enable(true);
   return {chat, material, nodes};
@@ -94,7 +93,7 @@ test('staging multiple files or adding files one by one asks what to explain', a
   assert.ok(nodes.some(node => node.textContent === '지문 해설'));
 });
 
-test('attachment choices stay hidden until the subject is classified', async () => {
+test('attachment shows a common opening immediately and updates it after classification', async () => {
   const {chat, material, nodes} = setupAttachmentChat();
   const math = nodes.find(node => node.className === 'reading-choices math-start-choices');
   const reading = nodes.find(node => node.className === 'reading-choices');
@@ -109,7 +108,10 @@ test('attachment choices stay hidden until the subject is classified', async () 
       read: () => assert.fail('Reuse the transcript returned by inspection')}), true);
     await new Promise(setImmediate);
     assert.equal(math.hidden, true);
-    assert.equal(reading.hidden, true);
+    assert.equal(reading.hidden, false);
+    assert.equal(reading.children[0].textContent, '어떤 도움을 원하세요?');
+    assert.deepEqual(reading.children.slice(1, 4).map(node => node.textContent),
+      ['자료 해설', '핵심 개념 설명', '문제 해설']);
 
     resolve({subject, text: '자료 내용'});
     await new Promise(setImmediate);
@@ -117,4 +119,26 @@ test('attachment choices stay hidden until the subject is classified', async () 
     assert.equal(reading.hidden, false);
     assert.deepEqual(reading.children.slice(1, 4).map(node => node.textContent), labels);
   }
+});
+
+test('an opening selected during classification is sent once with the recognized subject', async () => {
+  const sent = [];
+  const {material, nodes} = setupAttachmentChat(async (path, request) => {
+    sent.push({path, request});
+    return {position: 1, answer: '문학 해설'};
+  });
+  const {promise, resolve} = Promise.withResolvers();
+  assert.equal(material.stage({file: {name: 'scan.jpg'}, image: 'image-data', classify: () => promise,
+    read: () => assert.fail('Reuse the transcript returned by inspection')}), true);
+  const reading = nodes.find(node => node.className === 'reading-choices');
+  const submit = reading.children[3].handlers.click();
+  await new Promise(setImmediate);
+  assert.equal(sent.length, 0);
+  resolve({subject: '국어', genre: '문학', text: '자료 내용'});
+  await submit;
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].path, '/api/chat');
+  const {subject, genre, context, response} = JSON.parse(sent[0].request.question.split('\n')[1]);
+  assert.deepEqual({subject, genre, context, response},
+    {subject: '국어', genre: '문학', context: '자료 내용', response: '문제 해설'});
 });

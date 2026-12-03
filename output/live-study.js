@@ -344,14 +344,14 @@
       }
       return item.recognition;
     }
-    function showInitialQuestion({subject}) {
+    function showInitialQuestion({subject}, status) {
       choices.hidden = subject !== '수학';
       readingChoices.hidden = !choices.hidden;
       const presets = startPresets[subject] ?? startPresets.기타;
       readingPresets.forEach((control, index) => {
         [control.textContent, control.dataset.intent] = presets[index];
       });
-      update();
+      update(status);
       scrollToLatest();
     }
     function splitOpening(item, sections) {
@@ -402,7 +402,9 @@
     async function showOpening(item) {
       retryAnswer.hidden = true;
       reading ??= new AbortController();
-      if (!item.classification) update('첨부 자료를 분석하고 있어요.');
+      if (!item.classification && !item.request && !batch?.all) {
+        showInitialQuestion({subject: '기타'}, '첨부 자료를 분석하고 있어요.');
+      }
       if (!await inspectOpening(item) || problem !== item) return;
       void readOpening(item);
       if (preparing || writing) return;
