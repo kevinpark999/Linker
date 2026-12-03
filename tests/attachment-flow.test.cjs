@@ -44,7 +44,7 @@ test('multipart PDF uploads overlap and finish in file order', async () => {
 });
 
 function setupAttachmentChat(post = () => assert.fail('Nothing should be submitted before a file is chosen'),
-  schedule = setTimeout) {
+  schedule = (callback, delay) => delay === 1000 ? queueMicrotask(callback) : setTimeout(callback, delay)) {
   class Element {
     constructor() { this.children = []; this.dataset = {}; this.value = ''; this.handlers = {}; this.classList = {add() {}, toggle() {}}; }
     append(...nodes) { this.children.push(...nodes); }
@@ -74,21 +74,23 @@ function setupAttachmentChat(post = () => assert.fail('Nothing should be submitt
 test('slow classification exposes usable choices within the first-question budget', async () => {
   const sent = [];
   const {promise, resolve} = Promise.withResolvers();
-  let expire;
+  const timers = new Map();
   const {material, nodes} = setupAttachmentChat(async (path, request) => {
     sent.push(JSON.parse(request.question.split('\n')[1]));
     return {position: 1, answer: '해설'};
   }, (callback, delay) => {
-    assert.ok(delay < 900);
-    expire = callback;
+    timers.set(delay, callback);
   });
   material.stage({file: {name: 'attachment.jpg'}, image: 'image-data',
     classify: () => new Promise(() => {}),
     read: () => promise});
   await new Promise(setImmediate);
-  expire();
+  timers.get(650)();
   await new Promise(setImmediate);
   const reading = nodes.find(node => node.className === 'reading-choices');
+  assert.equal(reading.hidden, true);
+  timers.get(1000)();
+  await new Promise(setImmediate);
   assert.equal(reading.hidden, false);
   const submitted = reading.children[1].handlers.click();
   resolve({text: '첫 장면', subject: '국어', genre: '문학'});
@@ -200,4 +202,20 @@ test('an opening selected during transcription is sent once with the recognized 
   const {subject, genre, context, response} = JSON.parse(sent[0].request.question.split('\n')[1]);
   assert.deepEqual({subject, genre, context, response},
     {subject: '국어', genre: '문학', context: '자료 내용', response: '문제 해설만'});
+});
+
+test('each literature passage is displayed with a divider before its commentary', async () => {
+  const {material, nodes} = setupAttachmentChat(async () => ({position: 1, answer:
+    '① 첫 대목의 원문. 이어지는 말.\n\n---\n\n첫 해설.\n\n② 다음 대목의 원문. 이어지는 행동.\n---\n둘째 해설.'}));
+  material.stage({file: {name: '문학.jpg'}, image: 'image-data',
+    classify: async () => ({subject: '국어', genre: '문학'}),
+    read: async () => ({text: '자료 내용'})});
+  await new Promise(setImmediate);
+  const reading = nodes.find(node => node.className === 'reading-choices');
+  await reading.children[1].handlers.click();
+  const answer = nodes.find(node => node.className === 'live-message assistant');
+  assert.deepEqual(answer.children.map(node => node.className), [
+    'answer-paragraph', 'answer-divider', 'answer-paragraph',
+    'answer-paragraph', 'answer-divider', 'answer-paragraph'
+  ]);
 });

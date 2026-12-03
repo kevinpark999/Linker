@@ -24,6 +24,7 @@
     return subject ? {subject} : {subject: '기타'};
   }
   const firstQuestionBudget = 650;
+  const openingQuestionDelay = 1000;
 
   const startPresets = {
     국어: [['지문 해설', 'passage'], ['지문 해설과 문제 해설', 'both'], ['문제 해설만', 'questions']],
@@ -60,6 +61,7 @@
     let turns = 0, revision = 0, enabled = false, preparing = false, writing = false;
 
     transcript.hidden = choices.hidden = readingChoices.hidden = batchChoices.hidden = true;
+    for (const group of [choices, readingChoices, batchChoices]) group.classList.add('question-entrance');
     transcript.setAttribute('role', 'log');
     choices.setAttribute('role', 'group');
     choices.setAttribute('aria-label', '어떤 도움을 원하세요?');
@@ -121,7 +123,12 @@
     function scrollToLatest() { reader.scrollTop = reader.scrollHeight; }
     function renderAnswer(node, text) {
       node.replaceChildren();
-      for (const block of text.trim().split(/\n[ \t]*\n+/u)) {
+      const blocks = text.trim().replace(/(?:^|\n)[ \t]*---[ \t]*(?=\n|$)/gu, '\n\n---\n\n').trim();
+      for (const block of blocks.split(/\n[ \t]*\n+/u)) {
+        if (block === '---') {
+          node.append(element('hr', 'answer-divider'));
+          continue;
+        }
         const heading = block.match(/^(?:#{1,6})\s+([^\n]+)(?:\n|$)/u);
         if (heading) {
           node.append(element('h3', 'answer-heading', heading[1]));
@@ -467,6 +474,8 @@
           : mode === 'think' ? '처음부터 모르겠어요' : '';
         await sendOpening(request, korean ? 'direct' : undefined);
       } else {
+        await new Promise(resolve => setTimeout(resolve, openingQuestionDelay));
+        if (problem !== item || !enabled || preparing || writing) return;
         showInitialQuestion(item.classification);
       }
     }
@@ -524,6 +533,7 @@
       let completed;
       let draft;
       let draftText;
+      let draftTail = '';
       let followedTop;
       let follow = true;
       const followAnswer = () => {
@@ -550,7 +560,17 @@
           draftText = document.createTextNode('');
           draft.append(draftText);
         }
-        draftText.appendData(text);
+        const combined = draftTail + text;
+        draftTail = combined.match(/\n-{0,3}$/u)?.[0] ?? '';
+        const visible = draftTail ? combined.slice(0, -draftTail.length) : combined;
+        const parts = visible.split(/\n---(?=\n|$)\n?/u);
+        parts.forEach((part, index) => {
+          if (index) {
+            draftText = document.createTextNode('');
+            draft.append(element('hr', 'answer-divider'), draftText);
+          }
+          draftText.appendData(part);
+        });
         if (!document.hidden) followAnswer();
       };
       const stop = () => {
@@ -570,7 +590,7 @@
       const tick = now => {
         frame = undefined;
         if (pending !== attempt) { stop(); return; }
-        const rate = finishRate ?? Math.max(55, Math.min(480, buffer.length * 3));
+        const rate = finishRate ?? Math.max(42, Math.min(210, buffer.length * 2));
         credit += rate * Math.min(40, lastFrame === undefined ? 16 : now - lastFrame) / 1000;
         lastFrame = now;
         const count = Math.min(buffer.length, Math.floor(credit));
@@ -610,7 +630,7 @@
         problem = null;
         if (!draft && !buffer.length && animate()) showDelta(turn.answer);
         if (buffer.length) {
-          finishRate = Math.max(90, Math.min(820, buffer.length / 1.25));
+          finishRate = Math.max(55, Math.min(380, buffer.length / 2.1));
           if (animate()) await new Promise(resolve => { finish = resolve; });
           else append(buffer.splice(0).join(''));
         }
