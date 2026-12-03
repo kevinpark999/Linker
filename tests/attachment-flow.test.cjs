@@ -43,7 +43,7 @@ test('multipart PDF uploads overlap and finish in file order', async () => {
   assert.equal(result.text, '지문');
 });
 
-test('staging multiple files or adding files one by one asks what to explain', async () => {
+function setupAttachmentChat() {
   class Element {
     constructor() { this.children = []; this.dataset = {}; this.value = ''; this.handlers = {}; this.classList = {add() {}, toggle() {}}; }
     append(...nodes) { this.children.push(...nodes); }
@@ -66,6 +66,11 @@ test('staging multiple files or adding files one by one asks what to explain', a
   const post = () => assert.fail('Nothing should be submitted before a file is chosen');
   const chat = window.setupChat(view, 'solve', post, () => {}, () => {});
   chat.enable(true);
+  return {chat, material, nodes};
+}
+
+test('staging multiple files or adding files one by one asks what to explain', async () => {
+  const {chat, material, nodes} = setupAttachmentChat();
   const file = name => ({file: {name}, image: 'image-data',
     classify: async () => ({subject: '국어', genre: '문학', text: '지문'}),
     read: () => assert.fail('Reuse the transcript returned by inspection')});
@@ -87,4 +92,29 @@ test('staging multiple files or adding files one by one asks what to explain', a
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(list.hidden, true);
   assert.ok(nodes.some(node => node.textContent === '지문 해설'));
+});
+
+test('attachment choices stay hidden until the subject is classified', async () => {
+  const {chat, material, nodes} = setupAttachmentChat();
+  const math = nodes.find(node => node.className === 'reading-choices math-start-choices');
+  const reading = nodes.find(node => node.className === 'reading-choices');
+  for (const [subject, labels] of [
+    ['국어', ['지문 해설', '지문 해설과 문제 해설', '문제 해설만']],
+    ['기타', ['자료 해설', '핵심 개념 설명', '문제 해설']]
+  ]) {
+    chat.open();
+    const {promise, resolve} = Promise.withResolvers();
+    assert.equal(material.stage({file: {name: 'scan.jpg'}, image: 'image-data',
+      classify: () => promise,
+      read: () => assert.fail('Reuse the transcript returned by inspection')}), true);
+    await new Promise(setImmediate);
+    assert.equal(math.hidden, true);
+    assert.equal(reading.hidden, true);
+
+    resolve({subject, text: '자료 내용'});
+    await new Promise(setImmediate);
+    assert.equal(math.hidden, true);
+    assert.equal(reading.hidden, false);
+    assert.deepEqual(reading.children.slice(1, 4).map(node => node.textContent), labels);
+  }
 });

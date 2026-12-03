@@ -402,9 +402,8 @@
     async function showOpening(item) {
       retryAnswer.hidden = true;
       reading ??= new AbortController();
-      const inspection = inspectOpening(item);
-      if (!item.classification && !batch?.all) showInitialQuestion(item.hint);
-      if (!await inspection || problem !== item) return;
+      if (!item.classification) update('첨부 자료를 분석하고 있어요.');
+      if (!await inspectOpening(item) || problem !== item) return;
       void readOpening(item);
       if (preparing || writing) return;
       if (item.selection && !item.request) {
