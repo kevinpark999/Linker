@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { classifyUploadedPDF, materialFocus, materialSection, pdfPartBytes, readUploadedPDF } from './materials.mjs';
+import { classifyUploadedPDF, classifyUploadedPDFHeader, materialFocus, materialSection, pdfPartBytes, readUploadedPDF } from './materials.mjs';
 
 const partSize = 2000000;
 const maxSize = 10000000;
@@ -52,9 +52,9 @@ export async function uploadPDF(body, userId, fetcher = fetch) {
     return part.id;
   }
   const deleteFile = id => request('files/' + id, undefined, 'DELETE', 3000).catch(() => {});
-  async function recognizeFile(id, classify, section, keep, focus) {
+  async function recognizeFile(id, classify, section, keep, focus, inspect = false) {
     try {
-      return ok(await readUploadedPDF(id, fetcher, classify, section, false, focus));
+      return ok(await readUploadedPDF(id, fetcher, classify, section, inspect, focus));
     } finally {
       if (!keep) await deleteFile(id);
     }
@@ -88,13 +88,15 @@ export async function uploadPDF(body, userId, fetcher = fetch) {
   }
   if (body.action === 'classify-pdf') {
     if (!upload.fileId || !upload.shared) return bad;
+    if (body.headerOnly === true) return ok(await classifyUploadedPDFHeader(upload.fileId, fetcher));
     return ok(await classifyUploadedPDF(upload.fileId, fetcher));
   }
   if (body.action === 'read-pdf') {
     if (!upload.fileId) return bad;
     const section = materialSection(body.section);
     if (!upload.shared && (upload.sectionCount ? !section || section.number > upload.sectionCount : section)) return bad;
-    return recognizeFile(upload.fileId, false, section, Boolean(upload.shared || upload.sectionCount), materialFocus(body.focus));
+    return recognizeFile(upload.fileId, false, section, Boolean(upload.shared || upload.sectionCount), materialFocus(body.focus),
+      body.inspect === true && !section);
   }
   if (!upload.id) return bad;
   const path = 'uploads/' + upload.id;

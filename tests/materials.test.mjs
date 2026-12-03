@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {validateImage, validatePDF, readMaterial, classifyMaterial, classifyTextMaterial, findProblem} from '../server/materials.mjs';
+import {validateImage, validatePDF, readMaterial, classifyMaterial, classifyTextHeader, classifyTextMaterial, findProblem} from '../server/materials.mjs';
 
 const mock = (answer, annotations = []) => async (_, options) => {
   const payload = JSON.parse(options.body);
@@ -59,6 +59,16 @@ test('first attachment returns the subject alongside the original-language trans
   const literature = await readMaterial(image, mock(JSON.stringify({text: '소설 지문', subject: '국어', genre: '문학'})), {classify: true});
   assert.deepEqual(literature, {text: '소설 지문', subject: '국어', genre: '문학'});
 });
+test('opening header classification inspects only the first two nonempty text lines', async () => {
+  const result = await classifyTextHeader('국어 영역\n\n첫 대목\n뒤쪽 문항', (url, options) => {
+    const payload = JSON.parse(options.body);
+    assert.equal(payload.input[0].content, '국어 영역\n첫 대목');
+    assert.equal(payload.max_output_tokens, 64);
+    return mock('{"subject":"국어","genre":"문학"}')(url, options);
+  });
+  assert.deepEqual(result, {subject: '국어', genre: '문학'});
+});
+
 test('fast attachment classification identifies different passages without returning a transcript', async () => {
   const result = await classifyMaterial('data:image/png;base64,example', async (url, options) => {
     const payload = JSON.parse(options.body);

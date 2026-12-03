@@ -43,7 +43,8 @@ test('multipart PDF uploads overlap and finish in file order', async () => {
   assert.equal(result.text, '지문');
 });
 
-function setupAttachmentChat(post = () => assert.fail('Nothing should be submitted before a file is chosen')) {
+function setupAttachmentChat(post = () => assert.fail('Nothing should be submitted before a file is chosen'),
+  schedule = setTimeout) {
   class Element {
     constructor() { this.children = []; this.dataset = {}; this.value = ''; this.handlers = {}; this.classList = {add() {}, toggle() {}}; }
     append(...nodes) { this.children.push(...nodes); }
@@ -62,11 +63,39 @@ function setupAttachmentChat(post = () => assert.fail('Nothing should be submitt
   };
   const source = fs.readFileSync('output/live-study.js', 'utf8')
     .replace('  window.linkerStudy =', '  window.setupChat = setupChat;\n  window.linkerStudy =');
-  vm.runInNewContext(source, {window, document, AbortController, crypto, requestAnimationFrame: callback => callback()});
+  vm.runInNewContext(source, {window, document, AbortController, crypto, setTimeout: schedule, clearTimeout,
+    requestAnimationFrame: callback => callback()});
   const chat = window.setupChat(view, 'solve', post, () => {}, () => {});
   chat.enable(true);
   return {chat, material, nodes};
 }
+
+test('slow classification exposes usable choices within the first-question budget', async () => {
+  const sent = [];
+  const {promise, resolve} = Promise.withResolvers();
+  let expire;
+  const {material, nodes} = setupAttachmentChat(async (path, request) => {
+    sent.push(JSON.parse(request.question.split('\n')[1]));
+    return {position: 1, answer: '해설'};
+  }, (callback, delay) => {
+    assert.ok(delay < 900);
+    expire = callback;
+  });
+  material.stage({file: {name: 'attachment.jpg'}, image: 'image-data',
+    classify: () => new Promise(() => {}),
+    read: () => promise});
+  await new Promise(setImmediate);
+  expire();
+  await new Promise(setImmediate);
+  const reading = nodes.find(node => node.className === 'reading-choices');
+  assert.equal(reading.hidden, false);
+  const submitted = reading.children[1].handlers.click();
+  resolve({text: '첫 장면', subject: '국어', genre: '문학'});
+  await submitted;
+  assert.equal(sent[0].subject, '국어');
+  assert.equal(sent[0].genre, '문학');
+  assert.equal(sent[0].response, '자료 해설');
+});
 
 test('staging multiple files or adding files one by one asks what to explain', async () => {
   const {chat, material, nodes} = setupAttachmentChat();

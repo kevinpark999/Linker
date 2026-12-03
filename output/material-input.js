@@ -63,6 +63,21 @@
       return dataURL(converted);
     } finally { bitmap.close(); }
   }
+  async function imageHeader(file) {
+    const bitmap = await createImageBitmap(file);
+    try {
+      const height = Math.max(1, Math.ceil(bitmap.height * .36));
+      const scale = Math.min(1, 1050 / bitmap.width);
+      const canvas = make('canvas');
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(height * scale));
+      const context = canvas.getContext('2d');
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(bitmap, 0, 0, bitmap.width, height, 0, 0, canvas.width, canvas.height);
+      return await dataURL(await jpeg(canvas));
+    } finally { bitmap.close(); }
+  }
 
   window.linkerMaterial = function(view, post, {status, stage, stageBatch, busy, demo = false}) {
     const composer = view.querySelector('.composer');
@@ -91,7 +106,7 @@
     const take = button('촬영'), close = button('취소');
     camera.append(video, take, close);
     composer.append(camera);
-    let stream, cameraRequest = 0, revision = 0, attachment;
+    let stream, cameraRequest = 0, revision = 0, attachment, previewURL;
     let enabled = demo, locked = false, loading = false;
     const sync = () => controls.forEach(control => { control.disabled = !enabled || locked || loading; });
     function stopCamera() {
@@ -152,14 +167,17 @@
       attachment = null;
       preview.replaceChildren();
       preview.hidden = true;
+      if (previewURL) URL.revokeObjectURL(previewURL);
+      previewURL = null;
     }
     async function prepareFile(file) {
       if (file.type === 'text/plain' || /\.txt$/i.test(file.name)) {
         if (file.size > 12000) throw new Error('텍스트 파일은 12KB 이하로 선택해 주세요.');
         const text = (await file.text()).trim();
         if (!text || text.length > 3000) throw new Error('내용이 있는 3000자 이하의 텍스트 파일을 선택해 주세요.');
-        return {file, sample: text.slice(0, 300), classify: options => post('/api/material', {text}, options),
-          read: async (options, section) => section ? post('/api/material', {text, section}, options) : {text}};
+        return {file, sample: text.slice(0, 300), classify: options => post('/api/material', {text, headerOnly: true}, options),
+          read: async (options, section, focus, opening) => opening || section
+            ? post('/api/material', {text, section}, options) : {text}};
       }
       if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
         if (file.size > pdfLimit) throw new Error('PDF는 10MB 이하로 선택해 주세요.');
@@ -180,11 +198,11 @@
           file,
           async classify(options) {
             const {recognitionTicket: ticket, pdf} = await prepare(options);
-            return post('/api/material', ticket ? {action: 'classify-pdf', ticket} : {pdf, classifyOnly: true}, options);
+            return post('/api/material', ticket ? {action: 'classify-pdf', ticket, headerOnly: true} : {pdf, headerOnly: true}, options);
           },
-          async read(options, section, focus) {
+          async read(options, section, focus, inspect) {
             const {recognitionTicket: ticket, pdf} = await prepare(options);
-            return post('/api/material', ticket ? {action: 'read-pdf', ticket, section, focus} : {pdf, section, focus}, options);
+            return post('/api/material', ticket ? {action: 'read-pdf', ticket, section, focus, inspect} : {pdf, section, focus, inspect}, options);
           },
           release() {
             const current = prepared;
@@ -194,11 +212,13 @@
           }
         };
       }
-      const image = await imageData(file);
+      if (file.size > 12000000) throw new Error('사진은 12MB 이하로 선택해 주세요.');
+      let original;
+      const fullImage = () => original ??= imageData(file).catch(error => { original = null; throw error; });
       return {
-        file, image,
-        classify: options => post('/api/material', {image, classifyOnly: true}, options),
-        read: (options, section, focus) => post('/api/material', {image, section, focus}, options)
+        file, image: true,
+        classify: async options => post('/api/material', {image: await imageHeader(file).catch(fullImage), headerOnly: true}, options),
+        read: async (options, section, focus, inspect) => post('/api/material', {image: await fullImage(), section, focus, inspect}, options)
       };
     }
     async function select(selected) {
@@ -234,7 +254,8 @@
         clear();
         attachment = item;
         if (item.image) {
-          const thumb = make('img'); thumb.src = item.image; thumb.alt = '첨부한 자료 사진'; preview.append(thumb);
+          const thumb = make('img'); thumb.src = previewURL = URL.createObjectURL(file);
+          thumb.alt = '첨부한 자료 사진'; preview.append(thumb);
         }
         const remove = button('첨부 삭제');
         remove.addEventListener('click', () => { clear(); status(''); });
