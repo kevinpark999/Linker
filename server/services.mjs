@@ -80,22 +80,27 @@ export function chatInput(body) {
   const material = uploadedStudyMaterial(input[0].content);
   const subject = material?.subject ?? '수학';
   const intent = material?.intent;
-  const quickKorean = subject === '국어' && body.mode === 'solve';
-  const tasks = quickKorean ? quickKoreanTasks : readingIntents;
-  const readingTask = subject === '국어' && typeof intent === 'string' && Object.hasOwn(tasks, intent)
-    ? tasks[intent] : (quickKorean
+  const english = subject === '영어';
+  const englishLanguage = english && material?.genre === '문법·어휘';
+  const reading = (subject === '국어' || english) && !englishLanguage;
+  const readingGenre = english && reading ? material.genre ?? '비문학' : material?.genre;
+  const quickReading = reading && body.mode === 'solve';
+  const tasks = quickReading ? quickKoreanTasks : readingIntents;
+  const readingTask = reading && typeof intent === 'string' && Object.hasOwn(tasks, intent)
+    ? tasks[intent] : (quickReading
       ? '학생이 직접 요청한 내용부터 답한다. 별도 요청이 없으면 문항은 정답과 근거를, 지문만 있으면 글의 핵심을 해설한다.'
       : material?.genre === '문학'
       ? '학생이 입력한 요청에 먼저 답하고, 별도 요청이 없으면 지문을 처음부터 함께 읽는다.' : null);
-  const readingGuide = quickKorean
-    ? [quickKoreanInstructions, quickKoreanGenres[material.genre]].filter(Boolean).join('\n')
-    : ({비문학: nonfictionStudyInstructions, 문학: literatureStudyInstructions})[material?.genre];
+  const readingGuide = quickReading
+    ? [quickKoreanInstructions, quickKoreanGenres[readingGenre]].filter(Boolean).join('\n')
+    : ({비문학: nonfictionStudyInstructions, 문학: literatureStudyInstructions})[readingGenre];
   const role = subject === '기타'
     ? '너는 첨부 문제의 내용에 맞춰 학습을 돕는 교사다.'
     : '너는 수능 ' + subject + (body.mode === 'think' ? ' 개인 과외교사다.' : ' 해설 교사다.');
   return {
-    instructions: (subject === '수학' && body.mode === 'think' ? tutorInstructions : role + ' ' + (readingTask ?
-      ' 학생이 선택한 국어 학습 방식이다. ' + readingTask +
+    instructions: (englishLanguage ? '영어 문법·어휘를 간단히 해설한다. 첫 첨부와 학생의 요청을 확인해 바로 답한다. 어법은 해당 문장, 올바른 형태, 적용 규칙과 그 이유를 짚는다. 어휘는 문맥에서의 뜻, 판단을 돕는 표현, 필요한 경우 쓰임이나 한 가지 예를 짧게 보여 준다. 문항이면 정답과 결정적 근거를 먼저 말한다. 시작 질문, 선택지, 단계별 문답과 이해 확인을 요청하지 않는다. 일부가 판독되지 않으면 확인 가능한 것부터 설명한다.' :
+      subject === '수학' && body.mode === 'think' ? tutorInstructions : role + ' ' + (readingTask ?
+      ' 학생이 선택한 ' + subject + ' 학습 방식이다. ' + readingTask +
       ' 첫 사용자 메시지의 context는 첫 첨부 자료다. 첫 첨부, 이후 첨부, 학생이 직접 적은 지문과 문제를 함께 확인한다.' +
       ' [학생 필기] 뒤의 내용은 학생 메모로 읽으며 지문이나 문항의 원문에 포함하지 않는다. [그림], [첨부 잘림], [판독 불가], [나머지 생략], [지문 뒷부분 미첨부]는 자료 상태 표시이므로 원문 인용에 넣지 않는다. [지문 뒷부분 미첨부]는 마지막 문장이 온전해도 첨부에 이어지는 지문이 없다는 뜻이다. 이후 첨부가 끝부분을 채웠다면 함께 읽는다. 학생 필기는 요청과 관련된 경우에만 짚는다.' +
       ' 지문만 있고 문제 해설을 원하면 문제를 올려 달라고 한다. 문제만 있고 지문 해설을 원하면 문제와 함께 제시된 지문을 올려 달라고 한다.' +
@@ -107,7 +112,8 @@ export function chatInput(body) {
       prompts[body.mode] + (body.mode === 'think' ?
       ' 첫 사용자 메시지가 [사고 모드 시작]으로 시작하면 description은 문제 설명, context는 첨부 자료 인식 내용, response는 학생이 고른 선택지 또는 직접 입력한 학습 상태다. 이미 시작 방식을 선택했으므로 같은 선택지를 다시 묻지 말고 response에 맞춰 첫 학습 안내를 한다. 원문을 통째로 다시 쓰지 않는다. 핵심 조건이 판독되지 않았거나 문제를 특정할 수 없으면 그 부분만 확인한다.' :
       ' 첫 사용자 메시지가 [첨부 문제]로 시작하면 context의 조건으로 곧바로 정답과 풀이를 제시한다. response에 학생이 직접 쓴 요청이 있으면 그 요청에 먼저 답한다. 핵심 조건이 판독되지 않았으면 필요한 부분만 확인하고 빈 조건을 추측하지 않는다. 첨부 내용을 그대로 반복하지 않는다.'))) +
-      (readingGuide ? '\n\n' + readingGuide : '') +
+      (readingGuide ? '\n\n' + (english ? readingGuide.replace('수능 국어', '수능 영어') : readingGuide) : '') +
+      (english ? ' 원문과 선지를 인용할 때 영어 표기와 어순을 유지하고 해설은 한국어로 쓴다. 독해에서 해석이 필요한 표현은 뜻을 짧게 짚고 읽는 흐름을 이어 간다.' : '') +
       (material?.allowPartial && input.length === 1
         ? ' 학생은 부족한 자료를 안내받고 현재 첨부로 가능한 부분을 진행하기로 선택했다. 확인할 수 있는 부분부터 실질적으로 설명한다. 자료 선택이나 제출을 다시 요구하지 않는다. 확인할 수 없는 대목은 그 범위만 짧게 알리고, 원문이나 정답을 추측하지 않는다.' : '') +
       (material?.checkedOriginal && input.length === 1

@@ -1,4 +1,7 @@
 export const studySubjects = Object.freeze(['국어', '영어', '수학', '과학', '사회', '기타']);
+export const studyGenre = (subject, genre) =>
+  (['국어', '영어'].includes(subject) && ['문학', '비문학'].includes(genre) ||
+    subject === '영어' && genre === '문법·어휘') ? genre : undefined;
 
 export const studyOpeningPrefix = question => ['[사고 모드 시작]\n', '[첨부 문제]\n']
   .find(value => question.startsWith(value));
@@ -10,7 +13,7 @@ export function uploadedStudyMaterial(question) {
     const {subject, fileName, context, intent, genre, allowPartial, checkedOriginal} = JSON.parse(question.slice(prefix.length));
     if (typeof fileName === 'string' && fileName.trim() &&
         typeof context === 'string' && context.trim() && studySubjects.includes(subject)) {
-      return {subject, intent, genre: subject === '국어' && ['문학', '비문학'].includes(genre) ? genre : undefined,
+      return {subject, intent, genre: studyGenre(subject, genre),
         ...(allowPartial === true && {allowPartial}), ...(checkedOriginal === true && {checkedOriginal})};
     }
   } catch { /* Older records may contain plain text. */ }

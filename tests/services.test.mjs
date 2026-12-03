@@ -72,6 +72,20 @@ test('quick Korean gives a complete answer for each intent using the correspondi
   }
 });
 
+test('English reading reuses the reading guides and grammar uses immediate explanation in both modes', () => {
+  const input = (mode, genre) => chatInput({mode, messages: [{role: 'user', content: '[첨부 문제]\n' +
+    JSON.stringify({fileName: '영어.txt', context: 'She goes to school.', subject: '영어', genre, intent: 'passage'})}]});
+  assert.match(input('think', '비문학').instructions, /수능 영어 비문학은 학생과 같은 위치/);
+  assert.match(input('think', '문학').instructions, /check에 이해 확인 질문/);
+  assert.match(input('solve', '문학').instructions, /같은 응답에서 정리한다/);
+  for (const mode of ['think', 'solve']) {
+    const {instructions} = input(mode, '문법·어휘');
+    assert.match(instructions, /^영어 문법·어휘를 간단히 해설한다/);
+    assert.match(instructions, /이해 확인을 요청하지 않는다/);
+    assert.doesNotMatch(instructions, /check에 이해 확인 질문/);
+  }
+});
+
 test('NEIS search passes school type and shows location for matching school names', async () => {
   const schools = await searchSchools('서울고등학교', '고등학교', async value => {
     const url = new URL(value);

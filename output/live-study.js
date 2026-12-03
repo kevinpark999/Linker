@@ -17,6 +17,12 @@
 
   function subjectHint(item) {
     const label = item.file.name + '\n' + (item.sample ?? '').split(/\r?\n/u).filter(line => line.trim()).slice(0, 2).join('\n');
+    if (/영어|\bEnglish\b|^(?:Grammar|Vocabulary)\b/imu.test(label)) {
+      const genre = /비문학|독해|\bReading\b/iu.test(label) ? '비문학' :
+        /문학|\bLiterature\b/iu.test(label) ? '문학' :
+          /문법|어법|어휘|단어|\b(?:Grammar|Vocabulary)\b/iu.test(label) ? '문법·어휘' : undefined;
+      return {subject: '영어', ...(genre && {genre})};
+    }
     if (/비문학|국어\s*독서/.test(label)) return {subject: '국어', genre: '비문학'};
     if (/문학|고전\s*소설|현대\s*(?:시|소설)/.test(label)) return {subject: '국어', genre: '문학'};
     const subject = ['국어', '영어', '수학', '과학', '사회'].find(name =>
@@ -25,10 +31,13 @@
   }
   const firstQuestionBudget = 650;
   const openingQuestionDelay = 1000;
+  const englishLanguage = material => material?.subject === '영어' && material?.genre === '문법·어휘';
+  const readingSubject = subject => subject === '국어' || subject === '영어';
+  const needsOpeningClassification = material => material?.subject === '기타' ||
+    material?.subject === '영어' && !material.genre;
 
   const startPresets = {
     국어: [['지문 해설', 'passage'], ['지문 해설과 문제 해설', 'both'], ['문제 해설만', 'questions']],
-    영어: [['영어 지문 해설', 'direct'], ['문장 구조·어휘 설명', 'direct'], ['영어 문제 해설', 'direct']],
     과학: [['과학 개념 설명', 'direct'], ['실험·그래프 해석', 'direct'], ['과학 문제 해설', 'direct']],
     사회: [['사회 개념·배경 설명', 'direct'], ['자료·사례 해석', 'direct'], ['사회 문제 해설', 'direct']],
     기타: [['자료 해설', 'direct'], ['핵심 개념 설명', 'direct'], ['문제 해설', 'direct']]
@@ -402,7 +411,7 @@
       const intent = request?.intent;
       const needsFocus = !result.text || (intent === 'questions' || intent === 'direct') &&
         /\[나머지 생략\]/u.test(result.text);
-      if (problem !== item || item.classification.subject !== '국어' || !intent || !needsFocus) return result;
+      if (problem !== item || !readingSubject(item.classification.subject) || !intent || !needsFocus) return result;
       try {
         const focused = await item.read({signal: reading.signal}, item.section, {intent, response: request.response});
         if (!focused?.text) return result;
@@ -428,7 +437,7 @@
     function showInitialQuestion({subject}) {
       choices.hidden = subject !== '수학';
       readingChoices.hidden = !choices.hidden;
-      const presets = startPresets[subject] ?? startPresets.기타;
+      const presets = startPresets[subject === '영어' ? '국어' : subject] ?? startPresets.기타;
       readingPresets.forEach((control, index) => {
         [control.textContent, control.dataset.intent] = presets[index];
       });
@@ -441,7 +450,8 @@
         read: item.read, classification: {subject: section.subject, genre: section.genre}
       }));
       const deferred = {
-        source: item, request: item.request, selection: item.selection, draft: directInput.value || input.value
+        source: item, request: item.request?.response ? item.request : undefined, selection: item.selection,
+        draft: directInput.value || input.value
       };
       preparing = writing = false;
       choices.hidden = readingChoices.hidden = missingChoices.hidden = retryAnswer.hidden = true;
@@ -489,12 +499,13 @@
       if (!item.classification) update('과목을 확인하고 있어요.');
       item.hint ??= subjectHint(item);
       let deadline;
-      const inspection = item.classification || item.hint.subject !== '기타'
+      const inspection = item.classification && !needsOpeningClassification(item.classification) || !needsOpeningClassification(item.hint)
         ? Promise.resolve(Boolean(item.classification ??= item.hint))
         : Promise.race([inspectOpening(item), new Promise(resolve => {
           deadline = setTimeout(() => { item.classification ??= item.hint; resolve(true); }, firstQuestionBudget);
         })]).finally(() => clearTimeout(deadline));
-      void readOpening(item).then(result => {
+      const recognition = readOpening(item);
+      void recognition.then(result => {
         if (problem !== item || !enabled) return;
         if (!item.section && result.sections?.length > 1) {
           splitOpening(item, result.sections);
@@ -511,6 +522,10 @@
       });
       if (!await inspection || problem !== item) return;
       if (preparing || writing) return;
+      if (englishLanguage(item.classification) && !item.request) {
+        await sendOpening('');
+        return;
+      }
       if (item.selection && !item.request) {
         showMathEntry(item.selection, item.draft);
         return;
@@ -527,15 +542,20 @@
       if (item.request) {
         await sendOpening(item.request.response, item.request.intent);
       } else if (batch?.all && batch.current === item) {
-        const korean = item.classification.subject === '국어';
-        const request = korean
+        const reading = readingSubject(item.classification.subject);
+        const request = reading
           ? '이 자료에 있는 지문이나 문제를 순서대로 해설해 주세요.'
           : mode === 'think' ? '처음부터 모르겠어요' : '';
-        await sendOpening(request, korean ? 'direct' : undefined);
+        await sendOpening(request, reading ? 'direct' : undefined);
       } else {
         await new Promise(resolve => setTimeout(resolve, openingQuestionDelay));
+        if (needsOpeningClassification(item.classification)) {
+          await Promise.race([item.inspection ?? recognition, recognition]);
+          if (needsOpeningClassification(item.classification)) await recognition;
+        }
         if (problem !== item || !enabled || preparing || writing) return;
-        showInitialQuestion(item.classification);
+        if (englishLanguage(item.classification)) await sendOpening('');
+        else showInitialQuestion(item.classification);
       }
     }
     async function sendOpening(response, intent) {
@@ -588,7 +608,7 @@
         update('문제와 설명을 합쳐 4000자 이내로 보내 주세요.');
         return;
       }
-      if (!turns && subject === '국어' && intent && !request.allowPartial) {
+      if (!turns && readingSubject(subject) && !englishLanguage(item.classification) && intent && !request.allowPartial) {
         try {
           if (request.checkedContext !== context) {
             update('선택한 해설에 필요한 자료를 확인하고 있어요.');

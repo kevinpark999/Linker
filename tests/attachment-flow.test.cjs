@@ -154,7 +154,7 @@ test('independent sections in a single upload get a choice before any explanatio
   assert.equal(chooser.hidden, true);
 });
 
-test('slow classification exposes usable choices within the first-question budget', async () => {
+test('an unlabelled English grammar attachment is explained without a provisional opening question', async () => {
   const sent = [];
   const {promise, resolve} = Promise.withResolvers();
   const timers = new Map();
@@ -174,13 +174,13 @@ test('slow classification exposes usable choices within the first-question budge
   assert.equal(reading.hidden, true);
   timers.get(1000)();
   await new Promise(setImmediate);
-  assert.equal(reading.hidden, false);
-  const submitted = reading.children[1].handlers.click();
-  resolve({text: '첫 장면', subject: '국어', genre: '문학'});
-  await submitted;
-  assert.equal(sent[0].subject, '국어');
-  assert.equal(sent[0].genre, '문학');
-  assert.equal(sent[0].response, '자료 해설');
+  assert.equal(reading.hidden, true);
+  resolve({text: 'She go to school every day.', subject: '영어', genre: '문법·어휘'});
+  await new Promise(setImmediate);
+  assert.equal(reading.hidden, true);
+  assert.equal(sent[0].subject, '영어');
+  assert.equal(sent[0].genre, '문법·어휘');
+  assert.equal(sent[0].response, '');
 });
 
 test('staging multiple files or adding files one by one asks what to explain', async () => {
@@ -214,7 +214,7 @@ test('classification and transcription begin together, and the opening needs onl
   const reading = nodes.find(node => node.className === 'reading-choices');
   for (const [subject, labels] of [
     ['국어', ['지문 해설', '지문 해설과 문제 해설', '문제 해설만']],
-    ['기타', ['자료 해설', '핵심 개념 설명', '문제 해설']]
+    ['영어', ['지문 해설', '지문 해설과 문제 해설', '문제 해설만']]
   ]) {
     chat.open();
     const {promise, resolve} = Promise.withResolvers();
@@ -232,7 +232,7 @@ test('classification and transcription begin together, and the opening needs onl
     assert.equal(reading.hidden, true);
     assert.equal(readingStarted, true);
 
-    resolve({subject});
+    resolve({subject, ...(subject === '영어' && {genre: '비문학'})});
     await new Promise(setImmediate);
     assert.equal(math.hidden, true);
     assert.equal(reading.hidden, false);
