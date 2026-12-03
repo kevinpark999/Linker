@@ -118,6 +118,12 @@
         preparing = value;
         send.disabled = !enabled || Boolean(pending) || preparing;
         updateCheck();
+        if (!value && batch?.autoStart) {
+          const current = batch;
+          Promise.resolve().then(() => {
+            if (batch === current && current.autoStart && !preparing) startBatchItem(current.autoStart);
+          });
+        }
       }
     });
     continueWithMaterial.addEventListener('click', () => {
@@ -215,8 +221,10 @@
     function clearAttachments() {
       for (const url of attachmentURLs) URL.revokeObjectURL(url);
       attachmentURLs.clear();
-      for (const item of uploads) item.release?.();
-      uploads.clear();
+      for (const item of uploads) {
+        uploads.delete(item);
+        item.release?.();
+      }
     }
     function batchItemLabel(item) {
       return item.section ? item.file.name + ' · ' + item.section.label : item.file.name;
@@ -225,15 +233,15 @@
       if (!batch) return;
       const remaining = batch.items.filter(item => !batch.done.has(item));
       const multipleFiles = new Set(remaining.map(item => item.file)).size > 1;
-      const heading = multipleFiles ? '첨부한 자료를 어떻게 볼까요?' : '어떤 자료를 해설할까요?';
+      const heading = batch.resolved ? '어떤 문제부터 볼까요?' : multipleFiles ? '첨부한 자료를 어떻게 볼까요?' : '어떤 자료를 해설할까요?';
       batchChoices.setAttribute('aria-label', heading);
       batchChoices.replaceChildren(element('p', 'reading-question', heading));
-      if (multipleFiles) {
+      if (multipleFiles && !batch.resolved) {
         const together = button('한 문제로 묶어 보기 (이어지는 페이지·풀이)');
         together.addEventListener('click', () => {
           if (pending || preparing || !batch || batch.current) return;
           if (remaining.length > 50) { update('한 번에 묶을 자료는 50개까지 선택해 주세요.'); return; }
-          const joined = joinedAttachment(remaining);
+          const joined = joinedAttachment(remaining.flatMap(item => item.members ?? [item]));
           batch.items = [...batch.items.filter(item => batch.done.has(item)), joined];
           startBatchItem(joined);
         });
@@ -258,40 +266,89 @@
       empty.hidden = !batchChoices.hidden || !transcript.hidden;
       if (scroll) scrollToLatest();
     }
+    async function batchPage(member, options, focus) {
+      let text = member.batchText ?? member.classification?.text;
+      if (focus && text?.includes('[나머지 생략]')) {
+        text = (await member.read(options, member.section, focus)).text;
+      } else if (!text) {
+        if (!member.pageRead || member.pageRead.signal.aborted) {
+          const load = Promise.resolve().then(() => member.read(options, member.section)).then(page => {
+            if (page.text?.trim() && !options.signal.aborted) member.batchText = page.text;
+            return page.text;
+          });
+          member.pageRead = {signal: options.signal, load};
+        }
+        const read = member.pageRead;
+        try { text = await read.load; }
+        finally { if (member.pageRead === read) delete member.pageRead; }
+      }
+      if (!text?.trim()) throw new Error(batchItemLabel(member) + ' 내용을 읽지 못했어요. 다시 시도해 주세요.');
+      return {name: batchItemLabel(member).slice(0, 160), text};
+    }
     function joinedAttachment(members) {
-      const transcripts = new Map();
       const started = members.find(member => member.selection || member.draft);
       return {
         members, file: {name: members.map(batchItemLabel).join(' · ')}, selection: started?.selection, draft: started?.draft,
         async read(options, section, focus) {
-          const pages = await Promise.all(members.map(async member => {
-            let text = transcripts.get(member) ?? member.classification?.text;
-            if (!text || (focus && text.includes('[나머지 생략]'))) {
-              const page = await member.read(options, member.section, focus);
-              text = page.text;
-              if (!text?.trim()) throw new Error(batchItemLabel(member) + ' 내용을 읽지 못했어요. 다시 시도해 주세요.');
-              if (!focus) transcripts.set(member, text);
-            }
-            return {name: batchItemLabel(member).slice(0, 160), text};
-          }));
+          const pages = await Promise.all(members.map(member => batchPage(member, options, focus)));
           return post('/api/material', {action: 'join-pages', pages, focus}, options);
         },
         release() {
-          for (const source of new Set(members.map(member => member.source ?? member))) source.release?.();
+          for (const member of members) {
+            const source = member.source ?? member;
+            if (uploads.delete(source)) source.release?.();
+          }
         }
       };
+    }
+    async function assessBatch(current) {
+      const remaining = current.items.filter(item => !current.done.has(item)).flatMap(item => item.members ?? [item]);
+      const done = current.items.filter(item => current.done.has(item));
+      current.items = [...done, ...remaining];
+      current.resolved = false;
+      current.autoStart = null;
+      const snapshot = current.items;
+      const active = () => batch === current && current.items === snapshot && !current.current;
+      current.scan ??= new AbortController();
+      const {signal} = current.scan;
+      batchChoices.hidden = true;
+      update('첨부 내용을 읽고 같은 문제인지 확인하고 있어요.');
+      for (const item of remaining) uploads.add(item.source ?? item);
+      if (remaining.length <= 50 && new Set(remaining.map(item => item.file)).size > 1) {
+        try {
+          const pages = await Promise.all(remaining.map(item => batchPage(item, {signal})));
+          if (!active()) return;
+          const {groups} = await post('/api/material', {action: 'group-pages', pages}, {signal});
+          if (!active()) return;
+          if (groups?.length) {
+            const items = groups.map(indices => indices.length === 1 ? remaining[indices[0]]
+              : joinedAttachment(indices.map(index => remaining[index])));
+            current.items = [...done, ...items];
+            current.resolved = true;
+            if (items.length === 1) {
+              if (preparing) current.autoStart = items[0];
+              else startBatchItem(items[0]);
+              return;
+            }
+          }
+        } catch {
+          if (!active()) return;
+        }
+      }
+      showBatchChoices();
+      update('');
     }
     function stageBatch(items) {
       if (pending || preparing) return false;
       if (problem?.request?.missing) return addOpeningFiles(problem, items);
       if (batch && !batch.current) {
         batch.items.push(...items);
-        showBatchChoices();
-        update('');
+        void assessBatch(batch);
         return true;
       }
       if (problem?.members && !turns) {
-        items = [...problem.members, ...items];
+        const remaining = batch?.items.filter(item => !batch.done.has(item)) ?? [problem];
+        items = [...remaining.flatMap(item => item.members ?? [item]), ...items];
         uploads.delete(problem);
       } else if (problem && !turns) {
         const source = problem.source ?? problem;
@@ -307,8 +364,7 @@
       open();
       onNew();
       batch = {items, done: new Set(), current: null, all: false};
-      showBatchChoices();
-      update('');
+      void assessBatch(batch);
       return true;
     }
     function stageAttachment(item) {
@@ -346,6 +402,7 @@
       clearCheck();
       writing = false;
       batch.current = item;
+      batch.autoStart = null;
       if (item.source && batch.deferred?.source === item.source) {
         item.request = batch.deferred.request;
         item.draft = batch.deferred.draft;
@@ -424,6 +481,7 @@
       materialRequest?.abort();
       materialRequest = null;
       clearProblem();
+      batch?.scan?.abort();
       clearAttachments();
       batch = null;
       material.reset();

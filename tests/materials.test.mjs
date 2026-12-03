@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {validateImage, validatePDF, readMaterial, classifyMaterial, classifyTextHeader, classifyTextMaterial, checkOpeningMaterial, findProblem, joinMaterialPages} from '../server/materials.mjs';
+import {validateImage, validatePDF, readMaterial, classifyMaterial, classifyTextHeader, classifyTextMaterial, checkOpeningMaterial, findProblem, groupMaterialPages, joinMaterialPages} from '../server/materials.mjs';
 import {checkedStudyProblem, studyProblemContext} from '../server/study-math.mjs';
 
 const mock = (answer, annotations = []) => async (_, options) => {
@@ -8,6 +8,20 @@ const mock = (answer, annotations = []) => async (_, options) => {
   assert.equal(payload.store, false);
   return Response.json({status: 'completed', output: [{type: 'message', content: [{type: 'output_text', text: answer, annotations}]}]});
 };
+
+test('attachment grouping uses content and requires a complete, nonoverlapping partition', async () => {
+  const pages = ['삼각형 ABC에서', '각 A가 30도일 때 BC를 구하시오.', '방정식 x+3=8을 푸시오.']
+    .map(text => ({name: '서로 무관한 파일.jpg', text}));
+  const result = await groupMaterialPages(pages, async (url, options) => {
+    const input = JSON.parse(options.body);
+    assert.deepEqual(JSON.parse(input.input[0].content), pages.map(({text}, index) => ({index, text})));
+    return mock('{"groups":[[2],[1,0]]}')(url, options);
+  });
+  assert.deepEqual(result.groups, [[0, 1], [2]]);
+  for (const groups of [[], [[0, 0], [2]], [[0, 1]], [[0, 1, 3]], [[0, 1, 2], []]]) {
+    assert.deepEqual(await groupMaterialPages(pages, mock(JSON.stringify({groups}))), {groups: []});
+  }
+});
 test('attachment accepts actual image bytes and rejects URLs, spoofing and oversize bodies', () => {
   const image = 'data:image/png;base64,' + Buffer.from([137,80,78,71,13,10,26,10,0,0,0,0]).toString('base64');
   assert.equal(validateImage({image}), image);

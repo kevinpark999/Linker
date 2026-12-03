@@ -4,7 +4,7 @@ import { validateProfile, searchSchools, chatInput, askGPT, askTutor } from '../
 import { readTutorAnswer } from '../server/deep-study.mjs';
 import { recordStudyTime, studyChat, studyOverview, studyThread, updateStudy } from '../server/study.mjs';
 import { saveLearningProfile, suggestNicknames } from '../server/study-profile.mjs';
-import { validateImage, validatePDF, readMaterial, classifyMaterial, classifyMaterialHeader, classifyTextHeader, classifyTextMaterial, checkOpeningMaterial, findProblem, joinMaterialPages, materialFocus, materialSection, readTextSection } from '../server/materials.mjs';
+import { validateImage, validatePDF, readMaterial, classifyMaterial, classifyMaterialHeader, classifyTextHeader, classifyTextMaterial, checkOpeningMaterial, findProblem, groupMaterialPages, joinMaterialPages, materialFocus, materialSection, readTextSection } from '../server/materials.mjs';
 import { uploadPDF } from '../server/material-upload.mjs';
 import { usesMathTutor } from '../server/study-subjects.mjs';
 
@@ -131,11 +131,12 @@ export default async function handler(req, res) {
     const profile = await db.query('select 1 from public.learning_profiles where user_id = $1', [userId]);
     if (!profile.rowCount) return json(res, 403, { error: '학습 프로필을 먼저 설정해 주세요.' });
     if (route === '/api/material') {
-      if (body.action === 'join-pages') {
+      if (body.action === 'join-pages' || body.action === 'group-pages') {
         const pages = body.pages;
         if (!Array.isArray(pages) || pages.length < 2 || pages.length > 50 || pages.some(page =>
           typeof page?.name !== 'string' || page.name.length > 160 || typeof page.text !== 'string' ||
           !page.text.trim() || page.text.length > 3000)) return json(res, 400, {error: '함께 읽을 첨부 내용을 확인해 주세요.'});
+        if (body.action === 'group-pages') return json(res, 200, await groupMaterialPages(pages));
         return json(res, 200, await joinMaterialPages(pages.map(({name, text}) => ({name, text})), materialFocus(body.focus)));
       }
       if (body.action === 'check-opening') {

@@ -183,10 +183,14 @@ test('an unlabelled English grammar attachment is explained without a provisiona
   assert.equal(sent[0].response, '');
 });
 
-test('staging multiple files or adding files one by one asks what to explain', async () => {
-  const {chat, material, nodes} = setupAttachmentChat();
+test('uncertain relationships show choices only after reading the batch, including files added one by one', async () => {
+  const {chat, material, nodes} = setupAttachmentChat(async (path, body) => {
+    assert.equal(body.action, 'group-pages');
+    assert.equal(body.pages.length, 2);
+    return {groups: []};
+  });
   const file = name => ({file: {name}, image: 'image-data',
-    classify: async () => ({subject: '국어', genre: '문학', text: '지문'}),
+    classification: {subject: '국어', genre: '문학', text: '지문'},
     read: () => assert.fail('Reuse the transcript returned by inspection')});
   const list = nodes.find(node => node.className === 'reading-choices batch-choices');
   const assertList = () => {
@@ -196,12 +200,14 @@ test('staging multiple files or adding files one by one asks what to explain', a
         '1. 첫째.jpg', '2. 둘째.jpg', '각각 순서대로 해설']);
   };
   assert.equal(material.stageBatch([file('첫째.jpg'), file('둘째.jpg')]), true);
+  assert.equal(list.hidden, true);
+  await new Promise(setImmediate);
   assertList();
   chat.open();
   assert.equal(material.stage(file('첫째.jpg')), true);
   assert.equal(material.stage(file('둘째.jpg')), true);
-  assertList();
-  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(list.hidden, true);
+  await new Promise(setImmediate);
   assertList();
   list.children[2].handlers.click();
   await new Promise(resolve => setImmediate(resolve));
@@ -223,10 +229,12 @@ test('joined pages use one opening and retry an unread page before explaining', 
   const page = (name, read) => ({file: {name}, image: 'image-data', read, release: () => released.push(name)});
   material.stageBatch([page('앞.jpg', async () => ({text: '지문 앞부분'})),
     page('뒤.jpg', async () => {
-      if (++reads === 1) throw new Error('다시 시도해 주세요.');
+      if (++reads <= 2) throw new Error('다시 시도해 주세요.');
       return {text: '이어지는 지문과 문항'};
     })]);
   const list = nodes.find(node => node.className === 'reading-choices batch-choices');
+  await new Promise(setImmediate);
+  assert.equal(list.hidden, false);
   list.children[1].handlers.click();
   await new Promise(setImmediate);
   assert.equal(list.hidden, true);
@@ -247,12 +255,17 @@ test('joined pages use one opening and retry an unread page before explaining', 
 test('separate explanations still send the files to distinct chats in order', async () => {
   const sent = [];
   const {material, nodes} = setupAttachmentChat(async (path, request) => {
+    if (request.action === 'group-pages') return {groups: [[0], [1]]};
     sent.push({id: request.id, context: JSON.parse(request.question.split('\n')[1]).context});
     return {position: 1, answer: '해설'};
   });
   material.stageBatch(['첫 지문', '다른 지문'].map(text => ({file: {name: text + '.jpg'}, image: 'image-data',
     classification: {subject: '국어', genre: '비문학', text}})));
-  nodes.find(node => node.className === 'reading-choices batch-choices').children.at(-1).handlers.click();
+  await new Promise(setImmediate);
+  const list = nodes.find(node => node.className === 'reading-choices batch-choices');
+  assert.deepEqual(list.children.map(node => node.textContent),
+    ['어떤 문제부터 볼까요?', '1. 첫 지문.jpg', '2. 다른 지문.jpg', '각각 순서대로 해설']);
+  list.children.at(-1).handlers.click();
   await new Promise(setImmediate);
   assert.deepEqual(sent.map(turn => turn.context), ['첫 지문', '다른 지문']);
   assert.notEqual(sent[0].id, sent[1].id);
@@ -261,6 +274,10 @@ test('separate explanations still send the files to distinct chats in order', as
 test('asking to check an attached solution starts one math conversation without a second submission', async () => {
   const sent = [];
   const {material, nodes} = setupAttachmentChat(async (path, request) => {
+    if (request.action === 'group-pages') {
+      assert.equal(request.pages.map(page => page.text).join('|'), 'x+1=4|x=5');
+      return {groups: [[0, 1]]};
+    }
     if (request.action === 'join-pages') return {subject: '수학', hasWork: true, text: 'x+1=4\n\n[첨부 풀이]\n\nx=5'};
     sent.push(JSON.parse(request.question.split('\n')[1]));
     return {position: 1, answer: '양변에서 같은 수를 뺐는지 확인해 보세요.'};
@@ -268,14 +285,71 @@ test('asking to check an attached solution starts one math conversation without 
   const page = (name, text) => ({file: {name}, image: 'image-data', read: async () => ({text})});
   material.stage(page('수학 문제.jpg', 'x+1=4'));
   material.stage(page('내 풀이.jpg', 'x=5'));
-  nodes.find(node => node.className === 'reading-choices batch-choices').children[1].handlers.click();
   await new Promise(setImmediate);
+  assert.equal(nodes.find(node => node.className === 'reading-choices batch-choices').hidden, true);
   nodes.find(node => node.textContent === '풀이 확인해주세요').handlers.click();
   await new Promise(setImmediate);
   assert.equal(sent.length, 1);
   assert.equal(sent[0].response, '풀이 확인해주세요');
   assert.equal(sent[0].subject, '수학');
   assert.match(sent[0].context, /x\+1=4[\s\S]*첨부 풀이[\s\S]*x=5/u);
+});
+
+test('a third upload supersedes pending grouping and keeps related pages together without rereading them', async () => {
+  const first = Promise.withResolvers();
+  const stages = [], readings = [], sent = [];
+  const {material, nodes} = setupAttachmentChat(async (path, request) => {
+    if (request.action === 'group-pages') {
+      stages.push(request.pages.length);
+      return request.pages.length === 2 ? first.promise : {groups: [[0, 2], [1]]};
+    }
+    if (request.action === 'join-pages') return {
+      subject: '국어', genre: '비문학', text: request.pages.map(page => page.text).join('\n')
+    };
+    sent.push(JSON.parse(request.question.split('\n')[1]));
+    return {position: 1, answer: '지문 해설'};
+  });
+  const page = text => ({file: {name: text + '.jpg'}, image: 'image-data', read: async () => {
+    readings.push(text);
+    return {text};
+  }});
+  const list = nodes.find(node => node.className === 'reading-choices batch-choices');
+  material.stageBatch([page('지문 앞'), page('독립 문항')]);
+  await new Promise(setImmediate);
+  assert.equal(list.hidden, true);
+  material.stage(page('지문 뒤'));
+  await new Promise(setImmediate);
+  first.resolve({groups: [[0, 1]]});
+  await new Promise(setImmediate);
+  assert.deepEqual(stages, [2, 3]);
+  assert.deepEqual(list.children.map(node => node.textContent),
+    ['어떤 문제부터 볼까요?', '1. 지문 앞.jpg · 지문 뒤.jpg', '2. 독립 문항.jpg', '각각 순서대로 해설']);
+  list.children[1].handlers.click();
+  await new Promise(setImmediate);
+  await nodes.find(node => node.className === 'reading-choices').children[1].handlers.click();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].context, '지문 앞\n지문 뒤');
+  assert.deepEqual(readings, ['지문 앞', '독립 문항', '지문 뒤']);
+});
+
+test('leaving while attachments are being grouped discards the result and releases pending uploads', async () => {
+  const pending = Promise.withResolvers();
+  const released = [];
+  let signal;
+  const {chat, material, nodes} = setupAttachmentChat(async (path, request, options) => {
+    assert.equal(request.action, 'group-pages');
+    signal = options.signal;
+    return pending.promise;
+  });
+  material.stageBatch(['첫째', '둘째'].map(name => ({file: {name}, read: async () => ({text: name}),
+    release: () => released.push(name)})));
+  await new Promise(setImmediate);
+  chat.open();
+  assert.equal(signal.aborted, true);
+  pending.resolve({groups: [[0, 1]]});
+  await new Promise(setImmediate);
+  assert.deepEqual(released, ['첫째', '둘째']);
+  assert.equal(nodes.find(node => node.className === 'reading-choices batch-choices').hidden, true);
 });
 
 test('classification and transcription begin together, and the opening needs only the subject', async () => {
