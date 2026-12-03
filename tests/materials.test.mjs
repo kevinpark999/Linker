@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {validateImage, validatePDF, readMaterial, classifyMaterial, classifyTextHeader, classifyTextMaterial, findProblem} from '../server/materials.mjs';
+import {validateImage, validatePDF, readMaterial, classifyMaterial, classifyTextHeader, classifyTextMaterial, checkOpeningMaterial, findProblem} from '../server/materials.mjs';
 
 const mock = (answer, annotations = []) => async (_, options) => {
   const payload = JSON.parse(options.body);
@@ -22,6 +22,23 @@ test('material recognition passes a vision input and returns editable transcript
   });
   assert.equal(result.text, 'f(1)=1');
 });
+test('a passage cut after a complete sentence still requires the continuation for full reading', async () => {
+  const text = '그는 조선말로 물었다.\n[지문 뒷부분 미첨부]\n[학생 필기]\n사건 3';
+  const material = await readMaterial('data:image/png;base64,example', (url, options) => {
+    assert.match(JSON.parse(options.body).instructions, /마지막 문장이 온전해도.*옆 테두리가 닫히지 않은 채 하단에서/);
+    return mock(JSON.stringify({subject: '국어', genre: '문학', sections: [], text}))(url, options);
+  }, {inspect: true});
+  assert.equal(material.text, text);
+  const request = {intent: 'passage', response: '지문 해설'};
+  const cut = await checkOpeningMaterial(material.text, request, () => assert.fail('A confirmed crop suffices'));
+  assert.match(cut.missing, /지문의 뒷부분이 빠져/);
+  const partial = await checkOpeningMaterial(text, {intent: 'direct', response: '보이는 부분만 설명'}, mock('{"missing":""}'));
+  assert.equal(partial.missing, '');
+  const supplied = await checkOpeningMaterial(text + '\n\n[추가 자료 다음 쪽.jpg]\n상대가 배에서 모습을 드러냈다.',
+    request, mock('{"missing":""}'));
+  assert.equal(supplied.missing, '');
+});
+
 test('PDF uploads require a PDF signature and use a file input', async () => {
   const prefix = 'data:application/pdf;base64,';
   const pdf = prefix + Buffer.from('%PDF-1.7\n%%EOF').toString('base64');

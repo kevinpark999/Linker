@@ -412,7 +412,12 @@
       if (problem !== item || item.classification.subject !== '국어' || !intent || !needsFocus) return result;
       try {
         const focused = await item.read({signal: reading.signal}, item.section, {intent, response: request.response});
-        return focused?.text ? focused : result;
+        if (!focused?.text) return result;
+        const continuation = '[지문 뒷부분 미첨부]';
+        if (result.text?.includes(continuation) && !focused.text.includes(continuation)) {
+          focused.text = continuation + '\n' + focused.text;
+        }
+        return focused;
       } catch { return result; }
     }
     function showInitialQuestion({subject}) {
