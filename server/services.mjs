@@ -1,4 +1,4 @@
-import { solutionApprovalRequest, tutorInstructions, tutorRequest, tutorResponse } from './deep-study.mjs';
+import { continueTutor, solutionApprovalRequest, tutorInstructions, tutorReplyReviewRequest, tutorRequest, tutorResponse } from './deep-study.mjs';
 import { studyProblemContext } from './study-math.mjs';
 import { uploadedStudyMaterial } from './study-subjects.mjs';
 import { nonfictionStudyInstructions } from './nonfiction-study.mjs';
@@ -189,10 +189,18 @@ export async function askTutor(input, previous, fetcher) {
   ]};
   const request = tutorRequest(input, previous, firstTurn);
   const {answer} = await askGPTResponse(request, fetcher, 45000);
+  const draft = JSON.parse(answer);
   let solutionApproved = false;
-  if (JSON.parse(answer).calculation?.kind === 'solution') {
+  if (draft.status === 'complete' && draft.calculation?.kind === 'solution') {
     const approval = await askGPTResponse(solutionApprovalRequest(input, context.latest), fetcher, 10000);
     solutionApproved = JSON.parse(approval.answer).allowed === true;
   }
-  return tutorResponse(answer, previous, context, solutionApproved);
+  const turn = tutorResponse(answer, previous, context, solutionApproved) ?? continueTutor(previous, context);
+  if (!turn.review) return turn;
+  const {review, ...checkedTurn} = turn;
+  const reviewRequest = tutorReplyReviewRequest(input, context, review);
+  if (configuredGPTModel() === 'gpt-6-luna') reviewRequest.reasoning = {effort: 'none'};
+  const allowed = await askGPTResponse(reviewRequest, fetcher, 10000)
+    .then(({answer}) => JSON.parse(answer).allowed === true).catch(() => false);
+  return allowed ? checkedTurn : review.fallback();
 }

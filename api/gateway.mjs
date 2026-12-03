@@ -1,7 +1,7 @@
 import { fromNodeHeaders, toNodeHandler } from 'better-auth/node';
 import { auth, database, availableProviders, authReady, emailAuthReady } from '../server/auth.mjs';
 import { validateProfile, searchSchools, chatInput, askGPT, askTutor } from '../server/services.mjs';
-import { readTutorAnswer, unverifiedTutor } from '../server/deep-study.mjs';
+import { readTutorAnswer } from '../server/deep-study.mjs';
 import { recordStudyTime, studyChat, studyOverview, studyThread, updateStudy } from '../server/study.mjs';
 import { saveLearningProfile, suggestNicknames } from '../server/study-profile.mjs';
 import { validateImage, validatePDF, readMaterial, classifyMaterial, classifyMaterialHeader, classifyTextHeader, classifyTextMaterial, checkOpeningMaterial, findProblem, materialFocus, materialSection, readTextSection } from '../server/materials.mjs';
@@ -180,8 +180,7 @@ export default async function handler(req, res) {
     if (!input) return json(res, 400, { error: '대화가 너무 길거나 입력 형식이 맞지 않습니다. 새 질문을 시작해 주세요.' });
     if (usesMathTutor(body.mode, input.input[0].content)) {
       const turn = await askTutor(input, null);
-      return turn ? json(res, 200, { answer: readTutorAnswer(turn.stored).answer }) :
-        json(res, unverifiedTutor.status, unverifiedTutor.body);
+      return json(res, 200, { answer: readTutorAnswer(turn.stored).answer });
     }
     return json(res, 200, { answer: await askGPT(input) });
   } catch (error) {

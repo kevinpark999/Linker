@@ -1,5 +1,5 @@
 import { askGPT, askTutor, chatInput, streamGPT } from './services.mjs';
-import { readTutorAnswer, unverifiedTutor } from './deep-study.mjs';
+import { readTutorAnswer } from './deep-study.mjs';
 import { displayStudyTitle, studyTitle } from './study-title.mjs';
 import { lockedTransaction } from './study-profile.mjs';
 import { uploadedStudyMaterial, usesMathTutor } from './study-subjects.mjs';
@@ -185,7 +185,6 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
   if (tutorMode) {
     const previous = history.at(-1)?.state ?? null;
     const turn = await askTutor(input, previous, fetcher);
-    if (!turn) return unverifiedTutor;
     ({stored: answer, title} = turn);
   } else if (deepLiterature) {
     const previousCheck = rows.length ? readLiteratureTurn(rows.at(-1).answer)?.check : null;

@@ -195,6 +195,7 @@ test('photo questions retain the selected steps across replies, history, and req
     assert.equal(payload.text.format.type, 'json_schema');
     assert.equal(payload.text.format.strict, true);
     assert.equal(payload.store, false);
+    if (payload.text.format.name === 'study_reply_review') return modelOutput({allowed: true});
     check(payload);
     return modelOutput({...result, calculation: null});
   };
@@ -266,7 +267,7 @@ test('only an independently approved solution is returned and saved', async () =
   const turns = [];
   const db = studyDatabase(id, turns);
   const opening = '[사고 모드 시작]\n' + JSON.stringify({fileName: '22.png', context: cubicProblem, response: '처음부터 모르겠어요'});
-  async function send(question, draft, allowed) {
+  async function send(question, draft, allowed, reviewAllowed) {
     const turnCount = turns.length;
     const requestId = '30000000-0000-4000-8000-00000000000' + (turnCount + 1);
     const calls = [];
@@ -280,23 +281,34 @@ test('only an independently approved solution is returned and saved', async () =
         assert.match(payload.instructions, /힌트 요청, 공개를 원하지 않는 표현/);
         return modelOutput({allowed});
       }
+      if (schema === 'study_reply_review') return modelOutput({allowed: reviewAllowed});
       assert.equal(payload.input[0].content, opening);
       assert.equal(payload.input.at(-1).content, question);
       return modelOutput({...guide, problemUpdate: null, calculation: null, ...draft});
     });
-    assert.deepEqual(calls, draft.calculation?.kind === 'solution'
-      ? ['deep_study_turn', 'study_solution_approval'] : ['deep_study_turn']);
+    const expectedCalls = ['deep_study_turn'];
+    if (draft.calculation?.kind === 'solution') expectedCalls.push('study_solution_approval');
+    if (reviewAllowed !== undefined) expectedCalls.push('study_reply_review');
+    assert.deepEqual(calls, expectedCalls);
     return result;
   }
-  assert.equal((await send(opening, {})).status, 200);
+  assert.equal((await send(opening, {}, undefined, true)).status, 200);
   const refused = await send('정답은 말하지 말고 방향을 알려 주세요', {
     status: 'complete', step: 3, hintLevel: 0, calculation: {kind: 'solution'}, reply: 'f(5)=9'
   }, false);
-  assert.equal(refused.status, 422);
-  assert.equal(turns.length, 1);
+  assert.equal(refused.status, 200);
+  assert.match(refused.body.answer, /어느 값이나 계산을 확인하고 싶은지/u);
+  assert.doesNotMatch(turns[1].answer, /f\(5\)=9/u);
   const leaked = await send('왜 그런가요', {reply: '정답은 9예요.'});
-  assert.equal(leaked.status, 422);
-  assert.equal(turns.length, 1);
+  assert.equal(leaked.status, 200);
+  assert.match(leaked.body.answer, /어느 값이나 계산을 확인하고 싶은지/u);
+  assert.doesNotMatch(turns[2].answer, /정답은 9예요/u);
+  const equationLeak = '적분값이 1이라는 뜻이었다면 실제로는 8이에요. 따라서 \\(f(5)=1+8=9\\)예요.';
+  const reviewed = await send('뭘못해', {step: 3, reply: equationLeak}, undefined, false);
+  assert.equal(reviewed.status, 200);
+  assert.match(reviewed.body.answer, /어느 값이나 계산을 확인하고 싶은지/u);
+  assert.equal(readTutorAnswer(turns[3].answer).state.step, guide.step);
+  assert.doesNotMatch(turns[3].answer, /f\(5\)=1\+8=9/u);
   const verdict = await send('f(5)는 8인가요?', {
     calculation: {kind: 'check', target: 'final', values: ['8']}, reply: 'f(5)=9'
   });
@@ -308,7 +320,7 @@ test('only an independently approved solution is returned and saved', async () =
   assert.equal(confirmed.status, 200);
   assert.match(confirmed.body.answer, /f\(5\)=9/u);
   assert.doesNotMatch(confirmed.body.answer, /f\(5\)=8/u);
-  assert.equal((await studyThread(db, 'student', id)).body.turns[2].answer, confirmed.body.answer);
+  assert.equal((await studyThread(db, 'student', id)).body.turns[5].answer, confirmed.body.answer);
 });
 
 test('the checker evaluates the target from the supplied original conditions', () => {
@@ -376,12 +388,15 @@ test('terminal sequences and their remnants are removed from new and saved formu
 function conversation(source) {
   const messages = [];
   let state;
-  return async (question, draft = {}, checkRequest = () => {}) => {
+  return async (question, draft = {}, checkRequest = () => {}, review = () => true) => {
     const content = messages.length ? question : '[사고 모드 시작]\n' + JSON.stringify({context: source, response: question});
     messages.push({role: 'user', content});
     const history = messages.length <= 17 ? messages : [...messages.slice(0, 2), ...messages.slice(-15)];
     const turn = await askTutor(chatInput({mode: 'think', messages: history}), state, async (_, {body}) => {
       const payload = JSON.parse(body);
+      if (payload.text.format.name === 'study_reply_review') {
+        return modelOutput({allowed: review(JSON.parse(payload.input[0].content))});
+      }
       assert.equal(payload.text.format.name, 'deep_study_turn');
       checkRequest(payload);
       return modelOutput({...guide, plan: state ? null : {...plan, problem: source},
@@ -431,6 +446,38 @@ test('symbolic answers and clarification go to the model with the prior question
     assert.equal(turn.answer, guideReply);
     assert.equal(turn.state.step, 3);
   }
+});
+
+test('ambiguous inputs and small talk leave the saved math step and hint in place', async () => {
+  const send = conversation(cubicProblem);
+  const initial = await send('처음부터 모르겠어요', {
+    step: 2, hintLevel: 2, reply: '길이 2인 구간을 조금 옮겼을 때 두 근이 들어가는지 세어 봐요.'
+  });
+  const asides = [
+    ['줴줴이야~', '어떤 뜻인지 한 번만 더 말해 줄래요?'],
+    ['티원~', '무슨 뜻으로 한 말인지 알려 줄래요?'],
+    ['예 엄 줴줴이야', '아직 무슨 뜻인지 모르겠어요. 조금만 더 풀어서 말해 줄래요?'],
+    ['배가고프구나저녁이먹고시다', '저녁 맛있게 먹어요!'],
+    ['ㅓㄷㄹ재ㅓㅎ', '무슨 말인지 못 알아봤어요. 다시 적어 줄래요?'],
+    ['수학하기싫어', '그럴 때도 있죠. 지금은 쉬어도 괜찮아요.']
+  ];
+  for (const [question, reply] of asides) {
+    const turn = await send(question, {status: 'aside', step: 0, hintLevel: 0, reply}, payload => {
+      assert.equal(payload.input.at(-1).content, question);
+      assert.ok(payload.text.format.schema.properties.status.enum.includes('aside'));
+      assert.match(payload.input.at(-2).content, /"step":2,"hintLevel":2/u);
+    });
+    assert.equal(turn.answer, reply);
+    assert.deepEqual(turn.state, initial.state);
+  }
+  const resumed = await send('아까 풀이 이어서 하자', {
+    step: 2, hintLevel: 3, reply: '아까 옮기던 구간의 왼쪽 끝부터 같이 확인해요.'
+  }, payload => {
+    assert.match(payload.input.at(-2).content, /"step":2,"hintLevel":2/u);
+    assert.ok(payload.input.some(message => message.content === initial.answer));
+  });
+  assert.equal(resumed.state.step, initial.state.step);
+  assert.equal(resumed.state.hintLevel, 3);
 });
 
 test('the reported interval conversation stays in model-led guidance', async () => {
@@ -488,8 +535,43 @@ test('unsupported checks hide model verdicts while ordinary teaching continues',
     calculation: {kind: 'check', target: 'final', values: ['2']},
     reply: '맞아요. 정답은 2예요.'
   });
-  assert.match(result.answer, /자동 검산하지 못했어요/u);
+  assert.match(result.answer, /어떤 값을 구한 건가요/u);
   assert.doesNotMatch(result.answer, /맞아요|정답은/u);
+});
+
+test('an unavailable numeric check asks which quantity the student meant without advancing the lesson', async () => {
+  const send = conversation(cubicProblem);
+  const initial = await send('잘모르겠어요', {step: 3, hintLevel: 2,
+    reply: '작은 근은 1이에요. 이제 적분값을 구해 처음 함숫값에 더할 차례예요.'});
+  const question = '1은 적분값을 말한 건가요, 아니면 구하려는 함숫값을 말한 건가요?';
+  let reviewed;
+  const result = await send('1이요', {
+    step: 1, calculation: {kind: 'check', target: 'upper', values: ['1']}, reply: question
+  }, () => {}, payload => { reviewed = payload; return true; });
+  assert.equal(result.answer, question);
+  assert.deepEqual(result.state, initial.state);
+  assert.equal(reviewed.student, '1이요');
+  assert.equal(reviewed.draft, question);
+  assert.equal(reviewed.unverifiedValue, true);
+});
+
+test('verification notices in old records or new drafts are shown as tutoring questions', async () => {
+  const legacy = '제시한 값을 원래 조건으로 자동 검산하지 못했어요.';
+  const send = conversation(cubicProblem);
+  const initial = await send('처음부터 모르겠어요');
+  const stored = '[심층해석 기록 v1]\n' + JSON.stringify({answer: legacy, state: initial.state});
+  const reopened = readTutorAnswer(stored);
+  assert.match(reopened.answer, /어떤 값을 구한 건가요/u);
+  assert.deepEqual(reopened.state, initial.state);
+
+  const draft = '이 문제는 자동 검산을 지원하지 않아요.';
+  let reviewed;
+  const turn = await send('1이요', {
+    calculation: {kind: 'check', target: 'upper', values: ['1']}, reply: draft
+  }, () => {}, payload => { reviewed = payload.draft; return false; });
+  assert.equal(reviewed, draft);
+  assert.equal(turn.answer, reopened.answer);
+  assert.deepEqual(turn.state, initial.state);
 });
 
 test('fraction-style stage titles are hidden in new, saved and legacy replies without removing mathematical fractions', () => {
