@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readTutorAnswer, tutorAllowsSolution, tutorResponse } from '../server/deep-study.mjs';
+import { readTutorAnswer, tutorResponse } from '../server/deep-study.mjs';
 import { checkedStudyProblem } from '../server/study-math.mjs';
+import { verifySubmittedValues } from '../server/study-guidance.mjs';
 import { studyChat, studyThread } from '../server/study.mjs';
 import { askTutor, chatInput } from '../server/services.mjs';
 import { storeLiteratureTurn } from '../server/literature-study.mjs';
@@ -195,10 +196,11 @@ test('photo questions retain the selected steps across replies, history, and req
   const first = await studyChat(db, 'student', request(0, opening), model(guide, payload => {
     assert.deepEqual(payload.input, [{role: 'user', content: opening}]);
     assert.match(payload.instructions, /처음부터 모르겠다고 하면.*1단계/);
-    assert.match(payload.instructions, /완료한 단계까지 포함한 전체 풀이/);
-    assert.match(payload.instructions, /alternative에는 실제로 쓸 수 있는 다른 방법/);
-    assert.match(payload.instructions, /가로 띠 적분.*x를 y에 대한 식으로 푼다고 말한다/);
-    assert.match(payload.instructions, /단계 번호, 단계명, 단계 목록과 풀이 방향 제목은 내부 계획에만 둔다/);
+    assert.match(payload.instructions, /steps는 전체 풀이/);
+    assert.match(payload.instructions, /짧은 수, 기호, 중간 식/);
+    assert.match(payload.instructions, /유효한 다른 풀이가 있으면 alternative/);
+    assert.match(payload.instructions, /가로 띠에서는 x를 y에 대한 식으로 풀어/);
+    assert.match(payload.instructions, /단계 번호, 단계명, 풀이 방향 제목을 붙이지 않는다/);
   }));
   assert.equal(first.status, 200);
   assert.equal(first.body.answer, guide.reply);
@@ -212,7 +214,7 @@ test('photo questions retain the selected steps across replies, history, and req
       assert.match(payload.input.at(-2).content, /"problem":"y=x²와 y=2x/);
       assert.match(payload.input.at(-2).content, /"step":2,"hintLevel":1/);
       assert.equal(payload.input.at(-1).content, moreHelp);
-      assert.match(payload.instructions, /직전 step을 그대로 유지한다/);
+      assert.match(payload.instructions, /직전 힌트보다 구체적인 식이나 예시/);
     }));
   assert.match(second.body.answer, /x²=1/);
   assert.doesNotMatch(second.body.answer, /단계|풀이 방향/);
@@ -223,8 +225,7 @@ test('photo questions retain the selected steps across replies, history, and req
     model({...guide, plan: null, step: 3, reply: '맞아요. 0에서 2까지 적분하려면 위 함수에서 아래 함수를 빼면 돼요. 이 순서로 적분식을 써 보세요.', title: ''}, payload => {
       assert.match(payload.input.at(-2).content, /"step":2,"hintLevel":2/);
       assert.equal(payload.input.at(-1).content, '그럼 적분식은 어떻게 쓰나요?');
-      assert.match(payload.instructions, /적분식 세우기와 적분값 계산을 서로 다른 단계/);
-      assert.match(payload.instructions, /완성된 적분식을 보여 주거나 원시함수 계산을 요청하지 않는다/);
+      assert.match(payload.instructions, /적분식 세우기와 계산을 다른 단계/);
     }));
   assert.doesNotMatch(confirmed.body.answer, /단계|넓이 계산하기/);
   assert.match(confirmed.body.answer, /적분식을 써 보세요/);
@@ -248,90 +249,64 @@ test('photo questions retain the selected steps across replies, history, and req
   assert.deepEqual(retry, second);
 });
 
-test('a repeated model explanation becomes a focused question about the current step', async () => {
-  const opening = '[사고 모드 시작]\n' + JSON.stringify({context: plan.problem, response: '어디서 막혔는지 모르겠어요'});
-  const messages = [{role: 'user', content: opening}];
-  const first = await askTutor(chatInput({mode: 'think', messages}), null, () => modelOutput({...guide, calculation: null}));
-  const {answer, state} = readTutorAnswer(first.stored);
-  messages.push({role: 'assistant', content: answer}, {role: 'user', content: '맞나요? 잘 모르겠어요.'});
-  const repeat = await askTutor(chatInput({mode: 'think', messages}), state, async (_, {body}) => {
-    assert.match(JSON.parse(body).instructions, /같은 설명을.*반복/);
-    return modelOutput({...guide, plan: null, reply: answer + ' ', calculation: null});
-  });
-  const retry = readTutorAnswer(repeat.stored);
-  assert.notEqual(retry.answer, answer);
-  assert.match(retry.answer, /어느 쪽에서 막혔나요\?/u);
-  assert.equal(retry.state.step, state.step);
-});
-
 const cubicProblem = String.raw`22. 최고차항의 계수가 \(\frac{1}{2}\)인 삼차함수 \(f(x)\)와 실수 \(t\)에 대하여 방정식 \(f'(x)=0\)이 닫힌구간 \([t,t+2]\)에서 갖는 실근의 개수를 \(g(t)\)라 할 때, 함수 \(g(t)\)는 다음 조건을 만족시킨다.
 (가) 모든 실수 \(a\)에 대하여 \(\lim_{t\to a^+}g(t)+\lim_{t\to a^-}g(t)\le2\)이다.
 (나) \(g(f(1))=g(f(4))=2,\quad g(f(0))=1\)
 \(f(5)\)의 값을 구하시오. [4점]`;
 
-test('the original cubic conversation blocks incorrect claims without publishing or saving them', async () => {
+
+test('only an independently approved solution is returned and saved', async () => {
   const id = '10000000-0000-4000-8000-000000000002';
-  const opening = '[사고 모드 시작]\n' + JSON.stringify({fileName: '22.png', context: cubicProblem, response: '처음부터 모르겠어요'});
   const turns = [];
   const db = studyDatabase(id, turns);
-  async function send(question, calculation, {status = 'guide', reply = ''} = {}) {
+  const opening = '[사고 모드 시작]\n' + JSON.stringify({fileName: '22.png', context: cubicProblem, response: '처음부터 모르겠어요'});
+  async function send(question, draft, allowed) {
     const turnCount = turns.length;
     const requestId = '30000000-0000-4000-8000-00000000000' + (turnCount + 1);
-    let modelCalls = 0;
+    const calls = [];
     const result = await studyChat(db, 'student', {id, mode: 'think', turnCount, question, requestId}, async (_, options) => {
-      assert.equal(++modelCalls, 1);
-      assert.equal(turns.length, turnCount);
       const payload = JSON.parse(options.body);
+      const schema = payload.text.format.name;
+      calls.push(schema);
+      assert.equal(turns.length, turnCount);
+      if (schema === 'study_solution_approval') {
+        assert.equal(payload.input.at(-1).content, question);
+        assert.match(payload.instructions, /힌트 요청, 공개를 원하지 않는 표현/);
+        return modelOutput({allowed});
+      }
       assert.equal(payload.input[0].content, opening);
       assert.equal(payload.input.at(-1).content, question);
-      assert.match(payload.instructions, /서버가 원문 조건을 직접 계산해 답을 쓰므로/);
-      return modelOutput({status, plan: null, step: 0, hintLevel: 0, reply, title: '', calculation});
+      return modelOutput({...guide, problemUpdate: null, calculation: null, ...draft});
     });
-    assert.equal(modelCalls, 1);
+    assert.deepEqual(calls, draft.calculation?.kind === 'solution'
+      ? ['deep_study_turn', 'study_solution_approval'] : ['deep_study_turn']);
     return result;
   }
-  const claim = (kind, value = null, root = null) => ({kind, root, value});
-  assert.equal((await send(opening, claim('start'))).status, 200);
-  assert.match((await send('두 실근 사이에 거리가 2보다 긴가요?', claim('distance', '2'))).body.answer, /간격은 정확히 2/);
-  const explanation = await send('(나)에서 길이 2인 구간에 두 실근이 함께 들어가야 한다고? 그런말은안보이는데 거리가 2라고도 안나와있고', claim('equal-values'));
-  assert.ok(explanation.body.answer.includes('\\(f(1)=f(4)=\\alpha\\)'));
-
-  const question = '둘다 알파여야해요';
-  const blocked = await send(question, null, {reply: '이 적분을 계산하면 0이 될 수 없어 조건과 모순돼요.'});
-  assert.equal(blocked.status, 422);
-  assert.equal(blocked.body.answer, undefined);
-  assert.equal(turns.length, 3);
-  assert.equal((await send(question, claim('contradiction'))).status, 422);
-  const next = await send(question, claim('integral'));
-  assert.ok(next.body.answer.includes('\\(f(1)=f(4)=\\alpha\\)'));
-  assert.match(next.body.answer, /\\int_\{1\}\^\{4\} f\\prime\(x\)\\,dx=0/);
-  assert.doesNotMatch(next.body.answer, /모순|\[\?m|f\(5\)=9/);
-
-  const wrongValue = await send('f(5)는 8인가요?', claim('complete', '9', '1'), {status: 'complete'});
-  assert.match(wrongValue.body.answer, /함숫값과 달라요.*다시 계산해 보세요/u);
-  assert.doesNotMatch(wrongValue.body.answer, /f\(5\)=9/u);
-  const wrongRoot = await send('알파=2인가요?', claim('candidate'));
-  assert.match(wrongRoot.body.answer, /작은 근의 조건을 모두 만족하지 않아요.*다시 대입해 보세요/u);
-  assert.doesNotMatch(wrongRoot.body.answer, /작은 근은|\\alpha=1/u);
-
-  const full = '검산을 포함해 전체 해설을 보여 주세요. f(5)는 얼마인가요?';
-  assert.equal((await send(full, claim('complete', '(19+5sqrt(3))/2', '(3-sqrt(3))/2'), {status: 'complete'})).status, 422);
-  assert.equal((await send(full, claim('complete', '9', '2'), {status: 'complete'})).status, 422);
-  assert.equal((await send(full, claim('complete', '8', '1'), {status: 'complete'})).status, 422);
-  assert.equal(turns.length, 6);
-  const final = await send(full, claim('complete', '9', '1'), {status: 'complete', reply: '잘못된 자유 형식 초안 \\(f(5)=8\\)'});
-  assert.equal(final.status, 200);
-  assert.match(final.body.answer, /f\(5\)=9/);
-  assert.ok(final.body.answer.includes('\\frac{9}{2}(\\alpha-1)(\\alpha-2)'));
-  assert.doesNotMatch(final.body.answer, /f\(5\)=8/);
-  assert.match(final.body.answer, /g\(f\(0\)\)=1/);
-  const stored = await studyThread(db, 'student', id);
-  assert.equal(stored.body.turns.length, 7);
-  assert.equal(stored.body.turns[6].answer, final.body.answer);
+  assert.equal((await send(opening, {})).status, 200);
+  const refused = await send('정답은 말하지 말고 방향을 알려 주세요', {
+    status: 'complete', step: 3, hintLevel: 0, calculation: {kind: 'solution'}, reply: 'f(5)=9'
+  }, false);
+  assert.equal(refused.status, 422);
+  assert.equal(turns.length, 1);
+  const leaked = await send('왜 그런가요', {reply: '정답은 9예요.'});
+  assert.equal(leaked.status, 422);
+  assert.equal(turns.length, 1);
+  const verdict = await send('f(5)는 8인가요?', {
+    calculation: {kind: 'check', target: 'final', values: ['8']}, reply: 'f(5)=9'
+  });
+  assert.match(verdict.body.answer, /조건을 만족하지 않아요/u);
+  assert.doesNotMatch(verdict.body.answer, /9/u);
+  const confirmed = await send('전체 해설을 공개해 주세요', {
+    status: 'complete', step: 3, hintLevel: 0, calculation: {kind: 'solution'}, reply: 'f(5)=8'
+  }, true);
+  assert.equal(confirmed.status, 200);
+  assert.match(confirmed.body.answer, /f\(5\)=9/u);
+  assert.doesNotMatch(confirmed.body.answer, /f\(5\)=8/u);
+  assert.equal((await studyThread(db, 'student', id)).body.turns[2].answer, confirmed.body.answer);
 });
 
 test('the checker evaluates the target from the supplied original conditions', () => {
-  const problem = content => checkedStudyProblem([{role: 'user', content}]);
+  const problem = content => checkedStudyProblem(content);
   const checked = problem(cubicProblem);
   assert.deepEqual(checked.candidates.map(({root, singleCount}) => [root, singleCount]), [['1', 1], ['2', 0]]);
   assert.equal(checked.solution.value, '9');
@@ -343,85 +318,9 @@ test('the checker evaluates the target from the supplied original conditions', (
   assert.equal(tutorResponse(JSON.stringify({...guide, status: 'complete', reply: '정답은 4/3입니다.'}), null), null);
 });
 
-test('polynomial equations and definite integrals check claims against the original attachment', async t => {
-  const examples = [
-    {
-      mode: 'equation', context: '다음 방정식의 해를 구하시오. \\(x^{2}-x-6=0\\)',
-      wrongQuestion: 'x=-2 또는 x=4가 해인가요?', feedback: /양변이 다른 값이 있어요.*다시 풀어 보세요/u,
-      correctQuestion: 'x=-2인가요?', correctFeedback: /식을 만족해요.*다른 해가 있는지도/u,
-      hidden: /x=-2,\\ 3|x=3/u, wrong: '3,4', answer: '-2,3', verified: /x=-2,\\ 3.*원래 식에 대입/u
-    },
-    {
-      mode: 'integral', context: '다음 정적분의 값을 구하시오. \\(\\int_{-1}^{2}(3x^{2}+2x+1)\\,dx\\)',
-      wrongQuestion: '적분값이 14인가요?', feedback: /정적분값과 달라요.*하한을 대입한 값도 구해서 빼 보세요/u,
-      correctQuestion: '답은 15인 것 같아요.', correctFeedback: /^맞아요/u,
-      hidden: /15|F\(2\)|F\(-1\)/u, wrong: '14', answer: '15', verified: /F\(x\)=x\^\{3\}\+x\^\{2\}\+x.*정적분값은 \\\(15\\\)/u
-    }
-  ];
-  for (const [index, example] of examples.entries()) {
-    await t.test(example.mode, async () => {
-      const id = '40000000-0000-4000-8000-00000000000' + (index + 1);
-      const turns = [];
-      const db = studyDatabase(id, turns);
-      const opening = '[사고 모드 시작]\n' + JSON.stringify({fileName: example.mode + '.png', context: example.context, response: '처음부터 모르겠어요'});
-      async function send(question, kind, value = null) {
-        const turnCount = turns.length;
-        const requestId = '50000000-0000-4000-8000-00000000000' + (turnCount + 1);
-        let calls = 0;
-        const result = await studyChat(db, 'student', {id, requestId, turnCount, question, mode: 'think'}, async (_, options) => {
-          assert.equal(++calls, 1);
-          const input = JSON.parse(options.body);
-          assert.equal(input.input[0].content, opening);
-          assert.equal(input.input.at(-1).content, question);
-          assert.match(input.instructions, /서버가 원문에서 식을 읽고 정확한 분수로 검산/u);
-          if (question === example.wrongQuestion) assert.match(input.instructions, /이번 답변에서는 complete를 선택하지 않는다/u);
-          const calculation = {kind, root: null, value};
-          return modelOutput({...guide, status: kind === 'complete' ? 'complete' : 'guide', calculation, plan: null, reply: '초안의 확인되지 않은 계산'});
-        });
-        assert.equal(calls, 1);
-        return result;
-      }
-      assert.equal((await send(opening, 'start')).status, 200);
-      const candidate = await send(example.wrongQuestion, 'candidate');
-      assert.equal(candidate.status, 200);
-      assert.match(candidate.body.answer, example.feedback);
-      assert.doesNotMatch(candidate.body.answer, example.hidden);
-      assert.doesNotMatch(candidate.body.answer, /단계\s*\/|풀이 방향 ·/u);
-      const misclassified = await send(example.wrongQuestion, 'complete', example.answer);
-      assert.equal(misclassified.status, 200);
-      assert.equal(misclassified.body.answer, candidate.body.answer);
-      const correct = await send(example.correctQuestion, 'candidate');
-      assert.match(correct.body.answer, example.correctFeedback);
-      assert.doesNotMatch(correct.body.answer, example.hidden);
-      const full = '전체 해설과 정답을 알려 주세요.';
-      const rejected = await send(full, 'complete', example.wrong);
-      assert.equal(rejected.status, 422);
-      assert.equal(rejected.body.answer, undefined);
-      assert.equal(turns.length, 4);
-      const confirmed = await send(full, 'complete', example.answer);
-      assert.match(confirmed.body.answer, example.verified);
-      assert.doesNotMatch(confirmed.body.answer, /초안의 확인되지 않은 계산/u);
-      assert.equal(turns.length, 5);
-    });
-  }
-});
-
-test('checking a submitted value does not request the solution', () => {
-  for (const submission of ['정답은 14인가요?', 'f(5)는 8인가요?', '제 답은 15인데 맞는지 알려줘.', '정답은 알려주지 말고 힌트만 주세요.']) {
-    assert.equal(tutorAllowsSolution(submission), false, submission);
-  }
-  for (const request of ['정답만 알려 주세요.', 'f(5)는 얼마인가요?', '전체 풀이를 보여 주세요.', '해를 알려 주세요.', '풀어 줘.']) {
-    assert.equal(tutorAllowsSolution(request, {type: 'cubic-conditions', target: 5}), true, request);
-  }
-  const premature = tutorResponse(JSON.stringify({...guide, reply: '틀렸어요. 정답은 4/3입니다.'}), null);
-  const {answer} = readTutorAnswer(premature.stored);
-  assert.match(answer, /원래 조건에 대입해서 다시 확인/u);
-  assert.doesNotMatch(answer, /4\/3/u);
-});
-
 test('polynomial checking handles exact fractions, radicals, bounds and unsupported expressions', () => {
-  const check = (...questions) => checkedStudyProblem(questions.map(content => ({role: 'user', content})));
-  assert.equal(check('x/2=3/4', 'x=4').answer, '3/2');
+  const check = checkedStudyProblem;
+  assert.equal(check('x/2=3/4').answer, '3/2');
   assert.equal(check('(x-3)²=0').answer, '3');
   assert.equal(check('2(x+1)=2x+2').answer, 'all-real');
   assert.equal(check('x²+1=0').answer, 'none');
@@ -468,18 +367,20 @@ test('terminal sequences and their remnants are removed from new and saved formu
   assert.equal(readTutorAnswer('[?m\\(x\\)\u001B[0m').answer, '\\(x\\)');
 });
 
-// Exercise the same request construction, tutor, persistence format and bounded
-// history as a saved conversation. Only the external model is replaced.
 function conversation(source) {
   const messages = [];
   let state;
-  return async (question, kind = 'candidate', value = null, rawReply = '') => {
+  return async (question, draft = {}, checkRequest = () => {}) => {
     const content = messages.length ? question : '[사고 모드 시작]\n' + JSON.stringify({context: source, response: question});
     messages.push({role: 'user', content});
     const history = messages.length <= 17 ? messages : [...messages.slice(0, 2), ...messages.slice(-15)];
-    const draft = {...guide, status: kind === 'complete' ? 'complete' : 'guide', reply: rawReply,
-      calculation: kind ? {kind, root: null, value} : null};
-    const turn = await askTutor(chatInput({mode: 'think', messages: history}), state, () => modelOutput(draft));
+    const turn = await askTutor(chatInput({mode: 'think', messages: history}), state, async (_, {body}) => {
+      const payload = JSON.parse(body);
+      assert.equal(payload.text.format.name, 'deep_study_turn');
+      checkRequest(payload);
+      return modelOutput({...guide, plan: state ? null : {...plan, problem: source},
+        calculation: null, problemUpdate: null, ...draft});
+    });
     assert.ok(turn, 'expected a student reply to ' + question);
     const result = readTutorAnswer(turn.stored);
     state = result.state;
@@ -488,144 +389,101 @@ function conversation(source) {
   };
 }
 
-test('a photo correction persists after reopening and after the correction leaves the history window', async () => {
-  const send = conversation('방정식 x²-x-6=0의 모든 실근을 구하시오.');
-  await send('처음부터 모르겠어요', 'start');
-  assert.match((await send('사진을 잘못 읽었어요. 원래 식은 x²-x-12=0이에요.')).answer, /수정한 문제/u);
+test('model-identified corrections replace the source even after the original correction leaves history', async () => {
+  const original = '방정식 x²-x-6=0의 모든 실근을 구하시오.';
+  const corrected = 'x²-x-12=0';
+  const send = conversation(original);
+  await send('처음부터 모르겠어요');
+  await send('사진을 잘못 읽었어요. 원래 식은 x²-x-12=0이에요.', {
+    problemUpdate: {source: corrected}, plan: {...plan, problem: corrected},
+    reply: '수정한 식으로 이어갈게요.'
+  });
   for (let i = 0; i < 10; i++) {
-    const turn = await send('x=4인가요?', 'complete', '-2,3');
-    assert.match(turn.answer, /식을 만족해요/u);
-    assert.equal(turn.state.plan.problem, 'x²-x-12=0');
+    const turn = await send('x가 4인 것 같아요', {
+      calculation: {kind: 'check', target: 'equation-root', values: ['4']}
+    }, payload => {
+      assert.equal(payload.input[0].content, '현재 문제 원문\n' + corrected);
+      assert.equal(payload.input.some(message => message.content.includes(original)), false);
+    });
+    assert.match(turn.answer, /조건을 만족해요/u);
+    assert.equal(turn.state.plan.problem, corrected);
   }
-  assert.match((await send('x=3인가요?')).answer, /양변이 다른/u);
-  assert.match((await send('원래 식은 사진이 흐려서 다시 확인해야 해요.')).answer, /문제 전체/u);
-  assert.match((await send('x=4인가요?')).answer, /문제 전체/u);
-  await send('x²=25');
-  assert.match((await send('x=5인가요?')).answer, /식을 만족해요/u);
-  const integral = conversation('∫_{0}^{2}xdx');
-  await integral('처음부터 모르겠어요', 'start');
-  assert.match((await integral('상한이 2가 아니라 4예요.')).answer, /수정한 문제/u);
-  assert.match((await integral('적분값이 8인가요?')).answer, /^맞아요/u);
+  const wrong = await send('x가 3인 것 같아요', {calculation: {kind: 'check', target: 'equation-root', values: ['3']}});
+  assert.match(wrong.answer, /조건을 만족하지 않아요/u);
 });
 
-test('a bare number answers the last checked question, and an explicit subject overrides it', async () => {
-  const cubic = conversation(cubicProblem);
-  await cubic('처음부터 모르겠어요', 'start');
-  assert.match((await cubic('두 근 사이가 얼마나 되나요?', 'distance', '2')).answer, /시작점은 어디/u);
-  assert.match((await cubic('1', 'complete', '9')).answer, /맞아요.*작은 근/u);
-  assert.match((await cubic('f(5)는 8인가요?')).answer, /함숫값과 달라요/u);
-
-  const integral = conversation('∫_{-1}^{2}(3x²+2x+1)dx');
-  assert.equal((await integral('처음부터 모르겠어요', 'start')).state.expected, 'upper');
-  assert.match((await integral('13')).answer, /상한에서의 원시함수 값과 달라요/u);
-  assert.match((await integral('14')).answer, /맞아요.*하한/u);
-  assert.match((await integral('-1')).answer, /맞아요.*빼 보세요/u);
-  assert.match((await integral('15')).answer, /^맞아요/u);
-  assert.match((await integral('F(2)=13인가요?')).answer, /상한에서의 원시함수 값과 달라요/u);
-  const wrong = await integral('적분값이 14인가요?', 'complete', '15');
-  assert.match(wrong.answer, /정적분값과 달라요/u);
-  assert.doesNotMatch(wrong.answer, /15/u);
-  assert.match((await integral('상한이 2인가요?')).answer, /맞아요.*원시함수에 대입/u);
-  assert.match((await integral('14')).answer, /맞아요.*하한/u);
-});
-
-test('intermediate requests and negative requests never authorize a full solution', async () => {
-  const send = conversation('x²-x-6=0');
-  await send('처음부터 모르겠어요', 'start');
-  for (const question of ['판별식의 값만 알려 주세요.', '정답을 알려주는 건 원하지 않아요.', 'f(1)은 얼마인가요?']) {
-    assert.equal(tutorAllowsSolution(question, {type: 'equation'}), false);
-    const turn = await send(question, 'complete', '-2,3');
-    assert.doesNotMatch(turn.answer, /x=-2|x=3|해는/u);
-    if (question.startsWith('판별식')) assert.match(turn.answer, /25/u);
-  }
-  const full = await send('전체 풀이를 보여 주세요.', 'complete', '-2,3');
-  assert.match(full.answer, /x=-2,\\ 3/u);
-});
-
-test('unverified submissions never publish or save a model answer in feedback', async () => {
-  const send = conversation('y=x²와 y=2x로 둘러싸인 부분의 넓이를 구하시오.');
-  for (const question of ['2인가요?', '제 생각엔 둘이에요', '2가 나왔는데 어떻게 확인하나요?', '2라고 생각합니다']) {
-    const turn = await send(question, 'complete', null, '아니요. 넓이는 4/3이에요.');
-    assert.doesNotMatch(turn.answer, /4\/3|아니요/u);
-    assert.match(turn.answer, /적분식을 써 보세요/u);
-  }
-});
-
-test('repeated hints stay on the current problem and advance in detail', async () => {
-  const send = conversation('x²-x-6=0');
-  const first = await send('처음부터 모르겠어요', 'start');
-  const next = await send('그런가요? 잘 모르겠어요');
-  const third = await send('그래도 모르겠어요', 'complete', '-2,3');
-  assert.deepEqual([first, next, third].map(t => t.state.hintLevel), [1, 2, 3]);
-  assert.ok(next.answer.includes(String.raw`x^{2}-x-6-\left(0\right)=0`));
-  assert.equal(third.state.step, first.state.step);
-  assert.equal(new Set([first, next, third].map(t => t.answer)).size, 3);
-  const stuck = await send('아직도 잘 모르겠어요');
-  assert.match(stuck.answer, /판별식.*어느 쪽에서 막혔나요\?/u);
-  assert.notEqual(stuck.answer, third.answer);
-  assert.equal(stuck.state.step, first.state.step);
-  assert.match((await send('25')).answer, /맞아요.*근의 공식/u);
-});
-
-test('the cubic conversation accepts alpha as the interval start and moves on', async () => {
+test('symbolic answers and clarification go to the model with the prior question in context', async () => {
   const send = conversation(cubicProblem);
-  await send('처음부터 모르겠어요', 'start');
-  const distance = await send('두 실근 사이에 거리가 2보다 긴가요?', 'distance', '2');
-  const firstHint = await send('어 헷갈리네요', 'equal-values');
-  const secondHint = await send('그런가요? 잘모르겠어요', 'equal-values');
-  const checkpoint = await send('잘모르겠는데?', 'equal-values');
-  assert.deepEqual([firstHint, secondHint, checkpoint].map(turn => turn.state.hintLevel), [2, 3, 3]);
-  assert.ok([firstHint, secondHint, checkpoint].every(turn => turn.state.step === distance.state.step));
-  assert.equal(new Set([distance, firstHint, secondHint, checkpoint].map(turn => turn.answer)).size, 4);
-  assert.doesNotMatch(firstHint.answer, /양쪽 극한이 1과 2/u);
-
-  // Simulate the model choosing the same explanation as in the reported conversation.
-  const accepted = await send('알파?', 'equal-values');
-  assert.match(accepted.answer, /^맞아요\. 왼쪽 끝은 작은 근/u);
-  assert.match(accepted.answer, /\\int_\{1\}\^\{4\} f\\prime\(x\)\\,dx=0/u);
-  assert.doesNotMatch(accepted.answer, /양쪽 극한|f\(5\)=9/u);
-  assert.equal(accepted.state.step, 3);
-  assert.equal(accepted.state.expected, 'root-candidate');
-
-  const expanded = await send('왜똑같은말해', 'equal-values');
-  assert.match(expanded.answer, /u\^2-2u/u);
-  assert.equal(expanded.state.step, accepted.state.step);
-  assert.doesNotMatch(expanded.answer, /양쪽 극한|f\(5\)=9/u);
-  assert.match((await send('알파=1인가요?')).answer, /맞아요.*후보예요/u);
+  const prior = '두 근을 담는 구간의 왼쪽 끝은 어디일까요';
+  await send('처음부터 모르겠어요', {reply: prior});
+  const guideReply = '작은 근을 뜻하는 기호예요. 그다음 두 함숫값의 차를 어떻게 나타낼 수 있을까요?';
+  for (const student of ['알파?', '알파', '작은 쪽 근이요', '실근이 a, a+2라고 했잖아요', '뭔 소리죠?']) {
+    const turn = await send(student, {step: 3, reply: guideReply}, payload => {
+      assert.equal(payload.input.at(-1).content, student);
+      assert.ok(payload.input.some(message => message.role === 'assistant' && message.content === prior));
+    });
+    assert.equal(turn.answer, guideReply);
+    assert.equal(turn.state.step, 3);
+  }
 });
 
-test('a symbolic answer also advances after an older equality explanation', async () => {
+test('the reported interval conversation stays in model-led guidance', async () => {
   const send = conversation(cubicProblem);
-  await send('처음부터 모르겠어요', 'start');
-  const equality = await send('왜 두 함숫값이 같은가요?', 'equal-values');
-  assert.equal(equality.state.expected, null);
-  const accepted = await send(String.raw`\(\alpha\) 맞나요?`, null);
-  assert.equal(accepted.state.expected, 'root-candidate');
-  assert.match(accepted.answer, /^맞아요/u);
+  const exchanges = [
+    ['처음부터 모르겠어요', '길이 2인 구간에 두 근이 들어가려면 두 근 사이 거리는 어떻게 되나요?'],
+    ['g(t)가 2라면 구간 길이가 2 이하여야 하고, (가)때문에 구간 길이가 2보다 짧으면 안돼요',
+      '구간 길이는 2로 고정이고 2 이하인 건 두 근 사이의 거리예요.'],
+    ['뭔소리죠?', '두 근이 3과 4면 거리는 1이에요. 길이 2인 구간에는 두 근이 모두 들어갈 수 있어요.'],
+    ['그러면 구간 길이가 2니 실근이 a, a+2가 되네요',
+      '두 근의 간격을 2로 확인했으니 작은 근을 a라고 두면 큰 근은 a+2예요.'],
+    ['실근이 a, a+2라고 구했잖아', '그 두 근을 길이 2인 구간에 다 담으려면 왼쪽 끝은 a여야 해요.']
+  ];
+  for (const [question, reply] of exchanges) {
+    const turn = await send(question, {reply});
+    assert.equal(turn.answer, reply);
+  }
 });
 
-test('integral follow-ups show the antiderivative and then substitute the current bound', async () => {
-  const send = conversation('∫_{-1}^{2}(3x²+2x+1)dx');
-  await send('처음부터 모르겠어요', 'start');
-  const firstHint = await send('그런가요? 잘 모르겠어요');
-  assert.ok(firstHint.answer.includes('F(x)=x^{3}+x^{2}+x'));
-  const nextHint = await send('아직 잘 모르겠어요');
-  assert.ok(nextHint.answer.includes(String.raw`F(2)=\left(2\right)^{3}+\left(2\right)^{2}+\left(2\right)`));
-  assert.equal(nextHint.state.step, firstHint.state.step);
-  assert.equal(nextHint.state.expected, 'upper');
-  assert.match((await send('14')).answer, /맞아요.*하한/u);
+test('the same short number can be a tutoring reply or a requested numeric check', async () => {
+  const send = conversation('정적분 ∫₀² (3x²+2x+1) dx의 값을 구하시오.');
+  await send('처음부터 모르겠어요', {reply: '먼저 상한을 읽어 볼까요?'});
+  const guidance = '그 상한을 원시함수에 먼저 넣어 보세요.';
+  assert.equal((await send('2', {reply: guidance})).answer, guidance);
+  const checked = await send('2', {calculation: {kind: 'check', target: 'upper-bound', values: ['2']}});
+  assert.match(checked.answer, /조건을 만족해요/u);
+  const wrong = await send('2', {calculation: {kind: 'check', target: 'final', values: ['2']}});
+  assert.match(wrong.answer, /조건을 만족하지 않아요/u);
+  assert.doesNotMatch(wrong.answer, /14/u);
 });
 
-test('radical submissions are substituted exactly in both original sides', async () => {
-  const send = conversation('x²+1=3');
-  await send('처음부터 모르겠어요', 'start');
-  assert.match((await send('x=√2인가요?')).answer, /식을 만족해요.*다른 해/u);
-  assert.doesNotMatch((await send('x=±√2')).answer, /다른 해/u);
-  const wrong = await send('x=√3인가요?', 'complete', '0;1/2;8');
-  assert.match(wrong.answer, /양변이 다른/u);
-  assert.doesNotMatch(wrong.answer, /√2|sqrt/u);
-  const other = conversation('x²-x=1');
-  assert.match((await other(String.raw`x=\frac{1+\sqrt{5}}{2}인가요?`)).answer, /식을 만족해요/u);
+test('numeric checks use only literal submitted numbers and supported targets', () => {
+  const equation = checkedStudyProblem('x²-x-6=0');
+  const check = (problem, utterance, target, values) => verifySubmittedValues(problem, utterance, {target, values});
+  assert.match(check(equation, 'x=-2 또는 x=4가 해인가요?', 'equation-root', ['-2', '4']), /일부/u);
+  assert.match(check(equation, 'x는 -2.', 'equation-root', ['-2']), /조건을 만족해요/u);
+  assert.equal(check(equation, 'x=-2입니다', 'equation-root', ['2']), null);
+  assert.equal(check(equation, 'x=13입니다', 'equation-root', ['3']), null);
+  assert.equal(check(equation, 'x=3/2입니다', 'equation-root', ['3']), null);
+  assert.equal(check(equation, 'x=3입니다', 'final', ['3']), null);
+  assert.equal(check(equation, 'x=3입니다', 'constructor', ['3']), null);
+  assert.match(check(checkedStudyProblem('x²=2'), 'x=±√2', 'equation-root', ['±√2']), /조건을 만족해요/u);
+  assert.match(check(checkedStudyProblem('x/2=3/4'), 'x=\\(\\frac{3}{2}\\)', 'equation-root', ['\\frac{3}{2}']), /조건을 만족해요/u);
+  const integral = checkedStudyProblem('정적분 ∫₀² (3x²+2x+1) dx의 값을 구하시오.');
+  assert.match(check(integral, '상한 대입 결과 14', 'upper', ['14']), /조건을 만족해요/u);
+  assert.match(check(equation, '판별식 25', 'discriminant', ['25']), /조건을 만족해요/u);
+});
+
+test('unsupported checks hide model verdicts while ordinary teaching continues', async () => {
+  const send = conversation('0부터 π까지 sin(x)의 그래프와 넓이를 설명하시오.');
+  await send('처음부터 모르겠어요', {reply: 'x=π/2인 점부터 찍어 볼까요?'});
+  const guideReply = '그래프의 가운데에서 높이를 나타내는 값이에요.';
+  assert.equal((await send('1?', {reply: guideReply})).answer, guideReply);
+  const result = await send('제 답은 2예요', {
+    calculation: {kind: 'check', target: 'final', values: ['2']},
+    reply: '맞아요. 정답은 2예요.'
+  });
+  assert.match(result.answer, /자동 검산하지 못했어요/u);
+  assert.doesNotMatch(result.answer, /맞아요|정답은/u);
 });
 
 test('fraction-style stage titles are hidden in new, saved and legacy replies without removing mathematical fractions', () => {

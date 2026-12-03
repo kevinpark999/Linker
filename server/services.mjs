@@ -1,6 +1,5 @@
-import { localStudyFeedback, tutorAllowsSolution, tutorInstructions, tutorRequest, tutorResponse } from './deep-study.mjs';
+import { solutionApprovalRequest, tutorInstructions, tutorRequest, tutorResponse } from './deep-study.mjs';
 import { studyProblemContext } from './study-math.mjs';
-import { previousTarget } from './study-guidance.mjs';
 import { uploadedStudyMaterial } from './study-subjects.mjs';
 import { nonfictionStudyInstructions } from './nonfiction-study.mjs';
 import { literatureStudyInstructions } from './literature-study.mjs';
@@ -170,20 +169,18 @@ export async function askGPT(input, fetcher = fetch) {
 
 export async function askTutor(input, previous, fetcher) {
   const context = studyProblemContext(input.input, previous);
-  context.previousReply = input.input.at(-2)?.content;
-  if (context.changed) previous = null;
-  const {checked} = context;
-  if (checked) checked.expected = previousTarget(previous, context.previousReply);
-  const revealAnswer = tutorAllowsSolution(input.input.at(-1).content, checked);
-  const feedback = localStudyFeedback(context, previous, revealAnswer);
-  if (feedback) return feedback;
   const firstTurn = input.input.length === 1;
   // The original photo stays in saved history. Once corrected it must not
   // re-enter the model's context when the correction turn ages out of history.
-  if (context.changed) input = {...input, input: input.input.slice(-1)};
-  else if (previous?.revised) input = {...input, input: [
+  if (previous?.revised) input = {...input, input: [
     {role: 'user', content: '현재 문제 원문\n' + context.source}, ...input.input.slice(2).slice(-2 * previous.revised - 1)
   ]};
-  const request = tutorRequest(input, previous, firstTurn, checked, revealAnswer);
-  return tutorResponse(await askGPT(request, fetcher), previous, checked, revealAnswer, context);
+  const request = tutorRequest(input, previous, firstTurn);
+  const {answer} = await askGPTResponse(request, fetcher, 45000);
+  let solutionApproved = false;
+  if (JSON.parse(answer).calculation?.kind === 'solution') {
+    const approval = await askGPTResponse(solutionApprovalRequest(input, context.latest), fetcher, 10000);
+    solutionApproved = JSON.parse(approval.answer).allowed === true;
+  }
+  return tutorResponse(answer, previous, context, solutionApproved);
 }
