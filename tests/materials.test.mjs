@@ -89,6 +89,33 @@ test('one inspection returns either the transcript or the list of independent pa
     {subject: '수학', sections: sections.map((section, index) => ({...section, number: index + 1}))});
 });
 
+test('paired Korean texts stay together when the inspection initially splits them', async () => {
+  const transcript = '(가) 문이 열렸다.\n(나) 담을 넘은 가지를 보았다.';
+  const mistaken = {text: '', subject: '국어', genre: '문학', sections: [
+    {label: '(가) 첫 작품', subject: '국어', genre: '문학'},
+    {label: '(나) 둘째 작품', subject: '국어', genre: '문학'}
+  ]};
+  let calls = 0;
+  const material = await readMaterial('data:image/png;base64,example', async (url, options) => {
+    const payload = JSON.parse(options.body);
+    calls++;
+    assert.equal(payload.instructions.includes('sections 배열'), calls === 1);
+    const result = calls === 1 ? mistaken : {text: transcript, subject: '국어', genre: '문학'};
+    return mock(JSON.stringify(result))(url, options);
+  }, {inspect: true});
+  assert.equal(calls, 2);
+  assert.deepEqual(material, {text: transcript, subject: '국어', genre: '문학'});
+});
+
+test('a cropped history-themed reading question routes to Korean, excluding student notes from routing', async () => {
+  const run = text => readMaterial('data:image/png;base64,example',
+    mock(JSON.stringify({text, subject: '사회', sections: []})), {inspect: true});
+  const text = '역사를 설명하는 일부 문장 [첨부 잘림]\n16. (가), (나)에 대한 설명으로 가장 적절한 것은?\n① 학자들의 견해를 제시한다.';
+  assert.deepEqual(await run(text), {text, subject: '국어', genre: '비문학'});
+  const notes = '순서에 맞게 연도를 쓰시오.\n[학생 필기]\n' + text;
+  assert.deepEqual(await run(notes), {text: notes, subject: '사회'});
+});
+
 test('Luna reduces attachment reasoning and retries unclear transcription at default effort', async t => {
   const previous = process.env.OPENAI_MODEL;
   process.env.OPENAI_MODEL = 'gpt-6-luna';
