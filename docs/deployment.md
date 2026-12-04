@@ -18,6 +18,7 @@ GitHub `kevinpark999/Linker`, Vercel Hobby `linker`, Supabase Free 프로젝트�
    - 각 개발자 콘솔의 client ID·secret을 각각 `GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`, `KAKAO_CLIENT_ID`·`KAKAO_CLIENT_SECRET`, `NAVER_CLIENT_ID`·`NAVER_CLIENT_SECRET`에 넣습니다. 카카오·네이버는 계정 식별자만 사용하므로 이메일이나 프로필을 필수 동의 항목으로 설정할 필요가 없습니다.
    - 이메일 회원가입과 비밀번호 재설정을 열려면 `RESEND_API_KEY`와 발신 주소 `AUTH_EMAIL_FROM`을 등록합니다. 발신 주소는 Resend에서 인증한 도메인을 사용합니다.
    - `OPENAI_API_KEY`에는 OpenAI API 프로젝트 키를 넣습니다. 학습 프로필을 저장한 모든 로그인 사용자가 GPT를 이용할 수 있습니다. 앱에서 일일 요청 횟수는 제한하지 않습니다. 기본 모델은 `gpt-6-luna`이며 `OPENAI_MODEL`로 변경할 수 있습니다.
+   - 과학 첨부 원본 대조와 과학 심층해석은 기본 설정에서 `gpt-6.2-astra`를 사용합니다. `OPENAI_MODEL`에 다른 모델을 지정하면 그 모델을 따르며, `OPENAI_SCIENCE_MODEL`로 과학 작업의 모델을 별도로 지정할 수 있습니다.
    - `NEIS_API_KEY`는 기본 검색의 호출 한도나 데이터 범위를 확대할 때 등록할 수 있습니다.
 3. 제공자 콘솔에 다음 콜백을 각각 등록합니다.
    - Google `https://linker-blush-one.vercel.app/api/auth/callback/google`

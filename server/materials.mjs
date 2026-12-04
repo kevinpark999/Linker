@@ -1,4 +1,4 @@
-import { askGPTResponse, configuredGPTModel } from './services.mjs';
+import { askGPTResponse, configuredGPTModel, scienceModelOptions } from './services.mjs';
 import { scienceDisciplines, studyGenre, studySubjects } from './study-subjects.mjs';
 
 const subjectRule = '자료가 학생에게 묻는 능력을 기준으로 과목을 ' + studySubjects.join(', ') +
@@ -12,6 +12,7 @@ const genreRule = '국어는 genre를 문학 또는 비문학으로 분류한다
 const groupingRule = '첨부의 모든 페이지와 단을 살펴 독립적으로 해설할 자료를 원문 순서대로 구분한다. 지문과 딸린 문항은 한 묶음이다. 같은 과목이나 갈래라도 새 문항 범위 안내, 자료 제목이나 별개의 지문으로 시작하면 다른 묶음이다. 지문을 공유하지 않는 독립 문항은 각각 한 묶음이다. 국어 시험에서 연속된 (가)·(나)·(다)는 서로 다른 작품이거나 문항이 첨부되지 않았어도 한 묶음이다. 독립 자료가 둘 이상이면 각 묶음의 짧은 제목 또는 문항 범위 label과 subject, genre를 sections 배열에 적는다.';
 const annotatedTextRule = '화면에 보이는 영역의 글과 문항만 먼저 옮긴다. PDF 내부 텍스트가 페이지 이미지의 잘린 범위 밖을 포함하면 이미지에서 보이는 부분만 사용한다. 학생이 덧붙인 필기가 있으면 원문 뒤에 [학생 필기]를 한 번 적고 그 아래에 따로 옮긴다. 학생 필기만 보이면 원문이 있는 것처럼 추정하지 않는다. 사회·과학 탐구 자료에서 표는 행·열 제목과 대응하는 값·단위, 그래프는 축·눈금·범례와 읽을 수 있는 값이나 증감 방향, 지도·모식도는 표시된 위치나 연결 관계를 원문 기호와 함께 옮긴다. 관찰할 수 있는 내용만 쓰고 불분명한 수치는 [판독 불가]로 남긴다. 그 밖의 자료에서는 그림이 있는 위치만 [그림]으로 표시한다.';
 const missingPassageEnd = '[지문 뒷부분 미첨부]';
+const scienceSourceCheck = '과학 문항을 풀지 말고 원본과 대조한 전체 인식문을 작성한다. 그림은 [그림]으로 대체하지 말고, 범례와 연결선, 기준면, 각 점이 어느 구간에 있고 어느 쪽이 높은지 등 눈에 보이는 관계를 적는다. 가계도는 각 기호의 성별과 개별 형질의 발현, 부모와 자녀의 연결을 따로 확인한다. 미표시 형질이나 성별은 추정하지 않는다. 표의 빈칸, 행·열 대응, (가)~(라) 기호, 유전자 대소문자, 위첨자·아래첨자와 분수를 원본과 하나씩 대조한다. 원문을 수정하거나 정답을 추론하지 않는다.';
 const passageContinuationRule = '국어 지문은 첨부의 각 페이지 이미지로 본문 끝을 확인한다. 마지막 문장이 온전해도, 지문 상자의 옆 테두리가 닫히지 않은 채 하단에서 끊기거나 문단·지문이 첨부되지 않은 다음 단이나 쪽으로 이어지는 등 시각적으로 뒤가 잘린 것이 확인되면, 보이는 지문 끝에 ' + missingPassageEnd + '를 원문과 별도 줄에 적는다. 뒤쪽 페이지가 첨부 안에 이어 있으면 전체를 보고 판단한다. 닫힌 지문 상자, 쪽 번호 자체, [중략 줄거리] 같은 시험지 표기나 학생의 필기만으로는 잘림이라고 표시하지 않는다.';
 
 // These stems ask for a reading/literature judgement even when the passage is about another subject.
@@ -242,6 +243,10 @@ async function recognizeMaterial(attachment, fetcher, classify, timeout, section
     max_output_tokens: 5000
   };
   const budget = timeout ?? 50000;
+  if (focus?.subject === '과학' && attachment.type !== 'input_text') {
+    input.instructions += ' ' + scienceSourceCheck;
+    return materialTranscript((await askGPTResponse({...input, ...scienceModelOptions()}, fetcher, budget)).answer, classify, inspect);
+  }
   let result;
   try {
     result = await readWithLowerEffort(input, fetcher, inspect ? Math.min(budget, 34000) : budget,
@@ -254,6 +259,17 @@ async function recognizeMaterial(attachment, fetcher, classify, timeout, section
   if (result.sections && areLinkedSections(result.sections)) {
     const remaining = Math.max(1, (timeout ?? 50000) - (Date.now() - started));
     return recognizeMaterial(attachment, fetcher, true, remaining);
+  }
+  if (result.subject === '과학' && result.text && attachment.type !== 'input_text') {
+    const remaining = budget - (Date.now() - started);
+    if (remaining <= 0) throw new Error('Science material verification timed out');
+    const verified = await askGPTResponse({...input, ...scienceModelOptions(),
+      instructions: input.instructions + ' ' + scienceSourceCheck +
+        ' 먼저 작성된 인식문에는 판독 오류가 있을 수 있다. 선택된 원본 범위와 다시 비교하고 동일한 응답 형식으로 전체를 반환한다.',
+      input: [{role: 'user', content: [...input.input[0].content,
+        {type: 'input_text', text: '검토할 인식문\n' + result.text}]}]
+    }, fetcher, remaining);
+    return materialTranscript(verified.answer, classify, inspect);
   }
   return result;
 }

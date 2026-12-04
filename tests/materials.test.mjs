@@ -245,6 +245,22 @@ test('science disciplines survive recognition, mixed sections and joined materia
   assert.equal(joined.genre, '물리학');
 });
 
+test('science verification compares a plausible transcript to the original image', async () => {
+  const image = 'data:image/png;base64,example';
+  const draft = '(나)와 (라)를 혼합하면 중성이다.';
+  const original = '(나)와 (다)를 혼합하면 중성이다.';
+  let calls = 0;
+  const result = await readMaterial(image, async (url, options) => {
+    const payload = JSON.parse(options.body);
+    const content = payload.input[0].content;
+    assert.ok(content.some(part => part.image_url === image));
+    if (++calls === 2) assert.ok(content.some(part => part.text?.includes(draft)));
+    return mock(JSON.stringify({text: calls === 1 ? draft : original, subject: '과학', genre: '화학'}))(url, options);
+  }, {inspect: true});
+  assert.equal(calls, 2);
+  assert.equal(result.text, original);
+});
+
 test('inspection can recover a subject without a transcript when the vision response is incomplete', async () => {
   let invocation = 0;
   const result = await readMaterial('data:image/png;base64,example', async (url, options) => {

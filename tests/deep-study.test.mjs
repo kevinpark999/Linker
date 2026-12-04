@@ -54,6 +54,40 @@ function modelOutput(result) {
     content: [{type: 'output_text', text: JSON.stringify(result)}]}]});
 }
 
+test('science opening reserves the answer and an exhausted solution retries without duplicating streamed text', async () => {
+  const id = '10000000-0000-4000-8000-000000000099';
+  const db = studyDatabase(id, []);
+  const request = (turnCount, question) => ({
+    id, turnCount, question, mode: 'think', requestId: crypto.randomUUID()
+  });
+  const opening = '[사고 모드 시작]\n' + JSON.stringify({
+    fileName: '별.jpg', subject: '과학', genre: '지구과학', intent: 'questions', context: '별의 광도와 반지름'
+  });
+  const first = await studyChat(db, 'student', request(0, opening), async (_, options) => {
+    assert.equal(JSON.parse(options.body).text.format.name, 'science_opening');
+    return modelOutput({topic: '광도 비교', clue: '정답은 ①입니다.', question: '어떻게 구할까요?'});
+  });
+  assert.equal(first.status, 200);
+  assert.doesNotMatch(first.body.answer, /정답|①/u);
+  let calls = 0;
+  const deltas = [];
+  const next = await studyChat(db, 'student', request(1, '정답과 전체 해설을 보여 주세요.'), async (_, options) => {
+    const payload = JSON.parse(options.body);
+    if (++calls === 1) {
+      assert.equal(payload.stream, true);
+      return new Response('data: {"type":"response.output_text.delta","delta":"중간"}\n' +
+        'data: {"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"}}}\n',
+        {headers: {'Content-Type': 'text/event-stream'}});
+    }
+    assert.equal(payload.stream, undefined);
+    assert.ok(payload.max_output_tokens > 16000);
+    return Response.json({status: 'completed', output: [{type: 'message', content: [{type: 'output_text', text: '완성된 해설'}]}]});
+  }, delta => deltas.push(delta));
+  assert.deepEqual(deltas, ['중간']);
+  assert.equal(next.body.answer, '완성된 해설');
+  assert.equal(calls, 2);
+});
+
 test('nonfiction deep study keeps its reading task and answers without the math tutor', async () => {
   const id = '10000000-0000-4000-8000-000000000011';
   const turns = [];
