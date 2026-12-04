@@ -1,6 +1,8 @@
 export const studySubjects = Object.freeze(['국어', '영어', '수학', '과학', '사회', '기타']);
+export const scienceDisciplines = Object.freeze(['물리학', '화학', '생명과학', '지구과학']);
 export const studyGenre = (subject, genre) =>
   (['국어', '영어'].includes(subject) && ['문학', '비문학'].includes(genre) ||
+    subject === '과학' && scienceDisciplines.includes(genre) ||
     subject === '영어' && genre === '문법·어휘') ? genre : undefined;
 
 export const studyOpeningPrefix = question => ['[사고 모드 시작]\n', '[첨부 문제]\n']

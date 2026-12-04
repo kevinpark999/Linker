@@ -199,6 +199,21 @@ test('a cropped history-themed reading question routes to Korean, excluding stud
   assert.deepEqual(await run(notes), {text: notes, subject: '사회'});
 });
 
+test('paired inquiry data retain their subject and diagram evidence through image recognition', async () => {
+  for (const [subject, text] of [
+    ['과학', '2. (가), (나)에서 물체의 속도 변화로 옳은 것은?\n시간(s) 0, 2 / 속력(m/s) (가) 0, 6 (나) 2, 2'],
+    ['사회', '3. (가), (나) 지역의 인구 구조를 비교하시오.\n범례 65세 이상 비율 / (가) 18%, (나) 24%'],
+    ['사회', '1. (가), (나) 사상가의 견해를 비교한 내용으로 옳은 것은?'],
+    ['사회', '사회탐구 영역 (생활과 윤리)\n1. (가), (나) 사상가의 견해를 비교한 내용으로 옳은 것은?']
+  ]) {
+    const result = await readMaterial('data:image/png;base64,example', async (url, options) => {
+      assert.match(JSON.parse(options.body).instructions, /축·눈금·범례/);
+      return mock(JSON.stringify({subject, text, sections: []}))(url, options);
+    }, {inspect: true});
+    assert.deepEqual(result, {subject, text});
+  }
+});
+
 test('a self-contained informational passage is classified as Korean and a classroom activity stays science', async () => {
   const paragraph = ('연구자들은 제도가 바뀌면 시장의 거래 방식도 달라진다고 보았다. ' +
     '그 제도가 도입되는 과정에서는 여러 기관의 합의가 필요했다. ' +
@@ -208,6 +223,26 @@ test('a self-contained informational passage is classified as Korean and a class
     mock(JSON.stringify({text, subject: '과학', sections: []})), {inspect: true});
   assert.equal((await run(paragraph)).genre, '비문학');
   assert.equal((await run('탐구 활동\n' + paragraph)).subject, '과학');
+});
+
+test('science disciplines survive recognition, mixed sections and joined material', async () => {
+  const text = '과학탐구 영역\n다음 자료를 분석하시오.';
+  const sections = ['물리학', '화학', '생명과학', '지구과학'].map((genre, i) => ({
+    subject: '과학', genre, label: (i + 1) + '번'
+  }));
+  const image = 'data:image/png;base64,example';
+  for (const {subject, genre} of sections) {
+    const result = await readMaterial(image, async (url, options) => {
+      assert.match(JSON.parse(options.body).instructions, /물리학, 화학, 생명과학, 지구과학/);
+      return mock(JSON.stringify({text, subject, genre}))(url, options);
+    }, {inspect: true});
+    assert.deepEqual(result, {text, subject, genre});
+  }
+  const mixed = await readMaterial(image, mock(JSON.stringify({subject: '과학', genre: null, sections})), {inspect: true});
+  assert.deepEqual(mixed.sections, sections.map((s, i) => ({...s, number: i + 1})));
+  const joined = await joinMaterialPages([{name: '조건', text}, {name: '그래프', text: '측정 자료'}], undefined,
+    mock(JSON.stringify({subject: '과학', genre: '물리학', pages: [0, 1].map(index => ({index, role: 'source'}))})));
+  assert.equal(joined.genre, '물리학');
 });
 
 test('inspection can recover a subject without a transcript when the vision response is incomplete', async () => {

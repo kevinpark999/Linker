@@ -24,7 +24,7 @@
       return {subject: '영어', ...(genre && {genre})};
     }
     if (/비문학|국어\s*독서/.test(label)) return {subject: '국어', genre: '비문학'};
-    if (/문학|고전\s*소설|현대\s*(?:시|소설)/.test(label)) return {subject: '국어', genre: '문학'};
+    if (/(?:^|[^가-힣])문학|(?:국어|고전|현대)\s*문학|고전\s*소설|현대\s*(?:시|소설)/.test(label)) return {subject: '국어', genre: '문학'};
     const subject = ['국어', '영어', '수학', '과학', '사회'].find(name =>
       new RegExp('(?:^|[^가-힣])' + name + '(?:[^가-힣]|영역|문제|지문|해설|$)').test(label));
     return subject ? {subject} : {subject: '기타'};
@@ -33,14 +33,18 @@
   const openingQuestionDelay = 1000;
   const englishLanguage = material => material?.subject === '영어' && material?.genre === '문법·어휘';
   const readingSubject = subject => subject === '국어' || subject === '영어';
-  const needsOpeningClassification = material => material?.subject === '기타' ||
+  const needsOpeningClassification = material => material?.subject === '기타' || material?.subject === '과학' ||
     material?.subject === '영어' && !material.genre;
 
   const startPresets = {
     국어: [['지문 해설', 'passage'], ['지문 해설과 문제 해설', 'both'], ['문제 해설만', 'questions']],
-    과학: [['과학 개념 설명', 'direct'], ['실험·그래프 해석', 'direct'], ['과학 문제 해설', 'direct']],
-    사회: [['사회 개념·배경 설명', 'direct'], ['자료·사례 해석', 'direct'], ['사회 문제 해설', 'direct']],
+    과학: [['과학 개념 설명', 'concept'], ['실험·그래프 해석', 'evidence'], ['과학 문제 해설', 'questions']],
+    사회: [['사회 개념·배경 설명', 'concept'], ['자료·사례 해석', 'evidence'], ['사회 문제 해설', 'questions']],
     기타: [['자료 해설', 'direct'], ['핵심 개념 설명', 'direct'], ['문제 해설', 'direct']]
+  };
+  const scienceEvidenceLabels = {
+    물리학: '물리 상황·그래프 해석', 화학: '실험·입자 모형 해석',
+    생명과학: '생명 현상·자료 해석', 지구과학: '지구·천체 관측 자료 해석'
   };
 
   function setupChat(view, mode, post, onSaved, onNew) {
@@ -268,7 +272,7 @@
     }
     async function batchPage(member, options, focus) {
       let text = member.batchText ?? member.classification?.text;
-      if (focus && text?.includes('[나머지 생략]')) {
+      if (focus && (text?.includes('[나머지 생략]') || focus.subject && text?.includes('[그림]'))) {
         text = (await member.read(options, member.section, focus)).text;
       } else if (!text) {
         if (!member.pageRead || member.pageRead.signal.aborted) {
@@ -515,11 +519,16 @@
     }
     async function finishOpening(item, request, result) {
       const intent = request?.intent;
-      const needsFocus = !result.text || (intent === 'questions' || intent === 'direct') &&
-        /\[나머지 생략\]/u.test(result.text);
-      if (problem !== item || !readingSubject(item.classification.subject) || !intent || !needsFocus) return result;
+      const subject = item.classification.subject;
+      const inquiry = subject === '과학' || subject === '사회';
+      const needsFocus = !result.text || (inquiry || intent === 'questions' || intent === 'direct') &&
+        /\[나머지 생략\]/u.test(result.text) || inquiry && result.text?.includes('[그림]');
+      if (problem !== item || !(inquiry || readingSubject(subject)) || !intent || !needsFocus) return result;
       try {
-        const focused = await item.read({signal: reading.signal}, item.section, {intent, response: request.response});
+        const focused = await item.read({signal: reading.signal}, item.section, {
+          intent, response: request.response, ...(inquiry && {subject}),
+          ...(subject === '과학' && item.classification.genre && {genre: item.classification.genre})
+        });
         if (!focused?.text) return result;
         const continuation = '[지문 뒷부분 미첨부]';
         if (result.text?.includes(continuation) && !focused.text.includes(continuation)) {
@@ -540,10 +549,12 @@
       return {missing: absent ? verified.find(value => value.missing)?.missing || missing : '',
         checkedOriginal: !absent, found: [...new Set(found)].join('\n\n')};
     }
-    function showInitialQuestion({subject}) {
+    function showInitialQuestion({subject, genre}) {
       choices.hidden = subject !== '수학';
       readingChoices.hidden = !choices.hidden;
-      const presets = startPresets[subject === '영어' ? '국어' : subject] ?? startPresets.기타;
+      const presets = subject === '과학' && Object.hasOwn(scienceEvidenceLabels, genre)
+        ? [[genre + ' 개념 설명', 'concept'], [scienceEvidenceLabels[genre], 'evidence'], [genre + ' 문제 해설', 'questions']]
+        : startPresets[subject === '영어' ? '국어' : subject] ?? startPresets.기타;
       readingPresets.forEach((control, index) => {
         [control.textContent, control.dataset.intent] = presets[index];
       });
@@ -633,9 +644,10 @@
         if (result.subject && (result.subject !== '기타' || !item.classification)) {
           const prior = item.classification;
           item.classification = result.subject === prior?.subject
-            ? {...prior, subject: result.subject, genre: result.genre ?? prior.genre}
+            ? {...prior, subject: result.subject, genre: result.subject === '과학' ? result.genre : result.genre ?? prior.genre}
             : {subject: result.subject, genre: result.genre};
-          if (!preparing && !writing && !item.request && !directInput.value.trim() && prior?.subject !== result.subject &&
+          if (!preparing && !writing && !item.request && !directInput.value.trim() &&
+              (prior?.subject !== result.subject || prior?.genre !== item.classification.genre) &&
               (!choices.hidden || !readingChoices.hidden)) showInitialQuestion(item.classification);
         }
       });

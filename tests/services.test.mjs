@@ -52,6 +52,25 @@ test('deep literature uses the selected Korean reading task with checks', () => 
   assert.doesNotMatch(input.instructions, /수능 국어 비문학은 학생과 같은 위치/);
 });
 
+test('inquiry reuses the first attachment and distinguishes evidence, concepts, and question solving in each mode', () => {
+  for (const [subject, guide] of [['과학', /법칙의 적용 조건과 단위/], ['사회', /기준 집단, 비율의 분모/]]) {
+    for (const [mode, prefix] of [['think', '[사고 모드 시작]'], ['solve', '[첨부 문제]']]) {
+      for (const [intent, task] of [['concept', /개념 설명을 골랐다/], ['evidence', /자료 해석을 골랐다/],
+        ['questions', /문제 해설을 골랐다/], ['direct', /학생이 직접 쓴 요청/], [undefined, /학생이 직접 쓴 요청/]]) {
+        const opening = prefix + '\n' + JSON.stringify({fileName: '문항.png', subject, context: '표와 문항', intent});
+        const messages = [{role: 'user', content: opening}, {role: 'assistant', content: '첫 해설'},
+          {role: 'user', content: '두 번째 줄이 왜 그런가요?'}];
+        const input = chatInput({mode, messages});
+        assert.deepEqual(input.input, messages);
+        assert.match(input.instructions, guide);
+        assert.match(input.instructions, task);
+        assert.match(input.instructions, mode === 'think' ? /학생이 내릴 최종 판단을 남겨/ : /정답과 결정적 근거를 먼저/);
+        assert.doesNotMatch(input.instructions, /곧바로 정답과 풀이를 제시|수능 국어 비문학/);
+      }
+    }
+  }
+});
+
 test('quick Korean gives a complete answer for each intent using the corresponding genre', () => {
   for (const [genre, expectedGenre] of [['비문학', /정의·조건·대조·인과/], ['문학', /화자와 대상의 관계/]]) {
     for (const [intent, expected] of [
@@ -83,6 +102,22 @@ test('English reading reuses the reading guides and grammar uses immediate expla
     assert.match(instructions, /^영어 문법·어휘를 간단히 해설한다/);
     assert.match(instructions, /이해 확인을 요청하지 않는다/);
     assert.doesNotMatch(instructions, /check에 이해 확인 질문/);
+  }
+});
+
+test('science tutoring retains the discipline of the opening material across modes and follow-ups', () => {
+  for (const [genre, guide] of [['물리학', /벡터의 방향/], ['화학', /계수비와 실제 몰수/],
+    ['생명과학', /표현형과 가능한 유전자형/], ['지구과학', /관측자의 시선/],
+    [undefined, /통합 문항/], ['문학', /통합 문항/]]) {
+    for (const mode of ['think', 'solve']) {
+      const opening = (mode === 'think' ? '[사고 모드 시작]' : '[첨부 문제]') + '\n' +
+        JSON.stringify({fileName: 'scan.jpg', subject: '과학', genre, context: '자료와 문항', intent: 'questions'});
+      const messages = [{role: 'user', content: opening}, {role: 'assistant', content: '첫 안내'},
+        {role: 'user', content: '이 자료에서는 어떻게 알 수 있어요?'}];
+      const {instructions} = chatInput({mode, messages});
+      assert.match(instructions, guide);
+      assert.match(instructions, mode === 'think' ? /지금 할 일/ : /정답과 결정적 근거/);
+    }
   }
 });
 

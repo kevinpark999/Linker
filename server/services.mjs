@@ -2,6 +2,7 @@ import { checkedTutorRequest, checkedTutorTurn, continueTutor, solutionApprovalR
 import { TutorMathFormatError } from './tutor-math-format.mjs';
 import { studyProblemContext } from './study-math.mjs';
 import { uploadedStudyMaterial } from './study-subjects.mjs';
+import { inquiryInstructions } from './inquiry-study.mjs';
 import { nonfictionStudyInstructions } from './nonfiction-study.mjs';
 import { literatureStudyInstructions } from './literature-study.mjs';
 import { quickKoreanGenres, quickKoreanInstructions, quickKoreanTasks } from './quick-korean-study.mjs';
@@ -81,6 +82,7 @@ export function chatInput(body) {
   const material = uploadedStudyMaterial(input[0].content);
   const subject = material?.subject ?? '수학';
   const intent = material?.intent;
+  const inquiry = inquiryInstructions(subject, body.mode, intent, material?.genre);
   const english = subject === '영어';
   const englishLanguage = english && material?.genre === '문법·어휘';
   const reading = (subject === '국어' || english) && !englishLanguage;
@@ -100,6 +102,7 @@ export function chatInput(body) {
     : '너는 수능 ' + subject + (body.mode === 'think' ? ' 개인 과외교사다.' : ' 해설 교사다.');
   return {
     instructions: (englishLanguage ? '영어 문법·어휘를 간단히 해설한다. 첫 첨부와 학생의 요청을 확인해 바로 답한다. 어법은 해당 문장, 올바른 형태, 적용 규칙과 그 이유를 짚는다. 어휘는 문맥에서의 뜻, 판단을 돕는 표현, 필요한 경우 쓰임이나 한 가지 예를 짧게 보여 준다. 문항이면 정답과 결정적 근거를 먼저 말한다. 시작 질문, 선택지, 단계별 문답과 이해 확인을 요청하지 않는다. 일부가 판독되지 않으면 확인 가능한 것부터 설명한다.' :
+      inquiry ? role + '\n' + inquiry :
       subject === '수학' && body.mode === 'think' ? tutorInstructions : role + ' ' + (readingTask ?
       ' 학생이 선택한 ' + subject + ' 학습 방식이다. ' + readingTask +
       ' 첫 사용자 메시지의 context는 첫 첨부 자료다. 첫 첨부, 이후 첨부, 학생이 직접 적은 지문과 문제를 함께 확인한다.' +

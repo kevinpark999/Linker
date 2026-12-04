@@ -406,6 +406,38 @@ test('an incomplete transcript is focused on the request when the selected part 
   assert.equal(sent[0].context, '발문과 선지 및 지문 근거');
 });
 
+test('inquiry uploads offer three distinct tasks and recover diagram data for the selected task', async () => {
+  for (const [subject, labels, name, genre] of [
+    ['과학', ['과학 개념 설명', '실험·그래프 해석', '과학 문제 해설'], '천문학.jpg'],
+    ['과학', ['물리학 개념 설명', '물리 상황·그래프 해석', '물리학 문제 해설'], 'scan.jpg', '물리학'],
+    ['과학', ['화학 개념 설명', '실험·입자 모형 해석', '화학 문제 해설'], 'scan.jpg', '화학'],
+    ['과학', ['생명과학 개념 설명', '생명 현상·자료 해석', '생명과학 문제 해설'], 'scan.jpg', '생명과학'],
+    ['과학', ['지구과학 개념 설명', '지구·천체 관측 자료 해석', '지구과학 문제 해설'], 'scan.jpg', '지구과학'],
+    ['사회', ['사회 개념·배경 설명', '자료·사례 해석', '사회 문제 해설'], 'scan.jpg']
+  ]) {
+    const sent = [], focuses = [];
+    const {material, nodes} = setupAttachmentChat(async (_, request) => {
+      sent.push(JSON.parse(request.question.split('\n')[1]));
+      return {position: 1, answer: '해설'};
+    });
+    material.stage({file: {name}, image: 'image-data', classify: async () => ({subject, genre: '물리학'}),
+      read: async (_, section, focus) => {
+        if (focus) focuses.push({...focus});
+        return {subject, genre, text: focus ? '자료 A는 10, 자료 B는 20' : '다음 자료를 보세요. [그림]'};
+      }});
+    await new Promise(setImmediate);
+    const buttons = nodes.find(node => node.className === 'reading-choices').children.slice(1, 4);
+    assert.deepEqual(buttons.map(node => node.textContent), labels);
+    assert.deepEqual(buttons.map(node => node.dataset.intent), ['concept', 'evidence', 'questions']);
+    await buttons[1].handlers.click();
+    assert.deepEqual(focuses, [{subject, ...(genre && {genre}), intent: 'evidence', response: labels[1]}]);
+    assert.equal(sent[0].intent, 'evidence');
+    assert.equal(sent[0].subject, subject);
+    if (subject === '과학') assert.equal(sent[0].genre, genre);
+    assert.equal(sent[0].context, '자료 A는 10, 자료 B는 20');
+  }
+});
+
 test('an opening selected during transcription is sent once with the recognized subject', async () => {
   const sent = [];
   const {material, nodes} = setupAttachmentChat(async (path, request) => {
