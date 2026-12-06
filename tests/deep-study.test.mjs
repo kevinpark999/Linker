@@ -4,7 +4,7 @@ import { confirmedSolutionTurn, readTutorAnswer, tutorResponse } from '../server
 import { checkedStudyProblem } from '../server/study-math.mjs';
 import { verifySubmittedValues } from '../server/study-guidance.mjs';
 import { studyChat, studyThread } from '../server/study.mjs';
-import { askTutor, chatInput } from '../server/services.mjs';
+import { askStudyReply, askTutor, chatInput } from '../server/services.mjs';
 import { readLiteratureTurn, storeLiteratureTurn } from '../server/literature-study.mjs';
 import { TutorMathFormatError, normalizeTutorMath } from '../server/tutor-math-format.mjs';
 import browserMath from '../output/math-text.js';
@@ -54,7 +54,7 @@ function modelOutput(result) {
     content: [{type: 'output_text', text: JSON.stringify(result)}]}]});
 }
 
-test('science opening reserves the answer and an exhausted solution retries without duplicating streamed text', async () => {
+test('science opening reserves the answer and an exhausted hint retries without duplicating streamed text', async () => {
   const id = '10000000-0000-4000-8000-000000000099';
   const db = studyDatabase(id, []);
   const request = (turnCount, question) => ({
@@ -71,8 +71,10 @@ test('science opening reserves the answer and an exhausted solution retries with
   assert.doesNotMatch(first.body.answer, /정답|①/u);
   let calls = 0;
   const deltas = [];
-  const next = await studyChat(db, 'student', request(1, '정답과 전체 해설을 보여 주세요.'), async (_, options) => {
+  const next = await studyChat(db, 'student', request(1, '정답은 말하지 말고 힌트만 주세요.'), async (_, options) => {
     const payload = JSON.parse(options.body);
+    if (payload.text?.format.name === 'inquiry_solution_intent') return modelOutput({solve: false, corrections: []});
+    assert.match(payload.instructions, /최종 정답, 선택지 번호나 전체 해설을 공개하지 않는다/);
     if (++calls === 1) {
       assert.equal(payload.stream, true);
       return new Response('data: {"type":"response.output_text.delta","delta":"중간"}\n' +
@@ -86,6 +88,94 @@ test('science opening reserves the answer and an exhausted solution retries with
   assert.deepEqual(deltas, ['중간']);
   assert.equal(next.body.answer, '완성된 해설');
   assert.equal(calls, 2);
+});
+
+test('inquiry solutions start fresh on disagreement and only publish reviewed results', async () => {
+  const id = '10000000-0000-4000-8000-000000000098';
+  const source = '원문\n| 구분 | 값 |\n| (가) | 3 |';
+  for (const [genre, mode, reason] of [
+    ['물리학', 'think', 'choice'], ['화학', 'think', 'review'], ['생명과학', 'solve', 'limit'],
+    ['지구과학', 'think', 'unresolved'], ['사회', 'solve', 'review'], ['사회', 'think', 'missing']
+  ]) {
+    const subject = genre === '사회' ? '사회' : '과학';
+    const opening = (mode === 'think' ? '[사고 모드 시작]\n' : '[첨부 문제]\n') + JSON.stringify({
+      fileName: '시험.png', genre, subject, intent: 'questions',
+      context: source + '\n[학생 필기]\n추측 ⑤\n[첨부 풀이]\n답안 ④\n[추가 자료 표]\n두 번째 표'
+    });
+    const turns = mode === 'think' ? [{question: opening, answer: '첫 번째 힌트'}] : [];
+    const db = studyDatabase(id, turns, mode);
+    const request = {id, mode, turnCount: turns.length, requestId: crypto.randomUUID(),
+      question: mode === 'think' ? '원문에서 (가)는 4입니다. ⑤ 같은데 최종 정답과 해설을 보여주세요.' : opening};
+    const calls = [0, 0], deltas = [];
+    let comparisons = 0;
+    const result = await studyChat(db, 'student', request, async (_, {body}) => {
+      assert.equal(turns.length, request.turnCount);
+      const payload = JSON.parse(body);
+      assert.equal(payload.stream, undefined);
+      const name = payload.text.format.name;
+      if (name === 'inquiry_solution_intent') {
+        assert.equal(mode, 'think');
+        return modelOutput({solve: true, answerOnly: false, corrections: ['(가)는 4입니다.', '없는 조건']});
+      }
+      const data = JSON.parse(payload.input[0].content);
+      assert.equal(data.source, source + '\n\n[추가 자료 표]\n두 번째 표');
+      if (name === 'inquiry_solution_comparison') {
+        comparisons++;
+        assert.equal(data.first.finalAnswer, data.second.finalAnswer);
+        return modelOutput({consistent: reason !== 'review' || comparisons > 1});
+      }
+      const index = ['inquiry_solution', 'inquiry_independent_solution'].indexOf(name);
+      assert.notEqual(index, -1);
+      const round = calls[index]++;
+      assert.equal(payload.input.length, 1);
+      assert.deepEqual(data, {source: data.source, ...(mode === 'think' && {corrections: ['(가)는 4입니다.']})});
+      assert.equal(payload.instructions.includes('원문을 처음부터 다시'), round === 1);
+      if (reason === 'limit' && !index && !round) {
+        return Response.json({status: 'incomplete', incomplete_details: {reason: 'max_output_tokens'}});
+      }
+      if (reason === 'missing') return modelOutput({explanation: '표의 단위가 무엇인가요?', finalAnswer: null});
+      const mismatch = reason === 'unresolved' || (!round && reason === 'choice');
+      return modelOutput({explanation: round ? '검토된 풀이' : '폐기할 풀이', finalAnswer: mismatch && index ? '①' : '②'});
+    }, delta => deltas.push(delta));
+    assert.equal(result.status, 200);
+    assert.deepEqual(deltas, []);
+    assert.deepEqual(calls, reason === 'missing' ? [1, 1] : [2, 2]);
+    assert.equal(comparisons, reason === 'unresolved' ? 0 : reason === 'review' ? 2 : 1);
+    assert.equal(turns.at(-1).answer, result.body.answer);
+    if (reason === 'unresolved') {
+      assert.match(result.body.answer, /정답을 확정할 수 없/);
+      assert.doesNotMatch(result.body.answer, /①|②|폐기할|검토된/);
+    } else if (reason === 'missing') assert.equal(result.body.answer, '표의 단위가 무엇인가요?');
+    else assert.equal(result.body.answer, '**정답** ②\n\n검토된 풀이');
+    assert.deepEqual(await studyChat(db, 'student', request, () => assert.fail('replayed request')), result);
+  }
+});
+
+test('inquiry quantities with the same units must agree before review, and converted units need review', async () => {
+  const source = '1초 동안 3 m를 이동했다. 평균 속력은?';
+  const opening = '[사고 모드 시작]\n' + JSON.stringify({fileName: '속력.jpg', subject: '과학', genre: '물리학',
+    context: source, intent: 'direct', response: '최종 답만 알려 주세요.'});
+  const input = chatInput({mode: 'think', messages: [{role: 'user', content: opening}]});
+  let independent = 0, reviews = 0;
+  const answer = await askStudyReply(input, 'think', async (_, {body}) => {
+    const payload = JSON.parse(body);
+    const name = payload.text.format.name;
+    if (name === 'inquiry_solution_intent') return modelOutput({solve: true, corrections: [], answerOnly: true});
+    if (name === 'inquiry_solution_comparison') {
+      reviews++;
+      assert.equal(JSON.parse(payload.input[0].content).second.finalAnswer, '300 cm/s');
+      return modelOutput({consistent: true});
+    }
+    assert.deepEqual(JSON.parse(payload.input[0].content), {source});
+    if (name === 'inquiry_independent_solution') {
+      return modelOutput({explanation: '단위 환산', finalAnswer: ++independent === 1 ? '\\(4\\,\\mathrm{m/s}\\)' : '300 cm/s'});
+    }
+    assert.equal(name, 'inquiry_solution');
+    return modelOutput({explanation: '거리와 시간', finalAnswer: '3 m/s'});
+  });
+  assert.equal(independent, 2);
+  assert.equal(reviews, 1);
+  assert.equal(answer, '**정답** 3 m/s');
 });
 
 test('nonfiction deep study keeps its reading task and answers without the math tutor', async () => {

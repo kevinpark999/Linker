@@ -6,7 +6,7 @@ import {
 import { TutorMathFormatError } from './tutor-math-format.mjs';
 import { studyProblemContext } from './study-math.mjs';
 import { uploadedStudyMaterial } from './study-subjects.mjs';
-import { inquiryInstructions } from './inquiry-study.mjs';
+import { inquiryInstructions, verifiedInquiryAnswer } from './inquiry-study.mjs';
 import { nonfictionStudyInstructions } from './nonfiction-study.mjs';
 import { literatureStudyInstructions } from './literature-study.mjs';
 import { quickKoreanGenres, quickKoreanInstructions, quickKoreanTasks } from './quick-korean-study.mjs';
@@ -200,9 +200,26 @@ export async function askGPT(input, fetcher = fetch) {
   return (await askGPTResponse(input, fetcher)).answer;
 }
 
-export async function askScienceTutor(input, fetcher = fetch, onDelta) {
+export async function askStudyReply(input, mode, fetcher = fetch, onDelta) {
   const material = uploadedStudyMaterial(input.input[0].content);
-  const opening = input.input.length === 1 && ['questions', 'evidence', 'concept'].includes(material?.intent);
+  if (!['과학', '사회'].includes(material?.subject)) {
+    return onDelta ? streamGPT(input, fetcher, onDelta) : askGPT(input, fetcher);
+  }
+  // Keep all drafts private. A failed or truncated solve gets one fresh pair within the route budget.
+  const options = material.subject === '과학' ? scienceModelOptions() : {};
+  const verified = await verifiedInquiryAnswer(input.input, material, mode, async (request, timeout) => {
+    const intent = request.text.format.name === 'inquiry_solution_intent';
+    try {
+      const {answer} = await askGPTResponse({...options, ...request}, fetcher, timeout);
+      return JSON.parse(answer);
+    } catch (error) {
+      if (intent || (!(error instanceof SyntaxError) && error.code !== 'OUTPUT_LIMIT' && error.name !== 'TimeoutError')) throw error;
+      return null;
+    }
+  });
+  if (verified !== null) return verified;
+  input = {...input, instructions: input.instructions + '\n이번에는 현재 질문에만 답한다. 최종 정답, 선택지 번호나 전체 해설을 공개하지 않는다.'};
+  const opening = mode === 'think' && input.input.length === 1 && ['questions', 'evidence', 'concept'].includes(material.intent);
   if (opening) {
     // A preset selects the topic of the lesson. Its label is not a request to reveal the answer.
     const request = {...input, max_output_tokens: 1800,

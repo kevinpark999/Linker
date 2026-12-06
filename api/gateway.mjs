@@ -1,12 +1,12 @@
 import { fromNodeHeaders, toNodeHandler } from 'better-auth/node';
 import { auth, database, availableProviders, authReady, emailAuthReady } from '../server/auth.mjs';
-import { validateProfile, searchSchools, chatInput, askGPT, askScienceTutor, askTutor } from '../server/services.mjs';
+import { validateProfile, searchSchools, chatInput, askStudyReply, askTutor } from '../server/services.mjs';
 import { readTutorAnswer } from '../server/deep-study.mjs';
 import { recordStudyTime, studyChat, studyOverview, studyThread, updateStudy } from '../server/study.mjs';
 import { saveLearningProfile, suggestNicknames } from '../server/study-profile.mjs';
 import { validateImage, validatePDF, readMaterial, classifyMaterial, classifyMaterialHeader, classifyTextHeader, classifyTextMaterial, checkOpeningMaterial, findProblem, groupMaterialPages, joinMaterialPages, materialFocus, materialSection, readTextSection } from '../server/materials.mjs';
 import { uploadPDF } from '../server/material-upload.mjs';
-import { uploadedStudySubject, usesMathTutor } from '../server/study-subjects.mjs';
+import { usesMathTutor } from '../server/study-subjects.mjs';
 
 const json = (res, status, body) => {
   res.statusCode = status;
@@ -190,8 +190,7 @@ export default async function handler(req, res) {
       const turn = await askTutor(input, null);
       return json(res, 200, { answer: readTutorAnswer(turn.stored).answer });
     }
-    const science = body.mode === 'think' && uploadedStudySubject(input.input[0].content) === '과학';
-    return json(res, 200, { answer: science ? await askScienceTutor(input) : await askGPT(input) });
+    return json(res, 200, { answer: await askStudyReply(input, body.mode) });
   } catch (error) {
     if (route === '/api/material' && error?.code === 'UNCLEAR_SOURCE') {
       return json(res, 422, {error: error.message, code: error.code});

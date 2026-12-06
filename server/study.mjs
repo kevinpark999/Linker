@@ -1,4 +1,4 @@
-import { askGPT, askScienceTutor, askTutor, chatInput, streamGPT } from './services.mjs';
+import { askGPT, askStudyReply, askTutor, chatInput } from './services.mjs';
 import { readTutorAnswer } from './deep-study.mjs';
 import { displayStudyTitle, studyTitle } from './study-title.mjs';
 import { lockedTransaction } from './study-profile.mjs';
@@ -214,10 +214,7 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
   } else {
     if (turnCount === 0) input.instructions += ' 답변의 마지막 줄에 [학습 제목] 뒤에 문항 출처나 핵심 학습 내용을 28자 이내 한국어 한 줄로 써라.';
     const publish = onDelta && (turnCount ? onDelta : withoutStudyTitle(onDelta));
-    const response = mode === 'think' && uploadedStudyMaterial(firstQuestion)?.subject === '과학'
-      ? await askScienceTutor(input, fetcher, publish)
-      : publish ? await streamGPT(input, fetcher, publish) :
-      await askGPT(input, fetcher);
+    const response = await askStudyReply(input, mode, fetcher, publish);
     const heading = turnCount === 0 && response.match(/\n+\[학습 제목\]\s*([^\r\n]+)\s*$/u);
     answer = heading ? response.slice(0, heading.index).trim() || response : response;
     title = heading && Array.from(heading[1].trim()).slice(0, 28).join('');
