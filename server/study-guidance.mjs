@@ -20,7 +20,7 @@ function hasLiteral(question, literal) {
 }
 
 function valueCheck(problem, target) {
-  if (problem.type === 'equation') {
+  if (problem.type === 'equation' || problem.type === 'bounded-area') {
     if (target === 'equation-root') return candidate => checkRoot(problem, candidate);
     if (target === 'discriminant' && problem.difference.length === 3) {
       const [c, b, a] = problem.difference;
@@ -28,7 +28,7 @@ function valueCheck(problem, target) {
       return candidate => !candidate.factor && equal(candidate, expected);
     }
   }
-  if (problem.type === 'definite-integral') {
+  if (problem.type === 'definite-integral' || problem.type === 'bounded-area') {
     const expected = {
       'upper-bound': problem.upper, 'lower-bound': problem.lower,
       upper: problem.upperValue, lower: problem.lowerValue, final: problem.value

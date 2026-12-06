@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readTutorAnswer, tutorResponse } from '../server/deep-study.mjs';
+import { confirmedSolutionTurn, readTutorAnswer, tutorResponse } from '../server/deep-study.mjs';
 import { checkedStudyProblem } from '../server/study-math.mjs';
 import { verifySubmittedValues } from '../server/study-guidance.mjs';
 import { studyChat, studyThread } from '../server/study.mjs';
@@ -305,6 +305,120 @@ const cubicProblem = String.raw`22. 최고차항의 계수가 \(\frac{1}{2}\)인
 \(f(5)\)의 값을 구하시오. [4점]`;
 
 
+test('photo area problems verify intersections and integrate the positive difference in either order', () => {
+  for (const source of ['1. 곡선 y = x²과 직선 y = 2x + 3으로 둘러싸인 부분의 넓이를 구하시오.',
+    '직선 y=2x+3과 포물선 y=x^{2}으로 둘러싸인 부분의 넓이를 구하여라.']) {
+    const problem = checkedStudyProblem(source);
+    assert.equal(problem.answer, '32/3');
+    assert.equal(verifySubmittedValues(problem, 'x=-1, 3', {target: 'equation-root', values: ['-1', '3']}).outcome, 'correct');
+    assert.equal(verifySubmittedValues(problem, '넓이 -32/3', {target: 'final', values: ['-32/3']}).outcome, 'incorrect');
+    const draft = JSON.stringify({...guide, status: 'complete', calculation: {kind: 'solution'}, reply: '오답'});
+    assert.equal(tutorResponse(draft, null, {source}, false), null);
+    const {solution} = tutorResponse(draft, null, {source}, true);
+    const {answer, state} = readTutorAnswer(confirmedSolutionTurn(solution).stored);
+    assert.equal(state.status, 'complete');
+    assert.ok(answer.includes('\\int_{-1}^{3}'));
+    assert.ok(answer.includes('\\frac{32}{3}'));
+    assert.doesNotMatch(answer, /오답/);
+  }
+  assert.equal(checkedStudyProblem('y=x²과 y=0으로 둘러싸인 부분의 넓이를 구하시오.'), null);
+  assert.equal(checkedStudyProblem('y=x²과 y=2x, x=1로 둘러싸인 부분의 넓이를 구하시오.'), null);
+});
+
+test('only approved requests outside the exact solver use a fresh solution from the corrected source', async () => {
+  const source = '반지름이 3인 원의 넓이를 구하시오.';
+  const previous = {...guide, plan: {...plan, problem: source}, problemSource: true, revised: 1};
+  for (const mode of ['denied', 'complete', 'clarify']) {
+    const latest = mode === 'denied' ? '정답 말고 힌트만 주세요.' : '정답과 풀이를 알려 주세요.';
+    const input = chatInput({mode: 'think', messages: [
+      {role: 'user', content: '이전 문제'}, {role: 'assistant', content: '예전 힌트'},
+      {role: 'user', content: source}, {role: 'assistant', content: '반지름을 확인해 보세요.'},
+      {role: 'user', content: latest}
+    ]});
+    let drafts = 0, solutions = 0;
+    const turn = await askTutor(input, previous, async (_, {body}) => {
+      const request = JSON.parse(body);
+      switch (request.text.format.name) {
+        case 'study_turn_meaning': return modelOutput({ambiguous: false, text: latest});
+        case 'deep_study_turn':
+          if (!drafts++) return Response.json({status: 'completed', output: [{type: 'message',
+            content: [{type: 'output_text', text: '[검산 요청]\n{}'}]}]});
+          return modelOutput({...guide, plan: null, status: 'complete', calculation: {kind: 'solution'}, reply: '오답'});
+        case 'study_solution_approval': return modelOutput({allowed: mode !== 'denied'});
+        case 'study_solution_comparison': return modelOutput({consistent: true});
+        case 'study_independent_solution':
+        case 'study_general_solution':
+          if (request.text.format.name === 'study_general_solution') solutions++;
+          assert.deepEqual(request.input.map(message => JSON.parse(message.content)), [{source}]);
+          if (mode === 'clarify') return modelOutput({explanation: '반지름이 얼마인가요?', finalAnswer: null});
+          return modelOutput({explanation: '반지름의 제곱에 원주율을 곱해요.',
+            finalAnswer: solutions === 1 ? '\\(\\badCommand\\)' : '\\(9\\pi\\)'});
+        default: assert.fail(request.text.format.name);
+      }
+    });
+    const {answer, state} = readTutorAnswer(turn.stored);
+    assert.doesNotMatch(answer, /오답/);
+    assert.equal(solutions, mode === 'denied' ? 0 : mode === 'clarify' ? 1 : 2);
+    assert.equal(state.status, mode === 'denied' ? 'guide' : mode);
+    if (mode === 'complete') assert.ok(answer.includes('9\\pi'));
+    if (mode === 'clarify') assert.equal(state.problemSource, source);
+  }
+});
+
+test('disagreement discards both solutions and starts over from the original before saving', async () => {
+  const area = '곡선 y=x²과 직선 y=2x+3으로 둘러싸인 부분의 넓이를 구하시오.';
+  const counting = '5명 중 회장과 부회장을 겸임 없이 한 명씩 뽑는 경우의 수를 구하시오.';
+  for (const [source, rounds, decisions, expected] of [
+    [counting, [['17', '20'], ['20', '20']], [true], '20'],
+    [counting, [['20', '20'], ['20', '20']], [false, true], '20'],
+    [counting, [['17', '20'], ['20', '17']], [], null],
+    [counting, [['20', '20'], ['20', '20']], [false, false], null],
+    [area, [['17', '17'], ['64/6', '\\(\\frac{32}{3}\\)']], [true], '\\frac{32}{3}']
+  ]) {
+    const id = '10000000-0000-4000-8000-000000000072';
+    const turns = [];
+    const question = '[사고 모드 시작]\n' + JSON.stringify({context: source, response: '17 같은데 정답과 풀이를 알려줘'});
+    const calls = [0, 0];
+    let reviews = 0;
+    const result = await studyChat(studyDatabase(id, turns), 'student', {id, question, mode: 'think',
+      turnCount: 0, requestId: '20000000-0000-4000-8000-000000000072'}, async (_, {body}) => {
+      assert.equal(turns.length, 0);
+      const request = JSON.parse(body);
+      const schema = request.text.format.name;
+      if (schema === 'deep_study_turn') return modelOutput({...guide, status: 'complete', calculation: {kind: 'solution'}});
+      if (schema === 'study_solution_approval') return modelOutput({allowed: true, answerOnly: false});
+      if (schema === 'study_solution_comparison') {
+        const data = JSON.parse(request.input[0].content);
+        assert.equal(data.source, source);
+        assert.equal(data.first.finalAnswer, rounds[calls[0] - 1][0]);
+        assert.equal(data.second.finalAnswer, rounds[calls[1] - 1][1]);
+        return modelOutput({consistent: decisions[reviews++]});
+      }
+      const index = ['study_general_solution', 'study_independent_solution'].indexOf(schema);
+      assert.notEqual(index, -1);
+      const attempt = calls[index]++;
+      assert.deepEqual(request.input, [{role: 'user', content: JSON.stringify({source})}]);
+      assert.equal(request.instructions.includes('원문을 처음부터 다시'), attempt === 1);
+      return modelOutput({explanation: attempt ? '새 계산' : '폐기할 계산', finalAnswer: rounds[attempt][index]});
+    });
+    assert.equal(result.status, 200);
+    assert.deepEqual(calls, [2, 2]);
+    assert.equal(reviews, decisions.length);
+    assert.equal(turns.length, 1);
+    const {answer, state} = readTutorAnswer(turns[0].answer);
+    assert.doesNotMatch(answer, /폐기할 계산|17/);
+    if (expected) {
+      assert.equal(state.status, 'complete');
+      assert.ok(answer.includes(expected));
+    } else {
+      assert.equal(state.status, 'clarify');
+      assert.equal(state.problemSource, source);
+      assert.match(answer, /정답을 확정할 수 없/);
+      assert.doesNotMatch(answer, /20|새 계산/);
+    }
+  }
+});
+
 test('only an independently approved solution is returned and saved', async () => {
   const id = '10000000-0000-4000-8000-000000000002';
   const turns = [];
@@ -325,6 +439,14 @@ test('only an independently approved solution is returned and saved', async () =
         assert.match(payload.instructions, /힌트 요청, 공개를 원하지 않는 표현/);
         return modelOutput({allowed});
       }
+      if (schema === 'study_general_solution' || schema === 'study_independent_solution') {
+        assert.deepEqual(JSON.parse(payload.input[0].content), {source: cubicProblem.replaceAll('\n', ' ')});
+        return modelOutput({explanation: '조건을 대입한 결과', finalAnswer: '9'});
+      }
+      if (schema === 'study_solution_comparison') {
+        assert.match(JSON.parse(payload.input[0].content).exactReply, /f\(5\)=9/u);
+        return modelOutput({consistent: true});
+      }
       if (schema === 'study_reply_review') return modelOutput({allowed: reviewAllowed, misread: false});
       if (schema === 'study_checked_followup') {
         return modelOutput({step: guide.step, hintLevel: 2, reply: '그 값은 조건에 맞지 않아요. 실제로는 f(5)=9예요.'});
@@ -335,6 +457,9 @@ test('only an independently approved solution is returned and saved', async () =
     });
     const expectedCalls = turnCount ? ['study_turn_meaning', 'deep_study_turn'] : ['deep_study_turn'];
     if (draft.calculation?.kind === 'solution') expectedCalls.push('study_solution_approval');
+    if (allowed && draft.calculation?.kind === 'solution') {
+      expectedCalls.push('study_general_solution', 'study_independent_solution', 'study_solution_comparison');
+    }
     if (draft.calculation?.kind === 'check') expectedCalls.push('study_checked_followup');
     if (reviewAllowed !== undefined) expectedCalls.push('study_reply_review');
     assert.deepEqual(calls, expectedCalls);

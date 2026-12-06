@@ -98,6 +98,10 @@ function integralParts(text, allowBare) {
   const upper = boundValue(upperBraced ?? upperPlain);
   const terms = readPolynomial(integrand.replace(/\^\{(\d{1,2})\}/gu, '^$1'), variable);
   if (!lower || !upper || !terms) return null;
+  return integrate(variable, lower, upper, terms);
+}
+
+function integrate(variable, lower, upper, terms) {
   const primitive = [zero, ...terms.map((term, index) => divide(term, rational(BigInt(index + 1))))];
   const derivative = primitive.slice(1).map((term, index) => multiply(term, rational(BigInt(index + 1))));
   if (!terms.every((term, index) => equal(term, derivative[index]))) return null;
@@ -107,10 +111,25 @@ function integralParts(text, allowBare) {
   return {variable, lower, upper, terms, primitive, lowerValue, upperValue, value, answer: exactNumber(value)};
 }
 
+function boundedArea(text) {
+  const match = text.match(/^(?:두)?(?:곡선|직선|포물선)?y=([^=]+?)(?:과|와|,)(?:곡선|직선|포물선)?y=([^=]+?)(?:으로|로)둘러싸인부분의넓이를(?:구하시오|구하여라)[.!]?$/u);
+  if (!match) return null;
+  const equation = equationParts(match[1] + '=' + match[2], true);
+  if (equation?.variable !== 'x' || equation.difference.length !== 3) return null;
+  const roots = equationSolutions(equation)?.roots;
+  if (roots?.length !== 2) return null;
+  // A quadratic with two distinct roots is positive between them iff it opens downward.
+  const terms = equation.difference[2].n < 0n ? equation.difference : equation.difference.map(negate);
+  const integral = integrate('x', roots[0], roots[1], terms);
+  return integral && {type: 'bounded-area', ...equation, ...integral};
+}
+
 export function checkedPolynomialProblem(source, allowBare) {
   if (source.length > 500) return null;
   const text = normalizeSource(source);
   try {
+    const area = boundedArea(text);
+    if (area) return {source, ...area};
     const equation = equationParts(text, allowBare);
     if (equation) {
       const solution = equationSolutions(equation);
@@ -184,5 +203,15 @@ function integralText(problem) {
 }
 
 export function verifiedPolynomialSolution(problem) {
+  if (problem.type === 'bounded-area') {
+    const {left, right, lower, upper, terms, value} = problem;
+    const a = texNumber(lower), b = texNumber(upper);
+    const equation = inline(texPolynomial(left, 'x') + '=' + texPolynomial(right, 'x'));
+    const integral = '\\int_{' + a + '}^{' + b + '}(' + texPolynomial(terms, 'x') + ')\\,dx';
+    return '두 식을 같게 놓고 ' + equation + '을 풀면 교점의 x좌표는 ' + inline('x=' + a + ',\\ ' + b) +
+      '입니다. 두 근 사이에서 이차항의 계수가 음수인 이차식은 양수이므로 세로 길이는 ' + inline(texPolynomial(terms)) + '입니다.\n\n' +
+      '위 함수에서 아래 함수를 뺀 값을 적분하면 넓이는 ' + inline(integral) + '입니다.\n\n' +
+      integralText(problem) + '\n\n**정답** ' + inline(texNumber(value));
+  }
   return problem.type === 'equation' ? equationText(problem) : integralText(problem);
 }

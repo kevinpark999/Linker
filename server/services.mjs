@@ -1,4 +1,8 @@
-import { checkedTutorRequest, checkedTutorTurn, continueTutor, solutionApprovalRequest, tutorInstructions, tutorMathRewriteRequest, tutorMeaningRequest, tutorReplyReviewRequest, tutorRequest, tutorResponse } from './deep-study.mjs';
+import {
+  checkedTutorRequest, checkedTutorTurn, confirmedSolutionTurn, continueTutor, generalSolutionRequest,
+  solutionApprovalRequest, solutionComparisonRequest, tutorInstructions, tutorMathRewriteRequest,
+  tutorMeaningRequest, tutorReplyReviewRequest, tutorRequest, tutorResponse, unresolvedSolutionTurn
+} from './deep-study.mjs';
 import { TutorMathFormatError } from './tutor-math-format.mjs';
 import { studyProblemContext } from './study-math.mjs';
 import { uploadedStudyMaterial } from './study-subjects.mjs';
@@ -232,7 +236,7 @@ export async function askScienceTutor(input, fetcher = fetch, onDelta) {
 }
 
 export async function askTutor(input, previous, fetcher) {
-  const deadline = Date.now() + 55000;
+  let deadline = Date.now() + 55000;
   const remaining = (limit, reserve = 0) => Math.max(1, Math.min(limit, deadline - Date.now() - reserve));
   const context = studyProblemContext(input.input, previous);
   const firstTurn = input.input.length === 1;
@@ -242,6 +246,16 @@ export async function askTutor(input, previous, fetcher) {
     {role: 'user', content: '현재 문제 원문\n' + context.source}, ...input.input.slice(2).slice(-2 * previous.revised - 1)
   ]};
   const request = tutorRequest(input, previous, firstTurn);
+  async function structuredReply(payload, timeout) {
+    const {answer} = await askGPTResponse(payload, fetcher, timeout);
+    try { return JSON.parse(answer); }
+    catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      const instructions = payload.instructions + '\n반드시 지정한 JSON 스키마의 객체 하나만 반환한다. [검산 요청] 같은 표제나 설명을 JSON 앞뒤에 붙이지 않는다.';
+      const retry = await askGPTResponse({...payload, instructions}, fetcher, remaining(Math.min(timeout, 15000)));
+      return JSON.parse(retry.answer);
+    }
+  }
   async function prepareReply(proposal, build, verification) {
     try { return build(proposal); }
     catch (error) {
@@ -267,16 +281,35 @@ export async function askTutor(input, previous, fetcher) {
       request.input = [...request.input.slice(0, position),
         {role: 'assistant', content: '[현재 학생 발화의 맥락 해석]\n' + meaning.text}, ...request.input.slice(position)];
     }
-    const {answer} = await askGPTResponse(request, fetcher, remaining(45000, 11000));
-    draft = JSON.parse(answer);
+    draft = await structuredReply(request, remaining(45000, 11000));
   }
   let solutionApproved = false;
+  let answerOnly = false;
   if (draft.status === 'complete' && draft.calculation?.kind === 'solution') {
-    const approval = await askGPTResponse(solutionApprovalRequest(input, context.latest), fetcher, remaining(10000));
-    solutionApproved = JSON.parse(approval.answer).allowed === true;
+    const approval = await structuredReply(solutionApprovalRequest(input, context.latest), remaining(10000));
+    solutionApproved = approval.allowed === true;
+    answerOnly = approval.answerOnly === true;
   }
   let turn = await prepareReply(draft, proposal =>
     tutorResponse(JSON.stringify(proposal), previous, context, solutionApproved)) ?? continueTutor(previous, context);
+  if (turn.solution) {
+    // Neither solver sees the conversation, the other result, or a previous attempt.
+    deadline += 50000;
+    const {solution} = turn;
+    for (const retry of [false, true]) {
+      const [first, second] = await Promise.all([false, true].map(independent =>
+        structuredReply(generalSolutionRequest(solution, independent, retry), remaining(30000, 8000))));
+      const comparison = solutionComparisonRequest(solution, first, second);
+      if (!comparison) continue;
+      const decision = await structuredReply(comparison, remaining(12000));
+      if (decision?.consistent !== true) continue;
+      try { return confirmedSolutionTurn(solution, first, answerOnly); }
+      catch (error) {
+        if (!(error instanceof TutorMathFormatError)) throw error;
+      }
+    }
+    return unresolvedSolutionTurn(solution);
+  }
   if (turn.check) {
     const followupRequest = checkedTutorRequest(input, turn.check);
     if (configuredGPTModel() === 'gpt-6-luna') followupRequest.reasoning = {effort: 'low'};
