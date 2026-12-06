@@ -178,7 +178,7 @@ test('paired Korean texts stay together when the inspection initially splits the
     const result = calls === 1 ? mistaken : {text: transcript, subject: '국어', genre: '문학'};
     return mock(JSON.stringify(result))(url, options);
   }, {inspect: true});
-  assert.equal(calls, 2);
+  assert.equal(calls, 3);
   assert.deepEqual(material, {text: transcript, subject: '국어', genre: '문학'});
 });
 
@@ -245,20 +245,36 @@ test('science disciplines survive recognition, mixed sections and joined materia
   assert.equal(joined.genre, '물리학');
 });
 
-test('science verification compares a plausible transcript to the original image', async () => {
+test('independent image readings resolve conflicting conditions against the image before tutoring', async () => {
   const image = 'data:image/png;base64,example';
-  const draft = '(나)와 (라)를 혼합하면 중성이다.';
-  const original = '(나)와 (다)를 혼합하면 중성이다.';
-  let calls = 0;
-  const result = await readMaterial(image, async (url, options) => {
-    const payload = JSON.parse(options.body);
-    const content = payload.input[0].content;
-    assert.ok(content.some(part => part.image_url === image));
-    if (++calls === 2) assert.ok(content.some(part => part.text?.includes(draft)));
-    return mock(JSON.stringify({text: calls === 1 ? draft : original, subject: '과학', genre: '화학'}))(url, options);
-  }, {inspect: true});
-  assert.equal(calls, 2);
-  assert.equal(result.text, original);
+  for (const [subject, first, second, choice] of [
+    ['과학', '(나)와 (라)를 혼합하면 중성이다.', '(나)와 (다)를 혼합하면 중성이다.', 'second'],
+    ['수학', 'f(−1)=2일 때 f(3)을 구하시오.', 'f(1)=2일 때 f(3)을 구하시오.', 'first']
+  ]) {
+    let calls = 0;
+    const result = await readMaterial(image, async (url, options) => {
+      const payload = JSON.parse(options.body);
+      const content = payload.input[0].content;
+      assert.ok(content.some(part => part.image_url === image && part.detail === 'high'));
+      calls++;
+      if (calls === 3) {
+        assert.deepEqual(JSON.parse(content.at(-1).text), {first, second});
+        return mock(JSON.stringify({choice, corrected: '', location: ''}))(url, options);
+      }
+      assert.ok(!content.some(part => part.text?.includes(first)));
+      return mock(JSON.stringify({text: calls === 1 ? first : second, subject}))(url, options);
+    }, {inspect: true});
+    assert.equal(calls, 3);
+    assert.equal(result.text, choice === 'first' ? first : second);
+  }
+});
+
+test('ambiguous math bound cannot be passed on as a recognized problem', async () => {
+  const replies = ['적분 하한은 -1이다.', '적분 하한은 1이다.',
+    JSON.stringify({choice: 'unclear', corrected: '', location: '적분 기호 아래쪽 하한'})];
+  await assert.rejects(readMaterial('data:image/png;base64,example', (url, options) =>
+    mock(replies.shift())(url, options)), {code: 'UNCLEAR_SOURCE', message: /하한/});
+  assert.equal(replies.length, 0);
 });
 
 test('inspection can recover a subject without a transcript when the vision response is incomplete', async () => {
@@ -285,10 +301,10 @@ test('Luna reduces attachment reasoning and retries unclear transcription at def
   const result = await readMaterial(input, async (url, options) => {
     const payload = JSON.parse(options.body);
     efforts.push(payload.reasoning?.effort);
-    return mock(payload.reasoning ? '새가 [판독 불가].' : '새가 날았다.')(url, options);
+    return mock(efforts.length === 1 ? '새가 [판독 불가].' : '새가 날았다.')(url, options);
   });
   assert.deepEqual(result, {text: '새가 날았다.'});
-  assert.deepEqual(efforts, ['low', undefined]);
+  assert.deepEqual(efforts, ['low', undefined, 'low']);
 
   await classifyTextMaterial('다음 글을 읽으시오.', async (url, options) => {
     assert.equal(JSON.parse(options.body).reasoning.effort, 'none');

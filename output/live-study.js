@@ -155,6 +155,83 @@
         !problem && !turns ? '카메라, 파일, 갤러리 중 하나로 문제를 가져오세요.' : '');
     }
     function scrollToLatest() { reader.scrollTop = reader.scrollHeight; }
+    function answerInline(node, text) {
+      text.split(/\*\*([^*\n]+)\*\*/gu).forEach((part, index) => {
+        const target = index % 2 ? element('strong') : node;
+        window.linkerMathText(target, part, {links: true});
+        if (target !== node) node.append(target);
+      });
+    }
+    function tableCells(line) {
+      const row = line.trim();
+      const cells = [];
+      let start = 0;
+      let value = '';
+      let separated = false;
+      // A pipe inside a delimited formula (e.g. absolute value) belongs to its cell.
+      for (const token of row.matchAll(/\\\(.*?\\\)|\\\[.*?\\\]|\$\$.*?\$\$|\$[^$]*?\$|\\\||\|/gu)) {
+        value += row.slice(start, token.index);
+        if (token[0] === '|') {
+          if (token.index) cells.push(value.trim());
+          separated = true;
+          value = '';
+        } else {
+          value += token[0] === '\\|' ? '|' : token[0];
+        }
+        start = token.index + token[0].length;
+      }
+      if (!separated) return [];
+      value += row.slice(start);
+      if (value) cells.push(value.trim());
+      return cells;
+    }
+    function answerContent(node, content) {
+      const lines = content.split('\n');
+      let prose = [];
+      function flush() {
+        if (!prose.length) return;
+        const paragraph = element('div', 'answer-paragraph');
+        answerInline(paragraph, prose.join('\n'));
+        node.append(paragraph);
+        prose = [];
+      }
+      for (let i = 0; i < lines.length; i++) {
+        const header = tableCells(lines[i]);
+        const divider = tableCells(lines[i + 1] ?? '');
+        if (!header.length || divider.length !== header.length || !divider.every(cell => /^:?-{3,}:?$/u.test(cell))) {
+          prose.push(lines[i]);
+          continue;
+        }
+        flush();
+        const wrapper = element('div', 'answer-table');
+        const table = element('table'), head = element('thead'), body = element('tbody');
+        function appendRow(section, cells, tag) {
+          const row = element('tr');
+          for (const value of cells) {
+            const cell = element(tag);
+            if (tag === 'th') cell.setAttribute('scope', 'col');
+            value.split(/<br\s*\/?\s*>/iu).forEach((line, index) => {
+              if (index) cell.append(element('br'));
+              answerInline(cell, line);
+            });
+            row.append(cell);
+          }
+          section.append(row);
+        }
+        appendRow(head, header, 'th');
+        i++;
+        while (i + 1 < lines.length) {
+          const cells = tableCells(lines[i + 1]);
+          if (cells.length !== header.length) break;
+          appendRow(body, cells, 'td');
+          i++;
+        }
+        table.append(head, body);
+        wrapper.append(table);
+        node.append(wrapper);
+      }
+      flush();
+    }
     function renderAnswer(node, text) {
       node.replaceChildren();
       const blocks = text.trim().replace(/(?:^|\n)[ \t]*---[ \t]*(?=\n|$)/gu, '\n\n---\n\n').trim();
@@ -170,15 +247,7 @@
           node.append(title);
         }
         const content = heading ? block.slice(heading[0].length) : block;
-        if (!content) continue;
-        const paragraph = element('div', 'answer-paragraph');
-        const parts = content.split(/\*\*([^*\n]+)\*\*/gu);
-        parts.forEach((part, index) => {
-          const target = index % 2 ? element('strong') : paragraph;
-          window.linkerMathText(target, part, {links: true});
-          if (target !== paragraph) paragraph.append(target);
-        });
-        node.append(paragraph);
+        if (content) answerContent(node, content);
       }
     }
     function message(role, text) {
@@ -372,6 +441,10 @@
       return true;
     }
     function stageAttachment(item) {
+      if (problem?.replaceUnclear && !batch) {
+        writing = false;
+        return stageProblem(item);
+      }
       if ((problem && !turns && !writing) || (batch && !batch.current)) return stageBatch([item]);
       return stageProblem(item);
     }
@@ -518,6 +591,7 @@
       return item.recognition;
     }
     async function finishOpening(item, request, result) {
+      if (result.error?.code === 'UNCLEAR_SOURCE') return result;
       const intent = request?.intent;
       const subject = item.classification.subject;
       const inquiry = subject === '과학' || subject === '사회';
@@ -535,7 +609,7 @@
           focused.text = continuation + '\n' + focused.text;
         }
         return focused;
-      } catch { return result; }
+      } catch (error) { return error.code === 'UNCLEAR_SOURCE' ? {error} : result; }
     }
     async function verifyMissingMaterial(item, request, recognized, missing, signal) {
       update('이미 올린 자료에서 빠진 부분을 다시 확인하고 있어요.');
@@ -546,6 +620,8 @@
       const absent = verified.every(value => value?.verification === 'absent');
       const found = verified.filter(value => value?.verification === 'present' && value.text)
         .map(value => value.text);
+      const unclear = results.find(result => result.status === 'rejected' && result.reason?.code === 'UNCLEAR_SOURCE');
+      if (unclear && !found.length) throw unclear.reason;
       return {missing: absent ? verified.find(value => value.missing)?.missing || missing : '',
         checkedOriginal: !absent, found: [...new Set(found)].join('\n\n')};
     }
@@ -713,6 +789,7 @@
       if (current !== revision || problem !== item) return;
       if (!text) {
         preparing = false;
+        item.replaceUnclear = error?.code === 'UNCLEAR_SOURCE';
         item.recognition = null;
         retryAnswer.hidden = false;
         update(error?.message || '첨부한 자료에서 문제를 읽지 못했어요. 다른 자료를 선택해 주세요.');
@@ -769,6 +846,7 @@
         } catch (failure) {
           if (current !== revision || problem !== item) return;
           preparing = false;
+          item.replaceUnclear = failure.code === 'UNCLEAR_SOURCE';
           retryAnswer.hidden = false;
           update(failure.message || '필요한 자료를 확인하지 못했어요. 다시 요청해 주세요.');
           return;

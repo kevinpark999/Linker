@@ -193,6 +193,9 @@ export default async function handler(req, res) {
     const science = body.mode === 'think' && uploadedStudySubject(input.input[0].content) === '과학';
     return json(res, 200, { answer: science ? await askScienceTutor(input) : await askGPT(input) });
   } catch (error) {
+    if (route === '/api/material' && error?.code === 'UNCLEAR_SOURCE') {
+      return json(res, 422, {error: error.message, code: error.code});
+    }
     // Log only a machine-readable code, never connection strings or raw errors.
     const code = typeof error?.code === 'string' && /^[A-Z0-9_]{1,60}$/.test(error.code) ? error.code : '';
     console.error('Linker API failure', route.startsWith('/api/auth/') ? 'auth' : route, error?.name, code);

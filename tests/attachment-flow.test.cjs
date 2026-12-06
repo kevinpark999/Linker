@@ -56,7 +56,7 @@ function setupAttachmentChat(post = () => assert.fail('Nothing should be submitt
   }
   const nodes = [];
   const document = {hidden: true, addEventListener() {}, removeEventListener() {},
-    createElement() { const node = new Element(); nodes.push(node); return node; }};
+    createElement(tag) { const node = new Element(); node.tag = tag; nodes.push(node); return node; }};
   const view = {querySelector: () => new Element()};
   let material;
   let pickerOpened = false;
@@ -65,7 +65,7 @@ function setupAttachmentChat(post = () => assert.fail('Nothing should be submitt
       material = hooks;
       return {reset() {}, lock() {}, enable() {}, openFiles() { pickerOpened = true; }};
     },
-    linkerMathText() {}
+    linkerMathText(node, text) { node.textContent = (node.textContent || '') + text; }
   };
   const source = fs.readFileSync('output/live-study.js', 'utf8')
     .replace('  window.linkerStudy =', '  window.setupChat = setupChat;\n  window.linkerStudy =');
@@ -477,4 +477,44 @@ test('each literature passage is displayed with a divider before its commentary'
     'answer-paragraph', 'answer-divider', 'answer-paragraph',
     'answer-paragraph', 'answer-divider', 'answer-paragraph'
   ]);
+});
+
+test('an unreadable condition blocks the first chat turn and can be replaced with a clear photo', async () => {
+  const sent = [];
+  const {material, nodes} = setupAttachmentChat(async (_, request) => {
+    sent.push(request);
+    return {position: 1, answer: '해설'};
+  });
+  const subject = {subject: '과학', genre: '화학'};
+  const image = {file: {name: '화학.jpg'}, image: 'image-data', classify: async () => subject};
+  material.stage({...image, read: async () => {throw Object.assign(new Error('중화 조건을 확인해 주세요.'), {code: 'UNCLEAR_SOURCE'});}});
+  await new Promise(setImmediate);
+  const reading = nodes.find(node => node.className === 'reading-choices');
+  await reading.children[3].handlers.click();
+  assert.equal(sent.length, 0);
+  assert.equal(material.stage({...image, read: async () => ({...subject, text: '(나)와 (다)가 중성'})}), true);
+  await new Promise(setImmediate);
+  await reading.children[3].handlers.click();
+  assert.equal(sent.length, 1);
+  assert.equal(JSON.parse(sent[0].question.split('\n')[1]).context, '(나)와 (다)가 중성');
+});
+
+test('genotype tables render headers, empty cells and formatted cell content between paragraphs', async () => {
+  const {material, nodes} = setupAttachmentChat(async () => ({position: 1, answer:
+    '유전자형 비교\n| 구성원 | 유전자형 | 발현 |\n|---|:---:|---|\n| **Ⅰ** | \\(Hh\\) | |\n다음 조건'}));
+  material.stage({file: {name: '생명과학.jpg'}, image: 'image-data', classify: async () => ({subject: '과학', genre: '생명과학'}),
+    read: async () => ({text: '가계도', subject: '과학', genre: '생명과학'})});
+  await new Promise(setImmediate);
+  await nodes.find(node => node.className === 'reading-choices').children[1].handlers.click();
+  const answer = nodes.find(node => node.className === 'live-message assistant');
+  assert.deepEqual(answer.children.map(node => node.className), ['answer-paragraph', 'answer-table', 'answer-paragraph']);
+  const [table] = answer.children[1].children;
+  assert.equal(table.tag, 'table');
+  const [head, body] = table.children;
+  assert.deepEqual(head.children[0].children.map(cell => [cell.tag, cell.textContent]),
+    [['th', '구성원'], ['th', '유전자형'], ['th', '발현']]);
+  const [person, gene, trait] = body.children[0].children;
+  assert.equal(person.children[0].tag, 'strong');
+  assert.equal(gene.textContent, '\\(Hh\\)');
+  assert.equal(trait.textContent, '');
 });
