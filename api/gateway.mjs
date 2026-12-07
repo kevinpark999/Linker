@@ -2,7 +2,7 @@ import { fromNodeHeaders, toNodeHandler } from 'better-auth/node';
 import { auth, database, availableProviders, authReady, emailAuthReady } from '../server/auth.mjs';
 import { validateProfile, searchSchools, chatInput, askStudyReply, askTutor } from '../server/services.mjs';
 import { readTutorAnswer } from '../server/deep-study.mjs';
-import { recordStudyTime, studyChat, studyOverview, studyThread, updateStudy } from '../server/study.mjs';
+import { prepareStudyOpening, recordStudyTime, studyChat, studyOverview, studyThread, updateStudy } from '../server/study.mjs';
 import { saveLearningProfile, suggestNicknames } from '../server/study-profile.mjs';
 import { validateImage, validatePDF, readMaterial, classifyMaterial, classifyMaterialHeader, classifyTextHeader, classifyTextMaterial, checkOpeningMaterial, findProblem, groupMaterialPages, joinMaterialPages, materialFocus, materialSection, readTextSection } from '../server/materials.mjs';
 import { uploadPDF } from '../server/material-upload.mjs';
@@ -172,14 +172,24 @@ export default async function handler(req, res) {
       if (!description || description.length > 4000) return json(res, 400, {error: '문제 설명을 4000자 이내로 적어 주세요.'});
       return json(res, 200, await findProblem(description));
     }
-    if (Object.hasOwn(body, 'id')) {
+    if (body.action === 'prepare-opening' || Object.hasOwn(body, 'id')) {
       const streaming = req.headers.accept?.includes('application/x-ndjson');
       const onDelta = streaming ? delta => {
         if (res.destroyed || res.writableEnded) return;
         if (!res.headersSent) res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
         res.write(JSON.stringify({delta}) + '\n');
       } : undefined;
-      const result = await studyChat(db, userId, body, fetch, onDelta);
+      let result;
+      if (body.action === 'prepare-opening') {
+        const disconnect = new AbortController();
+        res.once('close', () => disconnect.abort());
+        const fetchWhileConnected = (url, options) => fetch(url, {
+          ...options, signal: AbortSignal.any([disconnect.signal, options.signal])
+        });
+        result = await prepareStudyOpening(userId, body.question, fetchWhileConnected, onDelta);
+      } else {
+        result = await studyChat(db, userId, body, fetch, onDelta);
+      }
       if (res.destroyed) return;
       if (res.headersSent) return res.end(JSON.stringify({result}) + '\n');
       return json(res, result.status, result.body);

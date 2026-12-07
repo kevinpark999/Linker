@@ -45,7 +45,7 @@ test('multipart PDF uploads overlap and finish in file order', async () => {
 
 function setupAttachmentChat(post = () => assert.fail('Nothing should be submitted before a file is chosen'),
   schedule = (callback, delay) => delay === 1000 ? queueMicrotask(callback) : setTimeout(callback, delay),
-  checkOpening = () => ({missing: ''})) {
+  checkOpening = () => ({missing: ''}), mode = 'solve') {
   class Element {
     constructor() { this.children = []; this.dataset = {}; this.value = ''; this.handlers = {}; this.classList = {add() {}, toggle() {}}; }
     append(...nodes) { this.children.push(...nodes); }
@@ -69,13 +69,36 @@ function setupAttachmentChat(post = () => assert.fail('Nothing should be submitt
   };
   const source = fs.readFileSync('output/live-study.js', 'utf8')
     .replace('  window.linkerStudy =', '  window.setupChat = setupChat;\n  window.linkerStudy =');
-  vm.runInNewContext(source, {window, document, AbortController, crypto, setTimeout: schedule, clearTimeout,
+  vm.runInNewContext(source, {window, document, AbortController, AbortSignal, crypto, setTimeout: schedule, clearTimeout,
     requestAnimationFrame: callback => callback()});
   const route = (path, body, options) => body.action === 'check-opening' ? checkOpening(body) : post(path, body, options);
-  const chat = window.setupChat(view, 'solve', route, () => {}, () => {});
+  const chat = window.setupChat(view, mode, route, () => {}, () => {});
   chat.enable(true);
   return {chat, material, nodes, pickerOpened: () => pickerOpened};
 }
+
+test('deep nonfiction prepares before a choice and saves the prepared answer after review', async () => {
+  const requests = [];
+  const review = Promise.withResolvers();
+  const {material, nodes} = setupAttachmentChat(async (path, request) => {
+    requests.push(request);
+    if (request.action === 'prepare-opening') return {prepared: {answer: '첫 문단 해설'}};
+    return {position: 1, answer: '첫 문단 해설'};
+  }, undefined, () => review.promise, 'think');
+  material.stage({file: {name: '국어 비문학.jpg'}, image: 'image-data',
+    read: async () => ({text: '지문과 문항', subject: '국어', genre: '비문학'})});
+  await new Promise(setImmediate);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].action, 'prepare-opening');
+  assert.equal(requests[0].id, undefined);
+  const choice = nodes.find(node => node.className === 'reading-choices').children[2].handlers.click();
+  assert.equal(requests.length, 1);
+  review.resolve({missing: ''});
+  await choice;
+  assert.equal(requests.length, 2);
+  assert.equal(JSON.parse(requests[1].question.split('\n')[1]).intent, 'both');
+  assert.equal(requests[1].prepared.answer, '첫 문단 해설');
+});
 
 test('a missing opening attachment offers both choices before any explanation is sent', async () => {
   for (const addMore of [false, true]) {

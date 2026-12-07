@@ -302,6 +302,13 @@
     function batchItemLabel(item) {
       return item.section ? item.file.name + ' · ' + item.section.label : item.file.name;
     }
+    function openingQuestion(item, context, {response, intent, allowPartial, checkedOriginal}) {
+      const {subject, genre} = item.classification;
+      return (mode === 'think' ? thinkOpening : solveOpening) + JSON.stringify({
+        fileName: batchItemLabel(item).slice(0, 160), context, subject, genre, response, intent,
+        selection: item.selection, ...(allowPartial && {allowPartial}), ...(checkedOriginal && {checkedOriginal})
+      });
+    }
     function showBatchChoices(scroll = true) {
       if (!batch) return;
       const remaining = batch.items.filter(item => !batch.done.has(item));
@@ -590,6 +597,23 @@
       }
       return item.recognition;
     }
+    function prepareFirstPassage(item, context, signal) {
+      if (mode !== 'think' || batch || item.request && !['passage', 'both'].includes(item.request.intent) ||
+          !context || item.classification?.subject !== '국어' ||
+          item.classification.genre !== '비문학') return;
+      const question = openingQuestion(item, context, {intent: 'passage', response: '지문 해설'});
+      if (question.length > 4000) return;
+      const abort = new AbortController();
+      const preparation = {context, abort, text: '', onDelta: null};
+      item.preparation = preparation;
+      preparation.result = post('/api/chat', {action: 'prepare-opening', question}, {
+        signal: AbortSignal.any([signal, abort.signal, AbortSignal.timeout(25000)]),
+        onDelta(delta) {
+          if (preparation.onDelta) preparation.onDelta(delta);
+          else preparation.text += delta;
+        }
+      }).then(result => result.prepared).catch(() => null);
+    }
     async function finishOpening(item, request, result) {
       if (result.error?.code === 'UNCLEAR_SOURCE') return result;
       const intent = request?.intent;
@@ -689,6 +713,7 @@
     async function showOpening(item) {
       retryAnswer.hidden = true;
       reading ??= new AbortController();
+      const {signal} = reading;
       if (item.members && !item.classification) {
         update('첨부한 자료를 한 문제로 함께 읽고 있어요.');
         const joined = await readOpening(item);
@@ -726,6 +751,7 @@
               (prior?.subject !== result.subject || prior?.genre !== item.classification.genre) &&
               (!choices.hidden || !readingChoices.hidden)) showInitialQuestion(item.classification);
         }
+        prepareFirstPassage(item, result.text, signal);
       });
       if (!await inspection || problem !== item) return;
       if (preparing || writing) return;
@@ -777,7 +803,10 @@
         item.request = {response, intent, bubble: response ? message('user', response) : null};
       }
       const request = item.request;
-      const opening = mode === 'think' ? thinkOpening : solveOpening;
+      if (intent !== 'passage' && intent !== 'both') {
+        item.preparation?.abort.abort();
+        item.preparation = null;
+      }
       choices.hidden = readingChoices.hidden = missingChoices.hidden = true;
       retryAnswer.hidden = true;
       preparing = true;
@@ -796,13 +825,9 @@
         return;
       }
       request.text = text;
-      const {subject, genre} = item.classification;
+      const {subject} = item.classification;
       const context = [text, ...(request.supplements ?? [])].join('\n\n');
-      const encodeQuestion = source => opening + JSON.stringify({
-        fileName: batchItemLabel(item).slice(0, 160), context: source, subject, genre, response, intent,
-        selection: item.selection, ...(request.allowPartial && {allowPartial: true}),
-        ...(request.checkedOriginal && {checkedOriginal: true})
-      });
+      const encodeQuestion = source => openingQuestion(item, source, request);
       const question = encodeQuestion(context);
       if (question.length > 4000 && request.supplements?.length) {
         request.supplements = request.checkedSupplements ?? [];
@@ -836,6 +861,8 @@
             request.checkedSupplements = request.supplements;
           }
           if (request.missing) {
+            item.preparation?.abort.abort();
+            item.preparation = null;
             preparing = false;
             missingNote.textContent = request.missing;
             missingChoices.hidden = false;
@@ -864,9 +891,15 @@
           extra = extra.slice(0, Math.max(0, extra.length - excess));
         }
       }
-      await sendTurn(encodeQuestion(finalContext));
+      const preparation = item.preparation?.context === finalContext && !request.allowPartial && !request.checkedOriginal &&
+        subject === '국어' && item.classification.genre === '비문학' ? item.preparation : null;
+      if (!preparation) {
+        item.preparation?.abort.abort();
+        item.preparation = null;
+      }
+      await sendTurn(encodeQuestion(finalContext), '', preparation);
     }
-    async function sendTurn(question, response = '') {
+    async function sendTurn(question, response = '', preparation = null) {
       id ??= crypto.randomUUID();
       const wasChoice = !choices.hidden;
       const wasReadingChoice = !readingChoices.hidden;
@@ -960,7 +993,30 @@
       cancelDraft = stop;
       document.addEventListener('visibilitychange', flushWhenHidden);
       try {
-        const turn = await post('/api/chat', attempt, {onDelta: showDelta});
+        let turn;
+        if (preparation) {
+          if (preparation.text) append(preparation.text);
+          preparation.onDelta = showDelta;
+          const prepared = await preparation.result;
+          if (pending !== attempt) return;
+          if (prepared) {
+            try {
+              turn = await post('/api/chat', {...attempt, prepared});
+            } catch (failure) {
+              if (failure.code !== 'OPENING_EXPIRED') throw failure;
+            }
+          }
+          if (!turn) {
+            buffer.length = 0;
+            draft?.remove();
+            draft = draftText = undefined;
+            draftTail = '';
+            followedTop = undefined;
+            follow = true;
+            problem.preparation = null;
+          }
+        }
+        turn ??= await post('/api/chat', attempt, {onDelta: showDelta});
         onSaved(attempt.id, pending === attempt);
         if (pending !== attempt) return;
         turns = turn.position;

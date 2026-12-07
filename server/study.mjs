@@ -1,8 +1,10 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { askGPT, askStudyReply, askTutor, chatInput } from './services.mjs';
 import { readTutorAnswer } from './deep-study.mjs';
 import { displayStudyTitle, studyTitle } from './study-title.mjs';
 import { lockedTransaction } from './study-profile.mjs';
 import { uploadedStudyMaterial, usesMathTutor } from './study-subjects.mjs';
+import { canPrepareOpeningPassage } from './materials.mjs';
 import { literatureChoice, literatureModelHistory, literatureResponseFormat, parseLiteratureResponse,
   readLiteratureTurn, storeLiteratureTurn } from './literature-study.mjs';
 
@@ -135,7 +137,52 @@ export async function updateStudy(db, userId, { action, id, ids, name, folderId 
   return { status: 200, body: await studyOverview(db, userId) };
 }
 
-export async function studyChat(db, userId, { id, requestId, mode, question, turnCount, folderId = null }, fetcher = fetch, onDelta) {
+const titleInstruction = ' 답변의 마지막 줄에 [학습 제목] 뒤에 문항 출처나 핵심 학습 내용을 28자 이내 한국어 한 줄로 써라.';
+const preparedLifetime = 5 * 60 * 1000;
+
+function firstStudyAnswer(response) {
+  const heading = response.match(/\n+\[학습 제목\]\s*([^\r\n]+)\s*$/u);
+  return heading ? {answer: response.slice(0, heading.index).trim() || response,
+    title: Array.from(heading[1].trim()).slice(0, 28).join('')} : {answer: response, title: ''};
+}
+
+function sharedOpening(question) {
+  const prefix = '[사고 모드 시작]\n';
+  if (typeof question !== 'string' || question.length > 4000 || !question.startsWith(prefix)) return null;
+  const material = uploadedStudyMaterial(question);
+  if (material?.subject !== '국어' || material.genre !== '비문학' ||
+      !['passage', 'both'].includes(material.intent) || material.allowPartial || material.checkedOriginal) return null;
+  const {fileName, context} = JSON.parse(question.slice(prefix.length));
+  if (!canPrepareOpeningPassage(context)) return null;
+  return prefix + JSON.stringify({fileName, context, subject: '국어', genre: '비문학', intent: 'passage', response: '지문 해설'});
+}
+
+function preparedSignature(userId, opening, {answer, title, expires}) {
+  return createHmac('sha256', process.env.BETTER_AUTH_SECRET)
+    .update(JSON.stringify(['linker:korean-opening:v1', userId, opening, answer, title, expires])).digest();
+}
+
+export async function prepareStudyOpening(userId, question, fetcher = fetch, onDelta) {
+  const opening = sharedOpening(question);
+  if (!opening) return {status: 200, body: {prepared: null}};
+  const input = chatInput({mode: 'think', messages: [{role: 'user', content: opening}]});
+  if (!input) return {status: 200, body: {prepared: null}};
+  input.instructions += ' 첫 문단의 원문과 해설에 집중하고, 뒤에서 문항을 해설할지에 관한 안내는 생략한다.' + titleInstruction;
+  const response = await askStudyReply(input, 'think', fetcher, onDelta && withoutStudyTitle(onDelta));
+  const prepared = {...firstStudyAnswer(response), expires: Date.now() + preparedLifetime};
+  return {status: 200, body: {prepared: {...prepared, signature: preparedSignature(userId, opening, prepared).toString('hex')}}};
+}
+
+function readPreparedOpening(userId, question, prepared) {
+  if (!prepared || typeof prepared.answer !== 'string' || !prepared.answer.trim() || typeof prepared.title !== 'string' ||
+      !Number.isSafeInteger(prepared.expires) || prepared.expires <= Date.now() ||
+      typeof prepared.signature !== 'string' || !/^[a-f\d]{64}$/u.test(prepared.signature)) return null;
+  const opening = sharedOpening(question);
+  if (!opening || !timingSafeEqual(Buffer.from(prepared.signature, 'hex'), preparedSignature(userId, opening, prepared))) return null;
+  return prepared;
+}
+
+export async function studyChat(db, userId, { id, requestId, mode, question, turnCount, folderId = null, prepared }, fetcher = fetch, onDelta) {
   const content = typeof question === 'string' ? question.trim() : '';
   if (!isStudyId(id) || !isStudyId(requestId) || !['think', 'solve'].includes(mode) ||
       !Number.isSafeInteger(turnCount) || turnCount < 0 || turnCount > 2147483646 || !content || content.length > 4000) {
@@ -212,12 +259,16 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
     answer = storeLiteratureTurn(turn);
     title = Array.from(turn.title.trim()).slice(0, 28).join('');
   } else {
-    if (turnCount === 0) input.instructions += ' 답변의 마지막 줄에 [학습 제목] 뒤에 문항 출처나 핵심 학습 내용을 28자 이내 한국어 한 줄로 써라.';
-    const publish = onDelta && (turnCount ? onDelta : withoutStudyTitle(onDelta));
-    const response = await askStudyReply(input, mode, fetcher, publish);
-    const heading = turnCount === 0 && response.match(/\n+\[학습 제목\]\s*([^\r\n]+)\s*$/u);
-    answer = heading ? response.slice(0, heading.index).trim() || response : response;
-    title = heading && Array.from(heading[1].trim()).slice(0, 28).join('');
+    const ready = turnCount === 0 && mode === 'think' && readPreparedOpening(userId, content, prepared);
+    if (ready) {
+      ({answer, title} = ready);
+    } else {
+      if (prepared) return {status: 422, body: {code: 'OPENING_EXPIRED', error: '첫 해설을 다시 작성합니다.'}};
+      if (turnCount === 0) input.instructions += titleInstruction;
+      const publish = onDelta && (turnCount ? onDelta : withoutStudyTitle(onDelta));
+      const response = await askStudyReply(input, mode, fetcher, publish);
+      ({answer, title} = turnCount === 0 ? firstStudyAnswer(response) : {answer: response});
+    }
   }
   const saved = await db.query(`with advanced as (
     update public.study_threads set turn_count = turn_count + 1, updated_at = now(),

@@ -3,7 +3,7 @@ import test from 'node:test';
 import { confirmedSolutionTurn, readTutorAnswer, tutorResponse } from '../server/deep-study.mjs';
 import { checkedStudyProblem } from '../server/study-math.mjs';
 import { verifySubmittedValues } from '../server/study-guidance.mjs';
-import { studyChat, studyThread } from '../server/study.mjs';
+import { prepareStudyOpening, studyChat, studyThread } from '../server/study.mjs';
 import { askStudyReply, askTutor, chatInput } from '../server/services.mjs';
 import { readLiteratureTurn, storeLiteratureTurn } from '../server/literature-study.mjs';
 import { TutorMathFormatError, normalizeTutorMath } from '../server/tutor-math-format.mjs';
@@ -176,6 +176,47 @@ test('inquiry quantities with the same units must agree before review, and conve
   assert.equal(independent, 2);
   assert.equal(reviews, 1);
   assert.equal(answer, '**정답** 3 m/s');
+});
+
+test('a prepared nonfiction opening can be saved for either reading choice with its original context', async t => {
+  const previousSecret = process.env.BETTER_AUTH_SECRET;
+  process.env.BETTER_AUTH_SECRET = 'test-secret-used-only-to-sign-the-test-opening';
+  t.after(() => {
+    if (previousSecret === undefined) delete process.env.BETTER_AUTH_SECRET;
+    else process.env.BETTER_AUTH_SECRET = previousSecret;
+  });
+  const context = '도시의 나무는 잎 아래에 그늘을 만들어 햇빛이 지면에 직접 닿는 양을 줄인다. 또 뿌리로 흡수한 물을 수증기로 내보내는 동안 주변의 열이 흡수되어 온도가 내려간다.';
+  const question = (intent, text = context) => '[사고 모드 시작]\n' + JSON.stringify({
+    fileName: '국어.pdf', context: text, subject: '국어', genre: '비문학', intent,
+    response: intent === 'both' ? '지문 해설과 문제 해설' : '지문 해설'
+  });
+  const answer = '첫 문단의 지문 해설이에요.';
+  const {body: {prepared}} = await prepareStudyOpening('student', question('passage'), async (_, options) => {
+    assert.match(JSON.parse(options.body).instructions, /첫 문단의 원문과 해설에 집중/);
+    return Response.json({status: 'completed', output: [{type: 'message',
+      content: [{type: 'output_text', text: answer + '\n[학습 제목] 도시의 나무'}]}]});
+  });
+  const blockedModel = () => assert.fail('The prepared passage should not trigger another model call.');
+  const id = '10000000-0000-4000-8000-000000000061';
+  const turns = [];
+  const db = studyDatabase(id, turns);
+  const request = {id, mode: 'think', turnCount: 0, question: question('both'), prepared,
+    requestId: '20000000-0000-4000-8000-000000000061'};
+  for (const [student, input] of [['other', request],
+    ['student', {...request, question: question('both', context + ' 새 단서다.')}],
+    ['student', {...request, prepared: {...prepared, answer: '다른 내용'}}]]) {
+    const rejected = await studyChat(db, student, input, blockedModel);
+    assert.equal(rejected.body.code, 'OPENING_EXPIRED');
+  }
+  assert.equal(turns.length, 0);
+  const saved = await studyChat(db, 'student', request, blockedModel);
+  assert.equal(saved.body.answer, answer);
+  assert.equal(turns[0].question, question('both'));
+  assert.equal(turns[0].title, '도시의 나무');
+  const passageOnly = await studyChat(studyDatabase(id, []), 'student', {...request, question: question('passage')}, blockedModel);
+  assert.equal(passageOnly.body.answer, answer);
+  const cut = await prepareStudyOpening('student', question('passage', context + '\n[지문 뒷부분 미첨부]'), blockedModel);
+  assert.equal(cut.body.prepared, null);
 });
 
 test('nonfiction deep study keeps its reading task and answers without the math tutor', async () => {
