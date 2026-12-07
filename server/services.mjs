@@ -212,8 +212,9 @@ export async function askStudyReply(input, mode, fetcher = fetch, onDelta) {
     const {context} = JSON.parse(opening.slice(studyOpeningPrefix(opening).length));
     const blank = completeEnglishBlank(context);
     const complete = blank && !material.allowPartial;
-    const requireSections = material.readingDepth === 'structured' && !material.allowPartial &&
-      (complete || sourceHasReadingSections(context.split(/^[ \t]*①[ \t]+/mu, 1)[0]));
+    const requireSections = !material.allowPartial &&
+      (Boolean(complete && material.readingDepth === 'structured') ||
+        sourceHasReadingSections(context.split(/^[ \t]*①[ \t]+/mu, 1)[0]));
     const mustSolve = complete && material.intent === 'both';
     const request = {...input, instructions: input.instructions + '\n\n' + englishReadingResponseInstructions +
       (complete ? (blank.summary

@@ -39,9 +39,9 @@ export const englishReadingResponseFormat = requireSections => ({
 
 export const englishReadingResponseInstructions = [
   '화면에서 사용할 구조화된 답변을 작성한다. 아래 필드 작성법은 앞의 마크다운·강조 태그·학습 제목 형식보다 우선한다.',
-  'passages의 한 항목은 문단 전체가 아닌 문단 안의 한 생각 단위다. 특히 구조가 있는 지문에서는 초점이 바뀌는 지점의 문장 경계에서 나눈다. 예를 들어 과학의 방식 → 역사 서술의 대비 → 관점이 늘어나는 이유 → 빈칸이 있는 결론은 각각 따로 읽는다.',
+  'passages의 한 항목에는 원문 한 대목과 그 대목의 설명을 함께 담는다. 안내문은 소개, 참가 방법, 추가 안내처럼 항목별로 묶고, 약력은 주요 시기로 나눈다. 구조가 있는 지문은 생각의 초점이 바뀌는 문장 경계에서 나눈다.',
   '각 original에는 해당 대목의 완전한 영어 본문만 순서대로 옮긴다. 발문, 배점, 각주, 선택지와 겉따옴표·강조 태그는 original에 넣지 않는다. 원문 자체의 문장부호, 빈칸과 (A) 등의 표기는 보존한다.',
-  'key는 대목마다 빈 배열 또는 구절 하나다. 중심 주장, 중요한 대비, 정답을 가르는 정보만 original에서 정확히 복사한다. 여덟 단어 이내로, 일반 사례·부연·이미 한 번 강조한 내용·문장 전체는 피한다. terms에는 밑줄을 그을 어려운 영어 표현과 문맥 속 뜻을 적는다. 어려운 표현이 없으면 빈 배열로 둔다.',
+  'key는 대목마다 빈 배열 또는 구절 하나다. 중심 주장, 중요한 대비, 정답을 가르는 정보만 original에서 정확히 복사한다. 여섯 단어 이내의 구절을 고른다. 예를 들어 행사가 얼마나 진행되는지 묻는다면 two weeks만 강조한다. terms에는 밑줄을 그을 어려운 영어 표현과 문맥 속 뜻을 적는다. 어려운 표현이 없으면 빈 배열로 둔다.',
   'explanation에는 짧은 한국어 해설을, connection에는 구조를 이해하는 데 중요한 앞뒤 연결을 독립된 한국어 문장으로 적는다. 연결이 없으면 빈 문자열로 둔다. 두 필드에 원문 강조 태그, 눈여겨볼 표현 목록, 마크다운 강조를 넣지 않는다.',
   'summary에는 필요한 경우 읽은 대목의 요약을 적는다. problem에는 정답과 결정적인 근거를 설명하고, 오답을 각 선지 번호로 시작하는 별도 줄에 하나씩 적는다. 학생이 문제 해설도 선택했고 현재 지문 읽기가 끝났으면 problem에 해설을 반드시 적는다. 빈칸과 선지가 있는 문항은 별도 한국어 발문이 없어도 빈칸 문제로 해설한다.',
   'title은 28자 이내로 적는다. 추가 자료가 필요하면 note에 적고, 필요 없는 문자열과 배열은 비운다. 선택한 범위를 따라 아직 읽지 않은 대목이나 요청하지 않은 문제를 먼저 풀지 않는다.'
@@ -50,7 +50,7 @@ export const englishReadingResponseInstructions = [
 function annotatePassage(original, key, terms) {
   const limit = Math.min(64, Math.floor(original.length * 0.24));
   const emphasis = key.find(value => value.trim() && value.length <= limit &&
-    value.trim().split(/\s+/u).length <= 8 && original.includes(value));
+    !/[.!?]$/u.test(value.trim()) && value.trim().split(/\s+/u).length <= 6 && original.includes(value));
   const ranges = [...(emphasis ? [{value: emphasis, style: '핵심'}] : []),
     ...terms.map(({expression: value}) => ({value, style: '어구'}))]
     .map(({value, style}) => {
