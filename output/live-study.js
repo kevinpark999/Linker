@@ -310,7 +310,7 @@
         completionActions.setAttribute('aria-label', '해설 후 선택');
         const finish = button('학습 완료하기');
         const ask = button('추가 질문하기');
-        const personalize = button('학습방식 나에게 맞추기');
+        const personalize = button('학습 형식 조정하기');
         completionActions.append(finish, ask, personalize);
         finish.addEventListener('click', () => {
           finished = true;
@@ -1430,3 +1430,4 @@
     };
   };
 })();
+
