@@ -19,3 +19,62 @@ export const englishNonfictionFormat = [
   '간단한 지문은 안내 항목이나 시간 순서로 묶어 필요한 정보를 직접 설명한다. 공통 지침의 구조 분석이나 문단 요약은 이 유형에서 생략해도 된다. 구조를 읽는 지문의 심층해석은 한 문단씩 읽는 초점이 바뀌는 곳에서 나눈다. 첫 대목의 단서로 주제와 읽을 초점을 잡고 무엇이 이어질지 예상한다. 앞 질문에 답하거나 주장에 근거가 붙거나 개념이 구체화되면, 어느 대목의 어떤 표현과 지금 내용이 왜 이어지는지 별도 문장으로 **굵게** 표시한다. 아직 읽지 않은 대목의 답을 미리 말하지 않는다. 간단해설 모드는 요청한 지문과 문항을 한 응답에서 간결하게 다룬다.',
   '문제 해설에서는 정답 번호와 결정적인 원문 근거를 연결해 판단 과정을 설명한다. 확인 가능한 오답 선지는 각각 어떤 표현이 지문과 어긋나거나 글 전체의 주제를 담지 못하는지 설명한다. 특히 헷갈리기 쉬운 오답은 정답을 가른 차이를 구체적으로 짚는다.'
 ].join('\n');
+
+const text = {type: 'string'};
+const object = properties => ({type: 'object', properties, required: Object.keys(properties), additionalProperties: false});
+const list = items => ({type: 'array', items});
+
+export const englishReadingResponseFormat = {
+  type: 'json_schema', name: 'english_reading_explanation', strict: true, schema: object({
+    title: text,
+    passages: list(object({
+      original: text, key: list(text), terms: list(object({expression: text, meaning: text})),
+      explanation: text, connection: text
+    })),
+    summary: text,
+    problem: text,
+    note: text
+  })
+};
+
+export const englishReadingResponseInstructions = [
+  '화면에서 사용할 구조화된 답변을 작성한다. 아래 필드 작성법은 앞의 마크다운·강조 태그·학습 제목 형식보다 우선한다.',
+  '각 passages 항목의 original에는 해당 대목의 완전한 영어 원문을 순서대로 옮긴다. 번호·강조 태그·겉따옴표를 덧붙이지 않는다. 원문 자체의 문장부호, 빈칸과 (A) 등의 표기는 보존한다.',
+  'key에는 붉게 표시할 핵심 영어 구절을 original에서 정확히 복사한다. terms에는 밑줄을 그을 어려운 영어 표현을 original에서 그대로 골라 문맥 속 뜻을 적는다. 핵심 구절은 가능한 대목마다 고르고, 어려운 표현이 없으면 terms는 빈 배열로 둔다.',
+  'explanation에는 짧은 한국어 해설을, connection에는 구조를 이해하는 데 중요한 앞뒤 연결을 독립된 한국어 문장으로 적는다. 연결이 없으면 빈 문자열로 둔다. 두 필드에 원문 강조 태그, 눈여겨볼 표현 목록, 마크다운 강조를 넣지 않는다.',
+  'summary에는 필요한 경우 읽은 대목의 요약을, problem에는 문항 해설 차례라면 정답과 각 선지의 근거를 적는다. 학생이 문제 해설도 선택했고 현재 지문 읽기가 끝났으면 problem에 해설을 반드시 적는다. 빈칸과 선지가 있는 문항은 별도 한국어 발문이 없어도 빈칸 문제로 해설한다.',
+  'title은 28자 이내로 적는다. 추가 자료가 필요하면 note에 적고, 필요 없는 문자열과 배열은 비운다. 선택한 범위를 따라 아직 읽지 않은 대목이나 요청하지 않은 문제를 먼저 풀지 않는다.'
+].join('\n');
+
+function annotatePassage(original, key, terms) {
+  const ranges = [...key.map(value => ({value, style: '핵심'})),
+    ...terms.map(({expression: value}) => ({value, style: '어구'}))]
+    .map(({value, style}) => {
+      const start = original.indexOf(value);
+      return {start, end: start + value.length, style};
+    }).filter(range => range.start >= 0 && range.end > range.start);
+  const edges = [...new Set([0, original.length, ...ranges.flatMap(({start, end}) => [start, end])])].sort((a, b) => a - b);
+  return edges.slice(1).map((end, index) => {
+    const start = edges[index];
+    const styles = new Set(ranges.filter(range => range.start <= start && range.end >= end).map(range => range.style));
+    const tag = styles.has('핵심') ? styles.has('어구') ? '핵심어구' : '핵심' : styles.has('어구') ? '어구' : '';
+    const span = original.slice(start, end);
+    return tag ? span.split('\n').map(line => line ? `[${tag}]${line}[/${tag}]` : '').join('\n') : span;
+  }).join('');
+}
+
+export function formatEnglishReadingResponse(raw) {
+  const {title, passages, summary, problem, note} = JSON.parse(raw);
+  const sections = passages.map(({original, key, terms, explanation, connection}, index) => [
+    (Array.from('①②③④⑤⑥⑦⑧⑨⑩')[index] ?? `${index + 1}.`) + ' ' + annotatePassage(original.trim(), key, terms),
+    terms.filter(({expression}) => expression && original.includes(expression))
+      .map(({expression, meaning}) => `${expression}: ${meaning}`).join('\n'),
+    explanation.trim(), connection.trim() && `**${connection.trim().replace(/\s*\n\s*/gu, ' ')}**`
+  ].filter(Boolean).join('\n\n'));
+  const answer = [
+    sections.length && '### 지문 해설', ...sections, summary.trim() && `**문단 요약.** ${summary.trim()}`,
+    problem.trim() && `### 문제 해설\n${problem.trim()}`, note.trim()
+  ].filter(Boolean).join('\n\n');
+  if (!answer) throw new Error('English reading response incomplete');
+  return {answer, title: Array.from(title.trim()).slice(0, 28).join('')};
+}

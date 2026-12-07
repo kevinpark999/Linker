@@ -934,7 +934,7 @@
           if (request.checkedContext !== context) {
             update('선택한 해설에 필요한 자료를 확인하고 있어요.');
             const checked = await post('/api/material', {action: 'check-opening', text: context,
-              focus: {intent, response}}, {signal: reading.signal});
+              focus: {intent, response, ...(subject === '영어' && {subject})}}, {signal: reading.signal});
             if (current !== revision || problem !== item) return;
             const verified = checked.missing ? await verifyMissingMaterial(item, request, context, checked.missing, reading.signal) : null;
             if (current !== revision || problem !== item) return;

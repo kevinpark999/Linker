@@ -134,6 +134,16 @@ test('opening header classification inspects only the first two nonempty text li
   assert.deepEqual(result, {subject: '국어', genre: '문학'});
 });
 
+test('a self-contained English blank with five choices does not require a separate question stem', async () => {
+  const passage = '34. Scientific discussions progress by refining claims and improving precision. Historical interpretation can proceed quite differently, because new accounts may bring previously overlooked perspectives to light. These interpretations therefore broaden the range of viewpoints and prompt us to question ________ rather than simply to narrow down the options.';
+  const choices = '① evaluation criteria\n② apparently settled conclusions\n③ new possibilities\n④ coexistence of viewpoints\n⑤ available sources';
+  const focus = {intent: 'both', response: '지문 해설과 문제 해설', subject: '영어'};
+  assert.deepEqual(await checkOpeningMaterial(passage + '\n' + choices, focus,
+    () => assert.fail('The passage and five options are enough')), {missing: ''});
+  assert.deepEqual(await checkOpeningMaterial(passage + '\n' + choices.split('\n').slice(0, 4).join('\n'),
+    focus, mock('{"missing":"⑤번 선지가 필요해요."}')), {missing: '⑤번 선지가 필요해요.'});
+});
+
 test('English reading depth is preserved for individual passages and grouped attachments', async () => {
   const image = 'data:image/png;base64,example';
   const notice = {subject: '영어', genre: '비문학', readingDepth: 'simple'};

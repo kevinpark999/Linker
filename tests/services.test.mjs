@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { askGPT, chatInput, searchSchools, validateProfile } from '../server/services.mjs';
+import { askGPT, askStudyReply, chatInput, searchSchools, validateProfile } from '../server/services.mjs';
 
 test('the first uploaded subject is reused for replies and legacy conversations default to math', () => {
   const opening = (prefix, subject) => prefix + '\n' + JSON.stringify({
@@ -114,6 +114,28 @@ test('English reading reuses the reading guides and grammar uses immediate expla
     assert.doesNotMatch(instructions, /check에 이해 확인 질문/);
     assert.doesNotMatch(instructions, /\[핵심\]/);
   }
+});
+
+test('English opening renders source highlights separately from Korean commentary', async () => {
+  const original = 'Historical interpretation questions previous certainty and precision.';
+  const input = chatInput({mode: 'think', messages: [{role: 'user', content: '[사고 모드 시작]\n' +
+    JSON.stringify({fileName: '34.png', context: original, subject: '영어', genre: '비문학',
+      intent: 'both', readingDepth: 'structured'})}]});
+  const output = await askStudyReply(input, 'think', async (_url, options) => {
+    const request = JSON.parse(options.body);
+    assert.equal(request.text.format.name, 'english_reading_explanation');
+    assert.equal(request.stream, undefined);
+    const response = {title: '역사적 해석', summary: '', note: '',
+      passages: [{original, key: ['previous certainty and precision'],
+        terms: [{expression: 'certainty', meaning: '확실성'}], explanation: '기존 결론을 다시 물어요.',
+        connection: '앞에서 본 과학과 대비돼요.'}],
+      problem: '정답은 ②예요. ①은 평가 기준이라서 맞지 않아요.'};
+    return Response.json({status: 'completed',
+      output: [{type: 'message', content: [{type: 'output_text', text: JSON.stringify(response)}]}]});
+  });
+  assert.match(output, /① Historical interpretation questions \[핵심\]previous \[\/핵심\]\[핵심어구\]certainty\[\/핵심어구\]/);
+  assert.match(output, /certainty: 확실성\n\n기존 결론을 다시 물어요\.\n\n\*\*앞에서 본 과학과 대비돼요\.\*\*/);
+  assert.match(output, /### 문제 해설\n정답은 ②/);
 });
 
 test('science tutoring retains the discipline of the opening material across modes and follow-ups', () => {

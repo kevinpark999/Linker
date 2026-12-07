@@ -7,7 +7,8 @@ import { TutorMathFormatError } from './tutor-math-format.mjs';
 import { studyProblemContext } from './study-math.mjs';
 import { uploadedStudyMaterial } from './study-subjects.mjs';
 import { inquiryInstructions, verifiedInquiryAnswer } from './inquiry-study.mjs';
-import { englishNonfictionFormat, nonfictionStudyInstructions } from './nonfiction-study.mjs';
+import { englishNonfictionFormat, englishReadingResponseFormat, englishReadingResponseInstructions,
+  formatEnglishReadingResponse, nonfictionStudyInstructions } from './nonfiction-study.mjs';
 import { literatureStudyInstructions } from './literature-study.mjs';
 import { quickKoreanGenres, quickKoreanInstructions, quickKoreanTasks } from './quick-korean-study.mjs';
 
@@ -205,6 +206,16 @@ export async function askGPT(input, fetcher = fetch) {
 
 export async function askStudyReply(input, mode, fetcher = fetch, onDelta) {
   const material = uploadedStudyMaterial(input.input[0].content);
+  if (input.input.length === 1 && material?.subject === '영어' && material.genre === '비문학' &&
+      ['passage', 'both'].includes(material.intent)) {
+    const response = await askGPT({...input,
+      instructions: input.instructions + '\n\n' + englishReadingResponseInstructions,
+      text: {format: englishReadingResponseFormat}}, fetcher);
+    const {answer, title} = formatEnglishReadingResponse(response);
+    const titled = Boolean(title && input.instructions.includes('[학습 제목]'));
+    onDelta?.(answer + (titled ? '\n[학습 제목]' : ''));
+    return titled ? answer + '\n[학습 제목] ' + title : answer;
+  }
   if (!['과학', '사회'].includes(material?.subject)) {
     return onDelta ? streamGPT(input, fetcher, onDelta) : askGPT(input, fetcher);
   }
