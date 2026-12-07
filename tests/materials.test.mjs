@@ -144,6 +144,24 @@ test('a self-contained English blank with five choices does not require a separa
     focus, mock('{"missing":"⑤번 선지가 필요해요."}')), {missing: '⑤번 선지가 필요해요.'});
 });
 
+test('a clear English main-idea photo uses one transcription and needs no extra completeness request', async () => {
+  const source = '22. 다음 글의 요지로 가장 적절한 것은?\n' +
+    'Some residents cannot avoid exposure to pollution even when they understand its risks. For example, they may have to use a common water source. Reducing exposure in these situations requires public measures that individuals cannot take on their own.\n' +
+    '① social measures\n② individual choices\n③ research funding\n④ stronger warnings\n⑤ better reporting';
+  let calls = 0;
+  const image = 'data:image/png;base64,example';
+  const result = await readMaterial(image, async (url, options) => {
+    assert.equal(++calls, 1);
+    return mock(JSON.stringify({text: source, subject: '영어', genre: '비문학', sections: []}))(url, options);
+  }, {inspect: true});
+  assert.equal(result.text, source);
+  const focus = {intent: 'both', response: '지문 해설과 문제 해설', subject: '영어'};
+  assert.deepEqual(await checkOpeningMaterial(source, focus,
+    () => assert.fail('No additional request is needed')), {missing: ''});
+  assert.deepEqual(await checkOpeningMaterial(source.replace('⑤ better reporting', '[첨부 잘림]'), focus,
+    mock('{"missing":"⑤번 선지를 올려 주세요."}')), {missing: '⑤번 선지를 올려 주세요.'});
+});
+
 test('English reading depth is preserved for individual passages and grouped attachments', async () => {
   const image = 'data:image/png;base64,example';
   const notice = {subject: '영어', genre: '비문학', readingDepth: 'simple'};

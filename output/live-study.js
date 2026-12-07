@@ -78,7 +78,7 @@
     const initialPlaceholder = input.placeholder;
     const attachmentURLs = new Set();
     const uploads = new Set();
-    let id, problem, reading, pending, retry, materialRequest, batch, cancelDraft, checkButtons = [];
+    let id, problem, reading, pending, retry, materialRequest, batch, checkButtons = [];
     let currentSubject = '', currentGenre = '', finished = false, completionActions = null;
     let turns = 0, revision = 0, enabled = false, preparing = false, writing = false;
 
@@ -630,7 +630,6 @@
     function open(thread) {
       revision++;
       pending = null;
-      cancelDraft?.();
       materialRequest?.abort();
       materialRequest = null;
       clearProblem();
@@ -1017,9 +1016,6 @@
         if (target > top) reader.scrollTop = target;
         followedTop = reader.scrollTop;
       };
-      const animate = () => !document.hidden && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-      const buffer = [];
-      let frame, lastFrame, credit = 0, finishRate, finish;
       const append = text => {
         if (!draft) {
           draft = message('assistant', '');
@@ -1041,44 +1037,9 @@
         });
         if (!document.hidden) followAnswer();
       };
-      const stop = () => {
-        if (frame !== undefined) cancelAnimationFrame(frame);
-        frame = undefined;
-        document.removeEventListener('visibilitychange', flushWhenHidden);
-        if (cancelDraft === stop) cancelDraft = null;
-        finish?.();
-      };
-      function flushWhenHidden() {
-        if (!document.hidden) return;
-        if (frame !== undefined) cancelAnimationFrame(frame);
-        frame = lastFrame = undefined;
-        if (buffer.length && pending === attempt) append(buffer.splice(0).join(''));
-        finish?.();
-      }
-      const tick = now => {
-        frame = undefined;
-        if (pending !== attempt) { stop(); return; }
-        const rate = finishRate ?? Math.max(42, Math.min(210, buffer.length * 2));
-        credit += rate * Math.min(40, lastFrame === undefined ? 16 : now - lastFrame) / 1000;
-        lastFrame = now;
-        const count = Math.min(buffer.length, Math.floor(credit));
-        credit -= count;
-        if (count) append(buffer.splice(0, count).join(''));
-        if (buffer.length) frame = requestAnimationFrame(tick);
-        else {
-          lastFrame = undefined;
-          credit = 0;
-          finish?.();
-        }
-      };
       const showDelta = delta => {
-        if (pending !== attempt || !delta) return;
-        if (!animate() && frame === undefined) { append(delta); return; }
-        buffer.push(...Array.from(delta));
-        frame ??= requestAnimationFrame(tick);
+        if (pending === attempt && delta) append(delta);
       };
-      cancelDraft = stop;
-      document.addEventListener('visibilitychange', flushWhenHidden);
       try {
         let turn;
         if (preparation) {
@@ -1094,7 +1055,6 @@
             }
           }
           if (!turn) {
-            buffer.length = 0;
             draft?.remove();
             draft = draftText = undefined;
             draftTail = '';
@@ -1123,13 +1083,6 @@
           uploads.delete(extra);
         }
         problem = null;
-        if (!draft && !buffer.length && animate()) showDelta(turn.answer);
-        if (buffer.length) {
-          finishRate = Math.max(55, Math.min(380, buffer.length / 2.1));
-          if (animate()) await new Promise(resolve => { finish = resolve; });
-          else append(buffer.splice(0).join(''));
-        }
-        if (pending !== attempt) return;
         if (!draft && !document.hidden) append('');
         assistantTurn(turn, true, draft);
         if (draft && !document.hidden) followAnswer();
@@ -1143,7 +1096,6 @@
         retryAnswer.hidden = !problem;
         if (writing || !wasReadingChoice) input.value ||= problem?.request?.response || response;
       } finally {
-        stop();
         if (pending === attempt) { pending = null; update(error); }
       }
       if (completed && batch?.current === completed) {

@@ -15,15 +15,29 @@ export const sourceHasReadingSections = body => !incompletePassage.test(body) &&
   (body.match(/\b[A-Za-z]{2,}\b/gu)?.length ?? 0) >= 55 &&
   (body.match(/[.!?][”’"]?(?=\s|$)/gu)?.length ?? 0) >= 4;
 
-export function completeEnglishBlank(text) {
+function englishChoiceMaterial(text) {
   const source = text.split(/\[(?:학생 필기|첨부 풀이)\]/u, 1)[0];
-  if (incompletePassage.test(source)) return '';
+  if (incompletePassage.test(source)) return null;
   const choices = [...source.matchAll(/([①②③④⑤])\s*(?=[^\s①②③④⑤])|^[ \t]*\(?([1-5])[.)][ \t]+(?=\S)/gmu)];
   const numbers = choices.map(([, circled, digit]) => digit ?? ('①②③④⑤'.indexOf(circled) + 1)).join('');
-  const passage = choices.length ? source.slice(0, choices[0].index).trim() : '';
-  return numbers === '12345' &&
-    /_{3,}/u.test(passage) && (passage.match(/\b[A-Za-z]{2,}\b/gu)?.length ?? 0) >= 42
+  return numbers === '12345' ? {source, passage: source.slice(0, choices[0].index).trim()} : null;
+}
+
+export function completeEnglishBlank(text) {
+  const passage = englishChoiceMaterial(text)?.passage;
+  return passage && /_{3,}/u.test(passage) && (passage.match(/\b[A-Za-z]{2,}\b/gu)?.length ?? 0) >= 42
     ? {summary: /요약하/u.test(passage) || (/\(A\)/u.test(passage) && /\(B\)/u.test(passage))} : null;
+}
+
+export function completeEnglishReadingQuestion(text) {
+  const material = englishChoiceMaterial(text);
+  if (!material || /\[그림\]|도표|그래프|들어가기에|이어질\s+글의\s+순서/u.test(material.passage)) return false;
+  if (completeEnglishBlank(text)) return true;
+  if (/전체\s*흐름과\s*관계\s*없는/u.test(material.passage)) {
+    return (material.source.match(/\b[A-Za-z]{2,}\b/gu)?.length ?? 0) >= 50;
+  }
+  return /(?:글의\s*(?:주제|요지|제목|내용|목적)|다음\s*글(?:에서|에)?\s*(?:필자|드러난|나타난)|다음\s*안내문)/u.test(material.passage) &&
+    (material.passage.match(/\b[A-Za-z]{2,}\b/gu)?.length ?? 0) >= 30;
 }
 
 export function uploadedStudyMaterial(question) {

@@ -221,7 +221,8 @@ export async function askStudyReply(input, mode, fetcher = fetch, onDelta) {
         ? '\n빈칸 (A), (B)는 본문과 별도로 주어진 요약문에 있다. 원문 대목에는 본문만 끝까지 싣고, 요약문과 각 빈칸은 문제 해설 차례에 다룬다.'
         : '\n이번 첨부에는 빈칸까지 이어지는 지문과 선지 다섯 개가 모두 있다. 첫 문장만 해설하고 멈추지 말고 이번 응답에서 빈칸이 포함된 마지막 문장까지 원문과 해설을 완성한다.') +
         (mustSolve ? ' 지문 해설 직후 같은 응답의 problem에 정답과 나머지 네 선지의 근거를 쓴다.' : '') : ''),
-      text: {format: englishReadingResponseFormat(requireSections)}};
+      text: {format: englishReadingResponseFormat(requireSections)},
+      ...(configuredGPTModel() === 'gpt-6-luna' && {reasoning: {effort: 'low'}})};
     const incomplete = reply => (requireSections && reply.sectionCount < 2) ||
       (complete && !blank.summary && !reply.hasBlank) || (mustSolve && !reply.hasProblem);
     let reply = formatEnglishReadingResponse(await askGPT(request, fetcher));
