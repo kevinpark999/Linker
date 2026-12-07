@@ -522,6 +522,22 @@ test('an unreadable condition blocks the first chat turn and can be replaced wit
   assert.equal(JSON.parse(sent[0].question.split('\n')[1]).context, '(나)와 (다)가 중성');
 });
 
+test('English reading answers render red text, underlines and bold links between passages', async () => {
+  const {material, nodes} = setupAttachmentChat(async () => ({position: 1, answer:
+    '① Scientists [핵심]use paradigms[/핵심] in [어구]shared practice[/어구].\n\n**앞의 주장과 이어져요.**'}));
+  material.stage({file: {name: '영어.jpg'}, image: 'image-data',
+    classify: async () => ({subject: '영어', genre: '비문학'}),
+    read: async () => ({text: 'Scientists use paradigms.', subject: '영어', genre: '비문학'})});
+  await new Promise(setImmediate);
+  await nodes.find(node => node.className === 'reading-choices').children[1].handlers.click();
+  const [original, explanation] = nodes.find(node => node.className === 'live-message assistant').children;
+  assert.deepEqual(original.children.map(node => [node.tag, node.className, node.textContent]), [
+    ['mark', 'answer-key-text', 'use paradigms'], ['u', 'answer-difficult-text', 'shared practice']
+  ]);
+  assert.equal(explanation.children[0].tag, 'strong');
+  assert.equal(explanation.children[0].textContent, '앞의 주장과 이어져요.');
+});
+
 test('genotype tables render headers, empty cells and formatted cell content between paragraphs', async () => {
   const {material, nodes} = setupAttachmentChat(async () => ({position: 1, answer:
     '유전자형 비교\n| 구성원 | 유전자형 | 발현 |\n|---|:---:|---|\n| **Ⅰ** | \\(Hh\\) | |\n다음 조건'}));

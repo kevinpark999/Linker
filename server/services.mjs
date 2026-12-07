@@ -7,7 +7,7 @@ import { TutorMathFormatError } from './tutor-math-format.mjs';
 import { studyProblemContext } from './study-math.mjs';
 import { uploadedStudyMaterial } from './study-subjects.mjs';
 import { inquiryInstructions, verifiedInquiryAnswer } from './inquiry-study.mjs';
-import { nonfictionStudyInstructions } from './nonfiction-study.mjs';
+import { englishNonfictionFormat, nonfictionStudyInstructions } from './nonfiction-study.mjs';
 import { literatureStudyInstructions } from './literature-study.mjs';
 import { quickKoreanGenres, quickKoreanInstructions, quickKoreanTasks } from './quick-korean-study.mjs';
 
@@ -121,6 +121,7 @@ export function chatInput(body) {
       ' 첫 사용자 메시지가 [사고 모드 시작]으로 시작하면 description은 문제 설명, context는 첨부 자료 인식 내용, response는 학생이 고른 선택지 또는 직접 입력한 학습 상태다. 이미 시작 방식을 선택했으므로 같은 선택지를 다시 묻지 말고 response에 맞춰 첫 학습 안내를 한다. 원문을 통째로 다시 쓰지 않는다. 핵심 조건이 판독되지 않았거나 문제를 특정할 수 없으면 그 부분만 확인한다.' :
       ' 첫 사용자 메시지가 [첨부 문제]로 시작하면 context의 조건으로 곧바로 정답과 풀이를 제시한다. response에 학생이 직접 쓴 요청이 있으면 그 요청에 먼저 답한다. 핵심 조건이 판독되지 않았으면 필요한 부분만 확인하고 빈 조건을 추측하지 않는다. 첨부 내용을 그대로 반복하지 않는다.'))) +
       (readingGuide ? '\n\n' + (english ? readingGuide.replace('수능 국어', '수능 영어') : readingGuide) : '') +
+      (english && reading && !quickReading && readingGenre === '비문학' ? '\n\n' + englishNonfictionFormat : '') +
       (english ? ' 원문과 선지를 인용할 때 영어 표기와 어순을 유지하고 해설은 한국어로 쓴다. 독해에서 해석이 필요한 표현은 뜻을 짧게 짚고 읽는 흐름을 이어 간다.' : '') +
       (material?.allowPartial && input.length === 1
         ? ' 학생은 부족한 자료를 안내받고 현재 첨부로 가능한 부분을 진행하기로 선택했다. 확인할 수 있는 부분부터 실질적으로 설명한다. 자료 선택이나 제출을 다시 요구하지 않는다. 확인할 수 없는 대목은 그 범위만 짧게 알리고, 원문이나 정답을 추측하지 않는다.' : '') +

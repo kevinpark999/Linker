@@ -156,11 +156,17 @@
     }
     function scrollToLatest() { reader.scrollTop = reader.scrollHeight; }
     function answerInline(node, text) {
-      text.split(/\*\*([^*\n]+)\*\*/gu).forEach((part, index) => {
-        const target = index % 2 ? element('strong') : node;
-        window.linkerMathText(target, part, {links: true});
-        if (target !== node) node.append(target);
-      });
+      const markup = /\*\*([^*\n]+)\*\*|\[(핵심|어구)\]([^\n]+?)\[\/\2\]/gu;
+      let start = 0;
+      for (const match of text.matchAll(markup)) {
+        window.linkerMathText(node, text.slice(start, match.index), {links: true});
+        const target = match[1] !== undefined ? element('strong') :
+          match[2] === '핵심' ? element('mark', 'answer-key-text') : element('u', 'answer-difficult-text');
+        window.linkerMathText(target, match[1] ?? match[3], {links: true});
+        node.append(target);
+        start = match.index + match[0].length;
+      }
+      window.linkerMathText(node, text.slice(start), {links: true});
     }
     function tableCells(line) {
       const row = line.trim();
@@ -942,8 +948,9 @@
           draft.append(draftText);
         }
         const combined = draftTail + text;
-        draftTail = combined.match(/\n-{0,3}$/u)?.[0] ?? '';
-        const visible = draftTail ? combined.slice(0, -draftTail.length) : combined;
+        draftTail = combined.match(/(?:\n-{0,3}|\[\/?(?:핵(?:심)?|어(?:구)?)?)$/u)?.[0] ?? '';
+        const visible = (draftTail ? combined.slice(0, -draftTail.length) : combined)
+          .replace(/\[\/?(?:핵심|어구)\]/gu, '');
         const parts = visible.split(/\n---(?=\n|$)\n?/u);
         parts.forEach((part, index) => {
           if (index) {

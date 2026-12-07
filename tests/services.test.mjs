@@ -95,6 +95,12 @@ test('English reading reuses the reading guides and grammar uses immediate expla
   const input = (mode, genre) => chatInput({mode, messages: [{role: 'user', content: '[첨부 문제]\n' +
     JSON.stringify({fileName: '영어.txt', context: 'She goes to school.', subject: '영어', genre, intent: 'passage'})}]});
   assert.match(input('think', '비문학').instructions, /수능 영어 비문학은 학생과 같은 위치/);
+  const {instructions: nonfiction} = input('think', '비문학');
+  assert.match(nonfiction, /단순한 지문·질문은 필요한 의미와 근거만/);
+  assert.match(nonfiction, /영어 원문 문장을 빠짐없이 그대로/);
+  assert.match(nonfiction, /\[핵심\].*\[어구\]/);
+  assert.match(nonfiction, /오답 선지는 각각/);
+  assert.doesNotMatch(input('solve', '비문학').instructions, /\[핵심\]/);
   assert.match(input('think', '문학').instructions, /check에 이해 확인 질문/);
   assert.match(input('solve', '문학').instructions, /같은 응답에서 정리한다/);
   for (const mode of ['think', 'solve']) {
@@ -102,6 +108,7 @@ test('English reading reuses the reading guides and grammar uses immediate expla
     assert.match(instructions, /^영어 문법·어휘를 간단히 해설한다/);
     assert.match(instructions, /이해 확인을 요청하지 않는다/);
     assert.doesNotMatch(instructions, /check에 이해 확인 질문/);
+    assert.doesNotMatch(instructions, /\[핵심\]/);
   }
 });
 
