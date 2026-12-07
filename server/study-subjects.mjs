@@ -22,7 +22,8 @@ export function completeEnglishBlank(text) {
   const numbers = choices.map(([, circled, digit]) => digit ?? ('①②③④⑤'.indexOf(circled) + 1)).join('');
   const passage = choices.length ? source.slice(0, choices[0].index).trim() : '';
   return numbers === '12345' &&
-    /_{3,}/u.test(passage) && (passage.match(/\b[A-Za-z]{2,}\b/gu)?.length ?? 0) >= 42 ? passage : '';
+    /_{3,}/u.test(passage) && (passage.match(/\b[A-Za-z]{2,}\b/gu)?.length ?? 0) >= 42
+    ? {summary: /요약하/u.test(passage) || (/\(A\)/u.test(passage) && /\(B\)/u.test(passage))} : null;
 }
 
 export function uploadedStudyMaterial(question) {

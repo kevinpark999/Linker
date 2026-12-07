@@ -117,7 +117,7 @@ test('English reading reuses the reading guides and grammar uses immediate expla
 });
 
 test('English opening renders source highlights separately from Korean commentary', async () => {
-  const original = 'Historical interpretation questions previous certainty and precision.';
+  const original = 'Historical interpretation questions previous certainty and precision by introducing new accounts of familiar events and comparing them against earlier explanations.';
   const source = 'Researchers use different methods to make progress in different fields. Scientific inquiry aims to improve the precision of its claims through careful testing and measurement. Historians can instead compare old explanations with new accounts that reveal previously overlooked perspectives and details. These accounts can expand the set of possible interpretations and expose assumptions about which there was previously a great degree of agreement. ' + original;
   const input = chatInput({mode: 'think', messages: [{role: 'user', content: '[사고 모드 시작]\n' +
     JSON.stringify({fileName: '34.png', context: source, subject: '영어', genre: '비문학',
@@ -168,6 +168,32 @@ test('a complete English blank is regenerated when the first draft stops after t
   assert.deepEqual(deltas, [output]);
   assert.match(output, /② Historians/);
   assert.match(output, /### 문제 해설\n정답은 ②/);
+});
+
+test('English summary blanks are explained with the choices without adding blanks to the source', async () => {
+  const original = 'Scientific explanations can bring many different observations together under a small number of principles. Another approach starts with a particular event and looks for the mechanism that produced it. Recurring mechanisms can then explain why the same patterns appear in other events.';
+  const context = [original, 'Find (A) ________ and (B) ________.',
+    '① least / patterns\n② fixed / features\n③ limited / functions\n④ fixed / rules\n⑤ least / assumptions'].join('\n');
+  const input = chatInput({mode: 'think', messages: [{role: 'user', content: '[사고 모드 시작]\n' +
+    JSON.stringify({fileName: 'summary.png', context, subject: '영어', genre: '비문학', intent: 'both', readingDepth: 'structured'})}]});
+  let calls = 0;
+  const result = await askStudyReply(input, 'think', async (_url, options) => {
+    calls++;
+    assert.match(JSON.parse(options.body).instructions, /빈칸 \(A\), \(B\)는 본문과 별도로 주어진 요약문/);
+    const response = {title: '', summary: '', note: '', problem: '정답은 ①이에요.',
+      passages: [
+        {original: original.split('. ')[0] + '.', key: [original, 'small number', 'different observations'],
+          terms: [], explanation: '적은 원리로 설명해요.', connection: ''},
+        {original: original.split('. ').slice(1).join('. '), key: ['recurring mechanisms'],
+          terms: [], explanation: '개별 사건의 원인을 살펴요.', connection: '접근 방법이 달라요.'}
+      ]};
+    return Response.json({status: 'completed',
+      output: [{type: 'message', content: [{type: 'output_text', text: JSON.stringify(response)}]}]});
+  });
+  assert.equal(calls, 1);
+  assert.match(result, /a \[핵심\]small number\[\/핵심\] of principles/);
+  assert.doesNotMatch(result, /\[핵심\]different observations|____/);
+  assert.match(result, /### 문제 해설\n정답은 ①/);
 });
 
 test('science tutoring retains the discipline of the opening material across modes and follow-ups', () => {

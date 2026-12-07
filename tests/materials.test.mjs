@@ -159,6 +159,18 @@ test('English reading depth is preserved for individual passages and grouped att
     {classify: true}), {subject: '영어', genre: '문법·어휘', text: source});
 });
 
+test('the instruction range on an English insertion problem does not enlarge the requested material', async () => {
+  const source = '[38～39] 글의 흐름으로 보아, 주어진 문장이 들어가기에 가장 적절한 곳을 고르시오.\n39. The sentence above belongs here.';
+  const focus = {intent: 'both', response: '지문 해설과 문제 해설', subject: '영어'};
+  const result = await checkOpeningMaterial(source, focus, async (url, options) => {
+    const request = JSON.parse(options.body);
+    assert.doesNotMatch(JSON.parse(request.input[0].content).text, /38～39/);
+    assert.match(JSON.parse(request.input[0].content).text, /39\. The sentence/);
+    return mock('{"missing":""}')(url, options);
+  });
+  assert.deepEqual(result, {missing: ''});
+});
+
 test('fast attachment classification identifies different passages without returning a transcript', async () => {
   const result = await classifyMaterial('data:image/png;base64,example', async (url, options) => {
     const payload = JSON.parse(options.body);
