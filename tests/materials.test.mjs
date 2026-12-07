@@ -134,6 +134,21 @@ test('opening header classification inspects only the first two nonempty text li
   assert.deepEqual(result, {subject: '국어', genre: '문학'});
 });
 
+test('English reading depth is preserved for individual passages and grouped attachments', async () => {
+  const image = 'data:image/png;base64,example';
+  const notice = {subject: '영어', genre: '비문학', readingDepth: 'simple'};
+  const argument = {subject: '영어', genre: '비문학', readingDepth: 'structured'};
+  const grouped = await classifyMaterial(image, mock(JSON.stringify({sections: [
+    {...notice, label: '안내문'}, {...argument, label: '빈칸 추론'}
+  ]})));
+  assert.deepEqual(grouped.sections.map(section => section.readingDepth), ['simple', 'structured']);
+  const source = 'Children must be accompanied by a guardian.';
+  assert.deepEqual(await readMaterial(image, mock(JSON.stringify({...notice, text: source})), {classify: true}),
+    {...notice, text: source});
+  assert.deepEqual(await readMaterial(image, mock(JSON.stringify({...notice, genre: '문법·어휘', text: source})),
+    {classify: true}), {subject: '영어', genre: '문법·어휘', text: source});
+});
+
 test('fast attachment classification identifies different passages without returning a transcript', async () => {
   const result = await classifyMaterial('data:image/png;base64,example', async (url, options) => {
     const payload = JSON.parse(options.body);

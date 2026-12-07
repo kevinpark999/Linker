@@ -523,19 +523,29 @@ test('an unreadable condition blocks the first chat turn and can be replaced wit
 });
 
 test('English reading answers render red text, underlines and bold links between passages', async () => {
-  const {material, nodes} = setupAttachmentChat(async () => ({position: 1, answer:
-    '① Scientists [핵심]use paradigms[/핵심] in [어구]shared practice[/어구].\n\n**앞의 주장과 이어져요.**'}));
+  const requests = [];
+  const {material, nodes} = setupAttachmentChat(async (_path, request) => {
+    requests.push(request);
+    return {position: 1, answer:
+      '① [핵심]All children[/핵심] must [어구]be accompanied[/어구] by a [핵심어구]guardian[/핵심어구].\n\n**보호자와 함께 참가해야 해요.**'};
+  });
   material.stage({file: {name: '영어.jpg'}, image: 'image-data',
     classify: async () => ({subject: '영어', genre: '비문학'}),
-    read: async () => ({text: 'Scientists use paradigms.', subject: '영어', genre: '비문학'})});
+    read: async () => ({text: 'All children must be accompanied by a guardian.',
+      subject: '영어', genre: '비문학', readingDepth: 'simple'})});
   await new Promise(setImmediate);
-  await nodes.find(node => node.className === 'reading-choices').children[1].handlers.click();
+  const choices = nodes.find(node => node.className === 'reading-choices');
+  assert.equal(choices.children[0].textContent, '간단한 지문\n어떤 도움을 원하세요?');
+  assert.equal(requests.length, 0);
+  await choices.children[1].handlers.click();
+  assert.equal(JSON.parse(requests[0].question.split('\n')[1]).readingDepth, 'simple');
   const [original, explanation] = nodes.find(node => node.className === 'live-message assistant').children;
   assert.deepEqual(original.children.map(node => [node.tag, node.className, node.textContent]), [
-    ['mark', 'answer-key-text', 'use paradigms'], ['u', 'answer-difficult-text', 'shared practice']
+    ['mark', 'answer-key-text', 'All children'], ['u', 'answer-difficult-text', 'be accompanied'],
+    ['mark', 'answer-key-text answer-difficult-text', 'guardian']
   ]);
   assert.equal(explanation.children[0].tag, 'strong');
-  assert.equal(explanation.children[0].textContent, '앞의 주장과 이어져요.');
+  assert.equal(explanation.children[0].textContent, '보호자와 함께 참가해야 해요.');
 });
 
 test('genotype tables render headers, empty cells and formatted cell content between paragraphs', async () => {

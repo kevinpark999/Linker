@@ -92,19 +92,23 @@ test('quick Korean gives a complete answer for each intent using the correspondi
 });
 
 test('English reading reuses the reading guides and grammar uses immediate explanation in both modes', () => {
-  const input = (mode, genre) => chatInput({mode, messages: [{role: 'user', content: '[첨부 문제]\n' +
-    JSON.stringify({fileName: '영어.txt', context: 'She goes to school.', subject: '영어', genre, intent: 'passage'})}]});
+  const input = (mode, genre, readingDepth) => chatInput({mode, messages: [{role: 'user', content: '[첨부 문제]\n' +
+    JSON.stringify({fileName: '영어.txt', context: 'She goes to school.', subject: '영어', genre, readingDepth, intent: 'passage'})}]});
   assert.match(input('think', '비문학').instructions, /수능 영어 비문학은 학생과 같은 위치/);
   const {instructions: nonfiction} = input('think', '비문학');
-  assert.match(nonfiction, /단순한 지문·질문은 필요한 의미와 근거만/);
-  assert.match(nonfiction, /영어 원문 문장을 빠짐없이 그대로/);
+  assert.match(nonfiction, /두 유형 모두 번호 옆에 해당 대목의 영어 원문 문장을 빠짐없이 그대로/);
   assert.match(nonfiction, /\[핵심\].*\[어구\]/);
+  assert.match(nonfiction, /간단한 지문은 안내 항목이나 시간 순서/);
   assert.match(nonfiction, /오답 선지는 각각/);
-  assert.doesNotMatch(input('solve', '비문학').instructions, /\[핵심\]/);
+  assert.match(input('think', '비문학', 'simple').instructions, /선택한 자료의 독해 유형은 간단한 지문이다/);
+  const quick = input('solve', '비문학', 'structured').instructions;
+  assert.match(quick, /같은 응답에서 해설/);
+  assert.match(quick, /\[핵심\]/);
+  assert.match(quick, /선택한 자료의 독해 유형은 글의 구조를 파악해야 하는 지문이다/);
   assert.match(input('think', '문학').instructions, /check에 이해 확인 질문/);
   assert.match(input('solve', '문학').instructions, /같은 응답에서 정리한다/);
   for (const mode of ['think', 'solve']) {
-    const {instructions} = input(mode, '문법·어휘');
+    const {instructions} = input(mode, '문법·어휘', 'simple');
     assert.match(instructions, /^영어 문법·어휘를 간단히 해설한다/);
     assert.match(instructions, /이해 확인을 요청하지 않는다/);
     assert.doesNotMatch(instructions, /check에 이해 확인 질문/);

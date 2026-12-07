@@ -14,7 +14,7 @@
 #study-screens .live-message.assistant{border:1px solid var(--line)}
 #study-screens .answer-heading{margin:0 0 .55em;font-size:1em;font-weight:650}
 #study-screens .answer-key-text{background:transparent;color:#a42431;color:light-dark(#a42431,#ff939c);font-weight:600}
-#study-screens .answer-difficult-text{text-underline-offset:.16em}
+#study-screens .answer-difficult-text{text-decoration:underline;text-underline-offset:.16em}
 #study-screens .answer-paragraph+.answer-paragraph,#study-screens .answer-paragraph+.answer-heading{margin-top:1em}
 #study-screens .answer-divider{height:0;margin:12px 0;border:0;border-top:1px solid var(--line)}
 #study-screens .answer-table{max-width:100%;overflow-x:auto;margin:.8em 0}
@@ -61,7 +61,7 @@
   #study-screens .question-entrance:not([hidden]){animation:question-enter 320ms cubic-bezier(.22,.72,.3,1) both}
   @keyframes question-enter{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
 }
-#study-screens .reading-question{margin-bottom:4px;color:var(--ink);font-weight:600;font-size:14px}
+#study-screens .reading-question{margin-bottom:4px;color:var(--ink);font-weight:600;font-size:14px;white-space:pre-line}
 #study-screens .reading-choices button,#study-screens .reading-direct{min-height:42px;padding:9px 12px;border:1px solid var(--line);border-radius:7px;background:var(--page);color:var(--ink);font:inherit;font-size:13px;text-align:left}
 #study-screens .reading-choices button:hover{background:var(--soft)}
 #study-screens .lesson-actions{border-top:1px solid var(--line);padding-top:14px;margin-top:18px}

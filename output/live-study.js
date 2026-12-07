@@ -165,12 +165,13 @@
     }
     function scrollToLatest() { reader.scrollTop = reader.scrollHeight; }
     function answerInline(node, text) {
-      const markup = /\*\*([^*\n]+)\*\*|\[(핵심|어구)\]([^\n]+?)\[\/\2\]/gu;
+      const markup = /\*\*([^*\n]+)\*\*|\[(핵심(?:어구)?|어구)\]([^\n]+?)\[\/\2\]/gu;
       let start = 0;
       for (const match of text.matchAll(markup)) {
         window.linkerMathText(node, text.slice(start, match.index), {links: true});
         const target = match[1] !== undefined ? element('strong') :
-          match[2] === '핵심' ? element('mark', 'answer-key-text') : element('u', 'answer-difficult-text');
+          match[2] === '어구' ? element('u', 'answer-difficult-text') :
+            element('mark', match[2] === '핵심어구' ? 'answer-key-text answer-difficult-text' : 'answer-key-text');
         window.linkerMathText(target, match[1] ?? match[3], {links: true});
         node.append(target);
         start = match.index + match[0].length;
@@ -371,9 +372,9 @@
       return item.section ? item.file.name + ' · ' + item.section.label : item.file.name;
     }
     function openingQuestion(item, context, {response, intent, allowPartial, checkedOriginal}) {
-      const {subject, genre} = item.classification;
+      const {subject, genre, readingDepth} = item.classification;
       return (mode === 'think' ? thinkOpening : solveOpening) + JSON.stringify({
-        fileName: batchItemLabel(item).slice(0, 160), context, subject, genre, response, intent,
+        fileName: batchItemLabel(item).slice(0, 160), context, subject, genre, readingDepth, response, intent,
         selection: item.selection, ...(allowPartial && {allowPartial}), ...(checkedOriginal && {checkedOriginal})
       });
     }
@@ -725,9 +726,12 @@
       return {missing: absent ? verified.find(value => value.missing)?.missing || missing : '',
         checkedOriginal: !absent, found: [...new Set(found)].join('\n\n')};
     }
-    function showInitialQuestion({subject, genre}) {
+    function showInitialQuestion({subject, genre, readingDepth}) {
       choices.hidden = subject !== '수학';
       readingChoices.hidden = !choices.hidden;
+      const depthLabel = subject === '영어' && genre === '비문학' &&
+        (readingDepth === 'simple' ? '간단한 지문' : readingDepth === 'structured' ? '글의 구조를 파악해야 하는 지문' : '');
+      readingQuestion.textContent = (depthLabel ? depthLabel + '\n' : '') + '어떤 도움을 원하세요?';
       const presets = subject === '과학' && Object.hasOwn(scienceEvidenceLabels, genre)
         ? [[genre + ' 개념 설명', 'concept'], [scienceEvidenceLabels[genre], 'evidence'], [genre + ' 문제 해설', 'questions']]
         : startPresets[subject === '영어' ? '국어' : subject] ?? startPresets.기타;
@@ -740,7 +744,7 @@
     function splitOpening(item, sections) {
       const grouped = sections.map(section => ({
         file: item.file, image: item.image, source: item, section,
-        read: item.read, classification: {subject: section.subject, genre: section.genre}
+        read: item.read, classification: {subject: section.subject, genre: section.genre, readingDepth: section.readingDepth}
       }));
       const deferred = {
         source: item, request: item.request?.response ? item.request : undefined, selection: item.selection,
@@ -800,7 +804,7 @@
           update(joined.error?.message || '첨부한 자료를 함께 읽지 못했어요.');
           return;
         }
-        item.classification = {subject: joined.subject, genre: joined.genre};
+        item.classification = {subject: joined.subject, genre: joined.genre, readingDepth: joined.readingDepth};
         item.attachedWork = joined.hasWork;
       }
       if (!item.classification) update('과목을 확인하고 있어요.');
@@ -821,10 +825,12 @@
         if (result.subject && (result.subject !== '기타' || !item.classification)) {
           const prior = item.classification;
           item.classification = result.subject === prior?.subject
-            ? {...prior, subject: result.subject, genre: result.subject === '과학' ? result.genre : result.genre ?? prior.genre}
-            : {subject: result.subject, genre: result.genre};
+            ? {...prior, subject: result.subject, genre: result.subject === '과학' ? result.genre : result.genre ?? prior.genre,
+              readingDepth: result.readingDepth ?? prior.readingDepth}
+            : {subject: result.subject, genre: result.genre, readingDepth: result.readingDepth};
           if (!preparing && !writing && !item.request && !directInput.value.trim() &&
-              (prior?.subject !== result.subject || prior?.genre !== item.classification.genre) &&
+              (prior?.subject !== result.subject || prior?.genre !== item.classification.genre ||
+                prior?.readingDepth !== item.classification.readingDepth) &&
               (!choices.hidden || !readingChoices.hidden)) showInitialQuestion(item.classification);
         }
         prepareFirstPassage(item, result.text, signal);
@@ -1022,9 +1028,9 @@
           draft.append(draftText);
         }
         const combined = draftTail + text;
-        draftTail = combined.match(/(?:\n-{0,3}|\[\/?(?:핵(?:심)?|어(?:구)?)?)$/u)?.[0] ?? '';
+        draftTail = combined.match(/(?:\n-{0,3}|\[\/?(?:핵(?:심(?:어(?:구)?)?)?|어(?:구)?)?)$/u)?.[0] ?? '';
         const visible = (draftTail ? combined.slice(0, -draftTail.length) : combined)
-          .replace(/\[\/?(?:핵심|어구)\]/gu, '');
+          .replace(/\[\/?(?:핵심(?:어구)?|어구)\]/gu, '');
         const parts = visible.split(/\n---(?=\n|$)\n?/u);
         parts.forEach((part, index) => {
           if (index) {
