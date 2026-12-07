@@ -5,7 +5,7 @@ import {
 } from './deep-study.mjs';
 import { TutorMathFormatError } from './tutor-math-format.mjs';
 import { studyProblemContext } from './study-math.mjs';
-import { uploadedStudyMaterial } from './study-subjects.mjs';
+import { sourceHasReadingSections, uploadedStudyMaterial } from './study-subjects.mjs';
 import { inquiryInstructions, verifiedInquiryAnswer } from './inquiry-study.mjs';
 import { englishNonfictionFormat, englishReadingResponseFormat, englishReadingResponseInstructions,
   formatEnglishReadingResponse, nonfictionStudyInstructions } from './nonfiction-study.mjs';
@@ -208,9 +208,11 @@ export async function askStudyReply(input, mode, fetcher = fetch, onDelta) {
   const material = uploadedStudyMaterial(input.input[0].content);
   if (input.input.length === 1 && material?.subject === '영어' && material.genre === '비문학' &&
       ['passage', 'both'].includes(material.intent)) {
+    const requireSections = material.readingDepth === 'structured' && !material.allowPartial &&
+      sourceHasReadingSections(input.input[0].content);
     const response = await askGPT({...input,
       instructions: input.instructions + '\n\n' + englishReadingResponseInstructions,
-      text: {format: englishReadingResponseFormat}}, fetcher);
+      text: {format: englishReadingResponseFormat(requireSections)}}, fetcher);
     const {answer, title} = formatEnglishReadingResponse(response);
     const titled = Boolean(title && input.instructions.includes('[학습 제목]'));
     onDelta?.(answer + (titled ? '\n[학습 제목]' : ''));

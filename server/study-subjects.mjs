@@ -10,6 +10,16 @@ export const englishReadingDepth = (subject, genre, value) =>
 export const studyOpeningPrefix = question => ['[사고 모드 시작]\n', '[첨부 문제]\n']
   .find(value => question.startsWith(value));
 
+export const sourceHasReadingSections = question => {
+  try {
+    const {context} = JSON.parse(question.slice(studyOpeningPrefix(question).length));
+    const body = context.split(/^[ \t]*①[ \t]+|\[(?:학생 필기|첨부 풀이)\]/mu, 1)[0];
+    return !/\[(?:지문 뒷부분 미첨부|첨부 잘림|판독 불가|나머지 생략)\]/u.test(body) &&
+      (body.match(/\b[A-Za-z]{2,}\b/gu)?.length ?? 0) >= 55 &&
+      (body.match(/[.!?][”’"]?(?=\s|$)/gu)?.length ?? 0) >= 4;
+  } catch { return false; }
+};
+
 export function uploadedStudyMaterial(question) {
   const prefix = studyOpeningPrefix(question);
   if (!prefix) return null;

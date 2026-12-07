@@ -118,17 +118,21 @@ test('English reading reuses the reading guides and grammar uses immediate expla
 
 test('English opening renders source highlights separately from Korean commentary', async () => {
   const original = 'Historical interpretation questions previous certainty and precision.';
+  const source = 'Researchers use different methods to make progress in different fields. Scientific inquiry aims to improve the precision of its claims through careful testing and measurement. Historians can instead compare old explanations with new accounts that reveal previously overlooked perspectives and details. These accounts can expand the set of possible interpretations and expose assumptions about which there was previously a great degree of agreement. ' + original;
   const input = chatInput({mode: 'think', messages: [{role: 'user', content: '[사고 모드 시작]\n' +
-    JSON.stringify({fileName: '34.png', context: original, subject: '영어', genre: '비문학',
+    JSON.stringify({fileName: '34.png', context: source, subject: '영어', genre: '비문학',
       intent: 'both', readingDepth: 'structured'})}]});
   const output = await askStudyReply(input, 'think', async (_url, options) => {
     const request = JSON.parse(options.body);
     assert.equal(request.text.format.name, 'english_reading_explanation');
+    assert.equal(request.text.format.schema.properties.passages.minItems, 2);
     assert.equal(request.stream, undefined);
     const response = {title: '역사적 해석', summary: '', note: '',
-      passages: [{original, key: ['previous certainty and precision'],
+      passages: [{original: original + ' [3점]\n① evaluation criteria', key: ['previous certainty and precision'],
         terms: [{expression: 'certainty', meaning: '확실성'}], explanation: '기존 결론을 다시 물어요.',
-        connection: '앞에서 본 과학과 대비돼요.'}],
+        connection: '앞에서 본 과학과 대비돼요.'},
+      {original: 'Historians can instead compare old explanations with new accounts.', key: ['new accounts'],
+        terms: [], explanation: '새로운 설명을 함께 살펴봐요.', connection: ''}],
       problem: '정답은 ②예요. ①은 평가 기준이라서 맞지 않아요.'};
     return Response.json({status: 'completed',
       output: [{type: 'message', content: [{type: 'output_text', text: JSON.stringify(response)}]}]});
@@ -136,6 +140,7 @@ test('English opening renders source highlights separately from Korean commentar
   assert.match(output, /① Historical interpretation questions \[핵심\]previous \[\/핵심\]\[핵심어구\]certainty\[\/핵심어구\]/);
   assert.match(output, /certainty: 확실성\n\n기존 결론을 다시 물어요\.\n\n\*\*앞에서 본 과학과 대비돼요\.\*\*/);
   assert.match(output, /### 문제 해설\n정답은 ②/);
+  assert.doesNotMatch(output, /\[3점\]|evaluation criteria/);
 });
 
 test('science tutoring retains the discipline of the opening material across modes and follow-ups', () => {
