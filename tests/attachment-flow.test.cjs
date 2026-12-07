@@ -548,6 +548,23 @@ test('English reading answers render red text, underlines and bold links between
   assert.equal(explanation.children[0].textContent, '보호자와 함께 참가해야 해요.');
 });
 
+test('English reading retries a temporary gateway error with the same study turn', async () => {
+  const requests = [];
+  const {material, nodes} = setupAttachmentChat(async (_path, request) => {
+    requests.push(request);
+    if (requests.length === 1) throw Object.assign(new Error('Temporary gateway error'), {status: 503});
+    return {position: 1, answer: '해설을 불러왔어요.'};
+  });
+  material.stage({file: {name: '영어.jpg'}, image: 'image-data',
+    classify: async () => ({subject: '영어', genre: '비문학', readingDepth: 'simple'}),
+    read: async () => ({text: 'Please return books by Friday.', subject: '영어', genre: '비문학'})});
+  await new Promise(setImmediate);
+  await nodes.find(node => node.className === 'reading-choices').children[1].handlers.click();
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0], requests[1]);
+  assert.equal(nodes.filter(node => node.className === 'live-message assistant').length, 1);
+});
+
 test('genotype tables render headers, empty cells and formatted cell content between paragraphs', async () => {
   const {material, nodes} = setupAttachmentChat(async () => ({position: 1, answer:
     '유전자형 비교\n| 구성원 | 유전자형 | 발현 |\n|---|:---:|---|\n| **Ⅰ** | \\(Hh\\) | |\n다음 조건'}));

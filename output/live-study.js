@@ -1063,7 +1063,15 @@
             problem.preparation = null;
           }
         }
-        turn ??= await post('/api/chat', attempt, {onDelta: showDelta});
+        if (!turn) {
+          try {
+            turn = await post('/api/chat', attempt, {onDelta: showDelta});
+          } catch (failure) {
+            if (currentSubject !== '영어' || pending !== attempt || draft ||
+                ![502, 503, 504].includes(failure.status)) throw failure;
+            turn = await post('/api/chat', attempt, {onDelta: showDelta});
+          }
+        }
         onSaved(attempt.id, pending === attempt);
         if (pending !== attempt) return;
         turns = turn.position;

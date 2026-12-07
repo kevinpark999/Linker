@@ -162,6 +162,16 @@ test('a clear English main-idea photo uses one transcription and needs no extra 
     mock('{"missing":"⑤번 선지를 올려 주세요."}')), {missing: '⑤번 선지를 올려 주세요.'});
 });
 
+test('visible English blank and story cues correct uncertain attachment routing', async () => {
+  const image = 'data:image/png;base64,example';
+  const recognize = (text, subject, genre) =>
+    readMaterial(image, mock(JSON.stringify({text, subject, genre, sections: []})), {inspect: true});
+  const blank = '33. Communities often develop rules that match local needs and conditions. Those rules work best when people understand how decisions are made and can share what they know about the resource. When residents are affected by the rules, they should have an opportunity to ________.\n① participate\n② leave\n③ earn profits\n④ move\n⑤ report';
+  const story = '(A) Anna was waiting by the door.\n(B) Cora arrived.\n(C) Jane asked a question.\n(D) Anna replied.\n1. 이어질 순서는?\n2. 밑줄 친 부분이 가리키는 대상이 다른 것은?';
+  assert.equal((await recognize(blank, '기타')).subject, '영어');
+  assert.equal((await recognize(story, '영어', '비문학')).genre, '문학');
+});
+
 test('English reading depth is preserved for individual passages and grouped attachments', async () => {
   const image = 'data:image/png;base64,example';
   const notice = {subject: '영어', genre: '비문학', readingDepth: 'simple'};

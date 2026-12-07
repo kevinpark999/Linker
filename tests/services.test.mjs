@@ -160,7 +160,7 @@ test('a complete English blank is regenerated when the first draft stops after t
     const last = {original: ending, key: ['expand the range'], terms: [], explanation: '역사와 대비해요.',
       connection: '관점을 넓히면 앞선 결론을 다시 물어요.'};
     const response = {title: '과학과 역사', summary: '', note: '', passages: ++calls === 1 ? [first] : [first, last],
-      problem: calls === 1 ? '' : '정답은 ②예요.'};
+      problem: calls === 1 ? '정답은 ②예요.' : '정답은 ②예요.\n① 방법은 대상이 아니에요.\n③ 미래는 언급하지 않아요.\n④ 자료는 수단이에요.\n⑤ 수치에 관한 문항이 아니에요.'};
     return Response.json({status: 'completed',
       output: [{type: 'message', content: [{type: 'output_text', text: JSON.stringify(response)}]}]});
   }, delta => deltas.push(delta));
@@ -180,7 +180,7 @@ test('English summary blanks are explained with the choices without adding blank
   const result = await askStudyReply(input, 'think', async (_url, options) => {
     calls++;
     assert.match(JSON.parse(options.body).instructions, /빈칸 \(A\), \(B\)는 본문과 별도로 주어진 요약문/);
-    const response = {title: '', summary: '', note: '', problem: '정답은 ①이에요.',
+    const response = {title: '', summary: '', note: '', problem: '정답은 ①이에요.\n② 고정된 수가 아니에요.\n③ 기능을 묻지 않아요.\n④ 규칙의 고정성을 주장하지 않아요.\n⑤ 가정이 아니라 패턴이에요.',
       passages: [
         {original: original.split('. ')[0] + '.', key: [original, 'small number', 'different observations'],
           terms: [], explanation: '적은 원리로 설명해요.', connection: ''},

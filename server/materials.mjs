@@ -1,5 +1,5 @@
 import { askGPTResponse, configuredGPTModel, scienceModelOptions } from './services.mjs';
-import { completeEnglishReadingQuestion, englishReadingDepth, scienceDisciplines, studyGenre, studySubjects } from './study-subjects.mjs';
+import { completeEnglishBlank, completeEnglishReadingQuestion, englishReadingDepth, scienceDisciplines, studyGenre, studySubjects } from './study-subjects.mjs';
 
 const subjectRule = '자료가 학생에게 묻는 능력을 기준으로 과목을 ' + studySubjects.join(', ') +
   ' 중 하나로 판별한다. 예를 들어 과학 소재라도 영어 독해 문항은 영어, 국어 독서 문항은 국어다. ' +
@@ -390,6 +390,14 @@ function explicitlyGroupedSections(text, classification) {
 
 function materialClassification({subject, genre, readingDepth}, text = '') {
   const source = text.split('[학생 필기]', 1)[0];
+  const englishBlank = completeEnglishBlank(source);
+  if ((!subject || subject === '기타') && englishBlank) {
+    subject = '영어';
+    genre = '비문학';
+    readingDepth = 'structured';
+  }
+  if (subject === '영어' && /\(D\)\s*[A-Za-z]/u.test(source) &&
+      /밑줄\s*친[^\n]{0,70}가리키는\s*대상/u.test(source) && /순서|내용/u.test(source)) genre = '문학';
   // An explicit exam heading disambiguates paired sources and long inquiry passages.
   if (['사회', '과학'].includes(subject) && new RegExp('^\\s*' + subject + '\\s*탐구\\s*영역', 'mu').test(source)) {
     return studyGenre(subject, genre) ? {subject, genre} : {subject};

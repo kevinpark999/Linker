@@ -5,7 +5,7 @@ import {
 } from './deep-study.mjs';
 import { TutorMathFormatError } from './tutor-math-format.mjs';
 import { studyProblemContext } from './study-math.mjs';
-import { completeEnglishBlank, sourceHasReadingSections, studyOpeningPrefix, uploadedStudyMaterial } from './study-subjects.mjs';
+import { completeEnglishBlank, completeEnglishReadingQuestion, sourceHasReadingSections, studyOpeningPrefix, uploadedStudyMaterial } from './study-subjects.mjs';
 import { inquiryInstructions, verifiedInquiryAnswer } from './inquiry-study.mjs';
 import { englishNonfictionFormat, englishReadingResponseFormat, englishReadingResponseInstructions,
   formatEnglishReadingResponse, nonfictionStudyInstructions } from './nonfiction-study.mjs';
@@ -215,16 +215,17 @@ export async function askStudyReply(input, mode, fetcher = fetch, onDelta) {
     const requireSections = !material.allowPartial &&
       (Boolean(complete && material.readingDepth === 'structured') ||
         sourceHasReadingSections(context.split(/^[ \t]*①[ \t]+/mu, 1)[0]));
-    const mustSolve = complete && material.intent === 'both';
+    const mustSolve = !material.allowPartial && material.intent === 'both' && completeEnglishReadingQuestion(context);
     const request = {...input, instructions: input.instructions + '\n\n' + englishReadingResponseInstructions +
       (complete ? (blank.summary
         ? '\n빈칸 (A), (B)는 본문과 별도로 주어진 요약문에 있다. 원문 대목에는 본문만 끝까지 싣고, 요약문과 각 빈칸은 문제 해설 차례에 다룬다.'
-        : '\n이번 첨부에는 빈칸까지 이어지는 지문과 선지 다섯 개가 모두 있다. 첫 문장만 해설하고 멈추지 말고 이번 응답에서 빈칸이 포함된 마지막 문장까지 원문과 해설을 완성한다.') +
-        (mustSolve ? ' 지문 해설 직후 같은 응답의 problem에 정답과 나머지 네 선지의 근거를 쓴다.' : '') : ''),
+        : '\n이번 첨부에는 빈칸까지 이어지는 지문과 선지 다섯 개가 모두 있다. 첫 문장만 해설하고 멈추지 말고 이번 응답에서 빈칸이 포함된 마지막 문장까지 원문과 해설을 완성한다.')
+        : '') +
+      (mustSolve ? '\n지문 해설 직후 같은 응답의 problem에 정답과 나머지 네 선지의 근거를 쓴다.' : ''),
       text: {format: englishReadingResponseFormat(requireSections)},
       ...(configuredGPTModel() === 'gpt-6-luna' && {reasoning: {effort: 'low'}})};
     const incomplete = reply => (requireSections && reply.sectionCount < 2) ||
-      (complete && !blank.summary && !reply.hasBlank) || (mustSolve && !reply.hasProblem);
+      (complete && !blank.summary && !reply.hasBlank) || (mustSolve && !reply.hasAllChoices);
     let reply = formatEnglishReadingResponse(await askGPT(request, fetcher));
     if (incomplete(reply)) {
       reply = formatEnglishReadingResponse(await askGPT({...request, instructions: request.instructions +
