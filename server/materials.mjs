@@ -302,6 +302,7 @@ async function recognizeMaterial(attachment, fetcher, classify, timeout, section
     return ms;
   };
   if (visual) input.instructions += ' 모든 과목에서 풀이에 쓰이는 도형, 그래프, 표는 기호, 좌표, 축·눈금·범례와 위치 관계를 옮긴다. 주관식과 서술형도 부호, 지수, 부등호, 구간 끝점, 조건의 대상과 부정 표현을 보존한다. 과학 자료이면 다음 기준도 적용한다. ' + scienceSourceCheck;
+  if (visual) input.instructions += ' 영어 순서 배열은 본문의 (A), (B), (C)와 선지 번호를 보이는 순서대로 그대로 옮긴다. 영어 문장 삽입은 상자 속 주어진 문장을 본문과 분리하고, 본문에서 각 (①)~(⑤)가 정확히 어느 문장 사이에 있는지 보존한다.';
   let result;
   try {
     result = await readWithLowerEffort(input, fetcher, Math.min(budget, inspect ? 34000 : 42000),

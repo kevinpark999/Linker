@@ -47,6 +47,21 @@ export const englishReadingResponseInstructions = [
   'title은 28자 이내로 적는다. 추가 자료가 필요하면 note에 적고, 필요 없는 문자열과 배열은 비운다. 선택한 범위를 따라 아직 읽지 않은 대목이나 요청하지 않은 문제를 먼저 풀지 않는다.'
 ].join('\n');
 
+export const englishOrderCheckFormat = {
+  type: 'json_schema', name: 'english_order_check', strict: true,
+  schema: object({choice: {type: 'string', enum: ['①', '②', '③', '④', '⑤', '']}, evidence: text})
+};
+
+export function englishOrderCheck(context) {
+  if (/들어가기에|문장\s*삽입/u.test(context)) {
+    return '문장 삽입 문항이다. 상자 속 문장과 번호 ①~⑤의 위치를 분리하고 원문 번호를 그대로 쓴다. 각 후보에서 바로 앞 문장과 바로 뒤 문장의 관계를 모두 확인한다. 특히 주어진 문장이 지시 표현, 차이, 예시로 시작하면 바로 앞에 필요한 비교나 대상이 실제로 나왔는지 확인한다.';
+  }
+  if (/이어질\s+글의\s+순서/u.test(context)) {
+    return '순서 배열 문항이다. 각 대목의 처음과 끝을 (A), (B), (C) 원래 표기에 연결해 두고 서로 바꾸지 않는다. 주어진 글에서 이어질 대목과 각 경계의 연결어·지시어가 가리키는 내용을 검토한다. 결정한 배열을 실제 선지 번호와 대조한다.';
+  }
+  return '';
+}
+
 function annotatePassage(original, key, terms) {
   const limit = Math.min(64, Math.floor(original.length * 0.24));
   const emphasis = key.find(value => value.trim() && value.length <= limit &&
@@ -84,7 +99,8 @@ export function formatEnglishReadingResponse(raw) {
   if (!answer) throw new Error('English reading response incomplete');
   const explainedChoices = [...problem.matchAll(/[①②③④⑤]|^\s*[-*]?\s*([1-5])[.)번]/gmu)]
     .map(match => match[1] ? '①②③④⑤'[Number(match[1]) - 1] : match[0]);
+  const choice = problem.match(/정답(?:은|으로)?[\s:*]*([①②③④⑤])/u)?.[1];
   return {answer, title: Array.from(title.trim()).slice(0, 28).join(''), sectionCount: sections.length,
     hasBlank: passages.some(({original}) => /_{3,}/u.test(original)),
-    hasAllChoices: new Set(explainedChoices).size === 5};
+    hasAllChoices: new Set(explainedChoices).size === 5, choice};
 }
