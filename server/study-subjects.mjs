@@ -20,7 +20,7 @@ function englishChoiceMaterial(text) {
   if (incompletePassage.test(source)) return null;
   const choices = [...source.matchAll(/([①②③④⑤])\s*(?=[^\s①②③④⑤])|^[ \t]*\(?([1-5])[.)][ \t]+(?=\S)/gmu)];
   const numbers = choices.map(([, circled, digit]) => digit ?? ('①②③④⑤'.indexOf(circled) + 1)).join('');
-  return numbers === '12345' ? {source, passage: source.slice(0, choices[0].index).trim()} : null;
+  return numbers === '12345' ? {source, passage: source.slice(0, choices[0].index).trim(), choices} : null;
 }
 
 export function completeEnglishBlank(text) {
@@ -38,6 +38,34 @@ export function completeEnglishReadingQuestion(text) {
   }
   return /(?:글의\s*(?:주제|요지|제목|내용|목적)|다음\s*글(?:에서|에)?\s*(?:필자|드러난|나타난)|다음\s*안내문)/u.test(material.passage) &&
     (material.passage.match(/\b[A-Za-z]{2,}\b/gu)?.length ?? 0) >= 30;
+}
+
+const englishSentenceSplitter = new Intl.Segmenter('en', {granularity: 'sentence'});
+const unrelatedSentenceStem = /전체\s*흐름과\s*관계\s*없는/u;
+
+export function englishSentenceQuestion(text) {
+  const material = englishChoiceMaterial(text);
+  if (!material) return null;
+  const {source, passage, choices} = material;
+  const blank = completeEnglishBlank(text);
+  const unrelated = unrelatedSentenceStem.test(passage);
+  if (!unrelated && (!blank || blank.summary)) return null;
+  const body = (unrelated ? source : passage)
+    .replace(/^[^A-Za-z“‘"']*/u, '')
+    .replace(/\[\s*\d+\s*점\s*\]/gu, '')
+    .split(/\s+\*{1,2}[ \t]*[A-Za-z][^:\n]*:[ \t]*[가-힣]/u, 1)[0]
+    .replace(/\s+/gu, ' ').trim();
+  if (!sourceHasReadingSections(body)) return null;
+  const sentences = Array.from(englishSentenceSplitter.segment(body), ({segment}) => segment.trim());
+  if (unrelated) return {type: 'unrelated', sentences, context: source.trim()};
+
+  const blankSentence = sentences.find(sentence => /_{3,}/u.test(sentence));
+  if (!blankSentence || (body.match(/_{3,}/gu)?.length ?? 0) !== 1) return null;
+  const filled = choices.map((choice, i) => {
+    const option = source.slice(choice.index + choice[0].length, choices[i + 1]?.index).trim().replace(/\s+/gu, ' ');
+    return option && blankSentence.replace(/_{3,}/u, () => option);
+  });
+  return filled.every(Boolean) ? {type: 'blank', sentences, context: source.trim(), filled} : null;
 }
 
 export function uploadedStudyMaterial(question) {

@@ -5,10 +5,12 @@ import {
 } from './deep-study.mjs';
 import { TutorMathFormatError } from './tutor-math-format.mjs';
 import { studyProblemContext } from './study-math.mjs';
-import { completeEnglishBlank, completeEnglishReadingQuestion, sourceHasReadingSections, studyOpeningPrefix, uploadedStudyMaterial } from './study-subjects.mjs';
+import { completeEnglishBlank, completeEnglishReadingQuestion, englishSentenceQuestion, sourceHasReadingSections, studyOpeningPrefix, uploadedStudyMaterial } from './study-subjects.mjs';
 import { inquiryInstructions, verifiedInquiryAnswer } from './inquiry-study.mjs';
 import { englishNonfictionFormat, englishReadingResponseFormat, englishReadingResponseInstructions,
-  formatEnglishReadingResponse, nonfictionStudyInstructions } from './nonfiction-study.mjs';
+  englishSentenceReadingFormat, englishSentenceReadingInstructions, englishSentenceSolutionFormat,
+  englishSentenceSolutionInstructions, formatEnglishSentenceSolution, formatEnglishReadingResponse,
+  nonfictionStudyInstructions } from './nonfiction-study.mjs';
 import { literatureStudyInstructions } from './literature-study.mjs';
 import { quickKoreanGenres, quickKoreanInstructions, quickKoreanTasks } from './quick-korean-study.mjs';
 
@@ -204,12 +206,46 @@ export async function askGPT(input, fetcher = fetch) {
   return (await askGPTResponse(input, fetcher)).answer;
 }
 
+async function askEnglishSentenceReply(input, material, question, fetcher) {
+  const {sentences, filled, context, type} = question;
+  const read = material.intent !== 'questions';
+  const solve = material.intent !== 'passage';
+  const reading = read && askGPTResponse({
+    ...input, input: [{role: 'user', content: JSON.stringify(sentences)}],
+    instructions: input.instructions + '\n\n' + englishSentenceReadingInstructions,
+    text: {format: englishSentenceReadingFormat(sentences.length)},
+    max_output_tokens: 3200,
+    ...(configuredGPTModel() === 'gpt-6-luna' && {reasoning: {effort: 'low'}})
+  }, fetcher, 40000);
+  const model = configuredGPTModel() === 'gpt-6-luna' ? 'gpt-6.2-astra' : configuredGPTModel();
+  const solving = solve && askGPTResponse({
+    model, max_output_tokens: 2400,
+    ...(/^gpt-6(?:\.|-)/u.test(model) && {reasoning: {effort: 'low'}}),
+    input: [{role: 'user', content: JSON.stringify({context, filled})}],
+    instructions: englishSentenceSolutionInstructions(type),
+    text: {format: englishSentenceSolutionFormat}
+  }, fetcher, 40000);
+  const [readingResult, solutionResult] = await Promise.all([reading, solving]);
+  const problem = solutionResult ? formatEnglishSentenceSolution(JSON.parse(solutionResult.answer), question) : '';
+  const draft = readingResult?.answer ?? JSON.stringify({title: '', passages: [], summary: ''});
+  return formatEnglishReadingResponse(draft, read ? sentences : [], problem);
+}
+
 export async function askStudyReply(input, mode, fetcher = fetch, onDelta) {
   const material = uploadedStudyMaterial(input.input[0].content);
-  if (input.input.length === 1 && material?.subject === '영어' && material.genre === '비문학' &&
-      ['passage', 'both'].includes(material.intent)) {
-    const opening = input.input[0].content;
-    const {context} = JSON.parse(opening.slice(studyOpeningPrefix(opening).length));
+  const openingContent = input.input[0].content;
+  const englishOpening = input.input.length === 1 && material?.subject === '영어' && material.genre === '비문학';
+  const context = englishOpening ? JSON.parse(openingContent.slice(studyOpeningPrefix(openingContent).length)).context : '';
+  if (englishOpening && ['passage', 'both', 'questions'].includes(material.intent)) {
+    const sentenceQuestion = !material.allowPartial && material.readingDepth !== 'simple' && englishSentenceQuestion(context);
+    if (sentenceQuestion) {
+      const {answer, title} = await askEnglishSentenceReply(input, material, sentenceQuestion, fetcher);
+      const titled = Boolean(title && input.instructions.includes('[학습 제목]'));
+      onDelta?.(answer + (titled ? '\n[학습 제목]' : ''));
+      return titled ? answer + '\n[학습 제목] ' + title : answer;
+    }
+  }
+  if (englishOpening && ['passage', 'both'].includes(material.intent)) {
     const blank = completeEnglishBlank(context);
     const complete = blank && !material.allowPartial;
     const requireSections = !material.allowPartial &&

@@ -196,6 +196,61 @@ test('English summary blanks are explained with the choices without adding blank
   assert.match(result, /### 문제 해설\n정답은 ①/);
 });
 
+test('structured English blank and coherence questions preserve each original sentence and solve separately', async () => {
+  for (const scenario of [
+    {
+      type: 'blank',
+      context: '34. A shared rule makes coordination possible across an entire community with many different interests, even when people cannot count on goodwill. Rules can also support individual freedom by letting people make choices freely. Ideally, people choose the rules on which they would rationally agree. If a rule forbids only acts they would not freely choose, it cannot be ________. [3점]\n* goodwill: 선의\n① regarded as a reasonable limit\n② applied evenly\n③ understood as a restraint\n④ abolished\n⑤ discussed',
+      answer: 3, count: 4, sourceLine: /\*\*대목 4\*\* If a rule forbids only acts they would not freely choose, it cannot be ________\./,
+      proof: /it cannot be understood as a restraint\./
+    },
+    {
+      type: 'unrelated',
+      context: '35. 다음 글에서 전체 흐름과 관계없는 문장은?\nWe want to make more time for daily exercise and healthy habits. Work can often displace those plans.\n① Some meetings come up unexpectedly. ② That happens even when people plan well. ③ In the short term, a deadline can come first.\n④ Earlier deadlines are printed in larger type on our calendar. ⑤ But in the long term, neglecting those habits comes at a cost.',
+      answer: 4, count: 7, sourceLine: /\*\*대목 6\*\* ④ Earlier deadlines are printed in larger type on our calendar\./,
+      proof: /정답은 ④이에요/
+    }
+  ]) {
+    const input = chatInput({mode: 'think', messages: [{role: 'user', content: '[사고 모드 시작]\n' +
+      JSON.stringify({fileName: 'exam.png', context: scenario.context, subject: '영어', genre: '비문학',
+        intent: 'both', readingDepth: 'structured'})}]});
+    const calls = [];
+    const result = await askStudyReply(input, 'think', async (_url, options) => {
+      const request = JSON.parse(options.body);
+      const {name, schema} = request.text.format;
+      calls.push(name);
+      const data = JSON.parse(request.input[0].content);
+      let reply;
+      if (name === 'english_sentence_reading') {
+        assert.equal(schema.properties.passages.maxItems, scenario.count);
+        assert.equal(data.length, scenario.count);
+        assert.match(request.instructions, /앞 문장의 행동이나 원칙을 받으면/);
+        reply = {title: '', summary: '', passages: data.map((sentence, index) => ({
+          key: [sentence.match(/[A-Za-z]+(?: [A-Za-z]+)?/u)[0]],
+          terms: [], explanation: '문장을 읽어요.', connection: index ? '앞 표현과 연결돼요.' : ''
+        }))};
+      } else {
+        if (scenario.type === 'blank') {
+          assert.equal(data.filled.length, 5);
+          assert.ok(data.filled.every(sentence => sentence.includes('it cannot be')));
+        } else {
+          assert.match(request.instructions, /각 후보를 빼 보고/);
+          assert.match(data.context, /④ Earlier deadlines/);
+        }
+        reply = {choice: scenario.answer, reasons: ['근거 1', '근거 2', '근거 3', '근거 4', '근거 5']};
+      }
+      return Response.json({status: 'completed',
+        output: [{type: 'message', content: [{type: 'output_text', text: JSON.stringify(reply)}]}]});
+    });
+    assert.deepEqual(calls, ['english_sentence_reading', 'english_sentence_solution']);
+    assert.equal([...result.matchAll(/\*\*대목 \d+\*\*/gu)].length, scenario.count);
+    assert.ok([...result.matchAll(/\[핵심\]/gu)].length <= 2);
+    assert.match(result, scenario.sourceLine);
+    assert.match(result, scenario.proof);
+    assert.doesNotMatch(result, /goodwill: 선의|\[3점\]/);
+  }
+});
+
 test('science tutoring retains the discipline of the opening material across modes and follow-ups', () => {
   for (const [genre, guide] of [['물리학', /벡터의 방향/], ['화학', /계수비와 실제 몰수/],
     ['생명과학', /표현형과 가능한 유전자형/], ['지구과학', /관측자의 시선/],
