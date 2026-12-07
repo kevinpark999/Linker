@@ -196,11 +196,13 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
         select 1 from public.study_folders where id = $5 and user_id = $2
       ) on conflict (id) do nothing`, [id, userId, mode, title, folderId]);
   }
-  const thread = (await db.query(`select mode, turn_count,
+  const thread = (await db.query(`select t.mode, t.turn_count, profile.data as profile,
     (select question from public.study_turns where thread_id = t.id and user_id = t.user_id and position = 1) as "firstQuestion"
-    from public.study_threads t where id = $1 and user_id = $2`, [id, userId])).rows[0];
+    from public.study_threads t left join public.learning_profiles profile on profile.user_id = t.user_id
+    where t.id = $1 and t.user_id = $2`, [id, userId])).rows[0];
   if (!thread || thread.mode !== mode) return missing;
   const firstQuestion = thread.firstQuestion ?? content;
+  const readingLanguage = ['국어', '영어'].includes(uploadedStudyMaterial(firstQuestion)?.subject);
   const tutorMode = usesMathTutor(mode, firstQuestion);
   const literature = uploadedStudyMaterial(firstQuestion)?.genre === '문학';
   const deepLiterature = mode === 'think' && literature;
@@ -228,6 +230,12 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
   }
   const input = chatInput({ mode, messages });
   if (!input) return bad('대화 입력을 확인해 주세요.');
+  if (readingLanguage) {
+    const preferences = [thread.profile?.learningStyle, thread.profile?.learningStyleFeedback]
+      .filter(value => typeof value === 'string' && value.trim()).map(value => value.trim());
+    if (preferences.length) input.instructions += '\n\n학생이 저장한 국어·영어 학습 방식 선호를 이번 응답에 반영한다. 선호 내용: ' +
+      preferences.map(value => `「${value}」`).join(' / ') + ' 학생의 현재 요청과 충돌하면 현재 요청을 우선한다.';
+  }
   let answer, title;
   if (tutorMode) {
     const previous = history.at(-1)?.state ?? null;

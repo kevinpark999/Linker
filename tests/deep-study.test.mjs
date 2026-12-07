@@ -27,11 +27,11 @@ const plan = {
 const guide = {status: 'guide', plan, step: 2, hintLevel: 1,
   reply: '교점은 맞아요. 두 교점 사이의 x=1에서 어느 함수의 값이 더 클까요?', title: '두 곡선 사이의 넓이'};
 
-function studyDatabase(id, turns, mode = 'think') {
+function studyDatabase(id, turns, mode = 'think', profile = null) {
   return {async query(sql, params) {
     if (sql.startsWith('insert into public.study_threads')) return {rows: []};
-    if (sql.includes('select mode, turn_count')) return {rows: [{
-      mode, turn_count: turns.length, firstQuestion: turns[0]?.question
+    if (sql.includes('select t.mode, t.turn_count, profile.data')) return {rows: [{
+      mode, turn_count: turns.length, firstQuestion: turns[0]?.question, profile
     }]};
     if (sql.includes('and request_id = $3')) return {rows: turns.filter(turn => turn.requestId === params[2])
       .map(({position, question, answer}) => ({position, question, answer}))};
@@ -48,6 +48,24 @@ function studyDatabase(id, turns, mode = 'think') {
     assert.fail('Unexpected database query');
   }};
 }
+
+test('saved language-learning preferences are added to later language responses only', async () => {
+  for (const [subject, expected] of [['영어', true], ['수학', false]]) {
+    const id = crypto.randomUUID();
+    const question = '[첨부 문제]\n' + JSON.stringify({fileName: '자료.jpg', subject, context: '문제'});
+    const db = studyDatabase(id, [], 'solve', {learningStyle: '차분하게 설명', learningStyleFeedback: '예문을 먼저 보여 주세요.'});
+    const result = await studyChat(db, 'student', {
+      id, requestId: crypto.randomUUID(), mode: 'solve', question, turnCount: 0
+    }, async (_, options) => {
+      const instructions = JSON.parse(options.body).instructions;
+      assert.equal(instructions.includes('예문을 먼저 보여 주세요.'), expected);
+      assert.equal(instructions.includes('차분하게 설명'), expected);
+      return Response.json({status: 'completed', output: [{type: 'message',
+        content: [{type: 'output_text', text: '해설\n[학습 제목] 자료 해설'}]}]});
+    });
+    assert.equal(result.status, 200);
+  }
+});
 
 function modelOutput(result) {
   return Response.json({status: 'completed', output: [{type: 'message',

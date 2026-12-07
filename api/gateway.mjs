@@ -120,6 +120,17 @@ export default async function handler(req, res) {
       return json(res, result.status, result.body);
     }
     if (route === '/api/profile') {
+      if (body.action === 'save-learning-style-feedback') {
+        const feedback = typeof body.feedback === 'string' ? body.feedback.trim() : '';
+        if (!feedback || feedback.length > 500) {
+          return json(res, 400, {error: '학습 방식 피드백을 1자에서 500자 사이로 입력해 주세요.'});
+        }
+        const saved = await db.query(`update public.learning_profiles
+          set data = jsonb_set(data, '{learningStyleFeedback}', to_jsonb($2::text), true), updated_at = now()
+          where user_id = $1 returning data`, [userId, feedback]);
+        if (!saved.rowCount) return json(res, 403, {error: '학습 프로필을 먼저 설정해 주세요.'});
+        return json(res, 200, {saved: true});
+      }
       const profile = validateProfile(body);
       if (!profile) return json(res, 400, { error: '학습 프로필 항목을 확인해 주세요.' });
       if (!await saveLearningProfile(db, userId, profile)) {

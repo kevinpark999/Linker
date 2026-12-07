@@ -79,6 +79,7 @@
     const attachmentURLs = new Set();
     const uploads = new Set();
     let id, problem, reading, pending, retry, materialRequest, batch, cancelDraft, checkButtons = [];
+    let currentSubject = '', currentGenre = '', finished = false, completionActions = null;
     let turns = 0, revision = 0, enabled = false, preparing = false, writing = false;
 
     transcript.hidden = choices.hidden = readingChoices.hidden = batchChoices.hidden = true;
@@ -144,9 +145,17 @@
       for (const control of checkButtons) control.disabled = true;
       checkButtons = [];
     }
+    function removeCompletionActions() {
+      if (!completionActions) return;
+      if (typeof completionActions.remove === 'function') completionActions.remove();
+      else if (Array.isArray(transcript.children)) {
+        transcript.children = transcript.children.filter(child => child !== completionActions);
+      }
+      completionActions = null;
+    }
     function update(message) {
       const followup = turns > 0 || writing;
-      input.hidden = send.hidden = !followup;
+      input.hidden = send.hidden = !followup || finished;
       composer.classList.toggle('attachment-entry', !followup);
       send.disabled = !enabled || Boolean(pending) || preparing;
       updateCheck();
@@ -267,11 +276,12 @@
     }
     function assistantTurn(turn, active = true, draft) {
       clearCheck();
+      removeCompletionActions();
       if (draft) {
         draft.removeAttribute('aria-hidden');
         renderAnswer(draft, turn.answer);
       } else message('assistant', turn.answer);
-      if (!turn.readingCheck) return;
+      if (turn.readingCheck) {
       const {question, choices: options} = turn.readingCheck;
       const group = element('div', 'reading-choices literature-check');
       group.setAttribute('role', 'group');
@@ -291,6 +301,58 @@
       });
       transcript.append(group);
       updateCheck();
+      return;
+      }
+      if (active && readingSubject(currentSubject) && (currentGenre !== '문학' || turn.literatureComplete === true)) {
+        completionActions = element('div', 'reading-choices lesson-actions');
+        completionActions.setAttribute('role', 'group');
+        completionActions.setAttribute('aria-label', '해설 후 선택');
+        const finish = button('학습 완료하기');
+        const ask = button('추가 질문하기');
+        const personalize = button('학습방식 나에게 맞추기');
+        completionActions.append(finish, ask, personalize);
+        finish.addEventListener('click', () => {
+          finished = true;
+          completionActions.replaceChildren(element('p', 'reading-question', '학습을 마무리했어요. 새 학습은 새 질문에서 시작할 수 있어요.'));
+          update('학습을 마무리했어요.');
+          scrollToLatest();
+        });
+        ask.addEventListener('click', () => {
+          finished = false;
+          removeCompletionActions();
+          input.hidden = send.hidden = false;
+          input.placeholder = '추가로 궁금한 점을 적어 주세요.';
+          input.focus();
+          scrollToLatest();
+        });
+        personalize.addEventListener('click', () => showLearningStyleFeedback(completionActions));
+        transcript.append(completionActions);
+      }
+    }
+    function showLearningStyleFeedback(container) {
+      container.replaceChildren(element('p', 'reading-question', '다음 국어·영어 학습에서 어떤 방식으로 설명하면 좋을지 알려 주세요.'));
+      const field = element('textarea', 'lesson-feedback-input');
+      field.maxLength = 500;
+      field.rows = 3;
+      field.placeholder = '예: 먼저 핵심을 짧게 정리하고, 어려운 표현은 예문과 함께 설명해 주세요.';
+      const save = button('저장하고 다음 학습에 반영');
+      const status = element('p', 'lesson-feedback-status');
+      status.setAttribute('role', 'status');
+      container.append(field, save, status);
+      field.focus();
+      save.addEventListener('click', async () => {
+        const feedback = field.value.trim();
+        if (!feedback) { status.textContent = '원하는 학습 방식을 입력해 주세요.'; field.focus(); return; }
+        save.disabled = true;
+        status.textContent = '저장하고 있어요.';
+        try {
+          await post('/api/profile', {action: 'save-learning-style-feedback', feedback});
+          container.replaceChildren(element('p', 'reading-question', '피드백을 저장했어요. 다음 국어·영어 학습부터 반영할게요.'));
+        } catch (error) {
+          status.textContent = error.message || '저장하지 못했어요. 다시 시도해 주세요.';
+          save.disabled = false;
+        }
+      });
     }
     function clearProblem() {
       reading?.abort();
@@ -578,6 +640,14 @@
       retry = null;
       id = thread?.id;
       turns = thread?.turns.length ?? 0;
+      finished = false;
+      removeCompletionActions();
+      currentSubject = currentGenre = '';
+      const firstQuestion = thread?.turns[0]?.question ?? '';
+      const materialPrefix = ['[사고 모드 시작]\n', '[첨부 문제]\n'].find(prefix => firstQuestion.startsWith(prefix));
+      if (materialPrefix) {
+        try { ({subject: currentSubject = '', genre: currentGenre = ''} = JSON.parse(firstQuestion.slice(materialPrefix.length))); } catch { /* Older records may not have material metadata. */ }
+      }
       writing = false;
       clearCheck();
       transcript.replaceChildren();
@@ -804,6 +874,8 @@
     async function sendOpening(response, intent) {
       if (!enabled || !problem || pending || preparing) return;
       const item = problem, current = revision;
+      currentSubject = item.classification?.subject ?? currentSubject;
+      currentGenre = item.classification?.genre ?? currentGenre;
       if (item.request?.response !== response || item.request?.intent !== intent) {
         item.request?.bubble?.remove();
         item.request = {response, intent, bubble: response ? message('user', response) : null};
@@ -910,6 +982,8 @@
       const wasChoice = !choices.hidden;
       const wasReadingChoice = !readingChoices.hidden;
       const attempt = retry?.question === question ? retry : {id, mode, turnCount: turns, question, requestId: crypto.randomUUID()};
+      finished = false;
+      removeCompletionActions();
       retry = pending = attempt;
       choices.hidden = readingChoices.hidden = true;
       input.value = '';
