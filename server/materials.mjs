@@ -390,6 +390,12 @@ function explicitlyGroupedSections(text, classification) {
 
 function materialClassification({subject, genre, readingDepth}, text = '') {
   const source = text.split('[학생 필기]', 1)[0];
+  const letterPurpose = /글의\s*목적/u.test(source) && /\bDear\s+[A-Z]/u.test(source);
+  if ((!subject || subject === '기타' || subject === '영어') && letterPurpose) {
+    subject = '영어';
+    genre = '비문학';
+    readingDepth = 'simple';
+  }
   const englishBlank = completeEnglishBlank(source);
   if ((!subject || subject === '기타') && englishBlank) {
     subject = '영어';

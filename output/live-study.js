@@ -837,8 +837,12 @@
       if (!await inspection || problem !== item) return;
       if (preparing || writing) return;
       if (englishLanguage(item.classification) && !item.request) {
-        await sendOpening('');
-        return;
+        await recognition;
+        if (problem !== item || !enabled || preparing || writing) return;
+        if (englishLanguage(item.classification)) {
+          await sendOpening('');
+          return;
+        }
       }
       if (item.selection && !item.request) {
         if (item.selection === '풀이 확인해주세요' && item.attachedWork && !item.draft) {
