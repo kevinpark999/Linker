@@ -116,7 +116,7 @@ test('science tutoring retains the discipline of the opening material across mod
         {role: 'user', content: '이 자료에서는 어떻게 알 수 있어요?'}];
       const {instructions} = chatInput({mode, messages});
       assert.match(instructions, guide);
-      assert.match(instructions, mode === 'think' ? /지금 할 일/ : /정답과 결정적 근거/);
+      assert.match(instructions, mode === 'think' ? /비교할 대상 찾기/ : /정답과 결정적 근거/);
     }
   }
 });

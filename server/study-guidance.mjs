@@ -3,7 +3,7 @@ import { checkRoot, readCandidates } from './study-polynomial.mjs';
 
 export const verificationTargets = [
   'equation-root', 'discriminant', 'upper-bound', 'lower-bound', 'upper', 'lower',
-  'distance', 'root-candidate', 'root', 'final'
+  'distance', 'distance-limit', 'root-candidate', 'root', 'final'
 ];
 
 function hasLiteral(question, literal) {
@@ -37,7 +37,7 @@ function valueCheck(problem, target) {
   }
   if (problem.type === 'cubic-conditions') {
     const values = {
-      distance: [String(problem.width)],
+      distance: [String(problem.width)], 'distance-limit': [String(problem.width)],
       'root-candidate': problem.candidates.filter(candidate => candidate.integralZero).map(candidate => candidate.root),
       root: [problem.solution.root], final: [problem.solution.value]
     }[target];

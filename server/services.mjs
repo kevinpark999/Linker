@@ -1,7 +1,7 @@
 import {
-  checkedTutorRequest, checkedTutorTurn, confirmedSolutionTurn, continueTutor, generalSolutionRequest,
+  checkedTutorRequest, checkedTutorTurn, confirmedSolutionTurn, continueTutor, directTutorMeaning, generalSolutionRequest,
   solutionApprovalRequest, solutionComparisonRequest, tutorInstructions, tutorMathRewriteRequest,
-  tutorMeaningRequest, tutorReplyReviewRequest, tutorRequest, tutorResponse, unresolvedSolutionTurn
+  tutorMeaningRequest, tutorProgressRequest, tutorReplyReviewRequest, tutorRequest, tutorResponse, unresolvedSolutionTurn
 } from './deep-study.mjs';
 import { TutorMathFormatError } from './tutor-math-format.mjs';
 import { studyProblemContext } from './study-math.mjs';
@@ -234,7 +234,7 @@ export async function askStudyReply(input, mode, fetcher = fetch, onDelta) {
       const fields = [topic, clue, question];
       const disclosesAnswer = /[①②③④⑤]|(?:정답|답은)\s*(?:은|이|[:：])?\s*[1-5]|[ㄱㄴㄷ](?:은|는|이|가)\s*(?:참|거짓|옳|틀)/u;
       if (fields.every(value => typeof value === 'string' && value.trim() && !disclosesAnswer.test(value))) {
-        return '**① ' + topic.trim() + ' — 지금 할 일**\n\n' + clue.trim() + '\n\n' + question.trim();
+        return '**① ' + topic.trim() + '**\n\n' + clue.trim() + '\n\n' + question.trim();
       }
     } catch (error) {
       if (!(error instanceof SyntaxError) && error.code !== 'OUTPUT_LIMIT' && error.name !== 'TimeoutError') throw error;
@@ -286,7 +286,7 @@ export async function askTutor(input, previous, fetcher) {
   }
   // Resolve the reference before showing the model any candidate answer or arithmetic verdict.
   const meaning = input.input.at(-2)?.role === 'assistant'
-    ? await askGPTResponse(tutorMeaningRequest(input, context.latest), fetcher, remaining(8000))
+    ? directTutorMeaning(input.input, context.latest) ?? await askGPTResponse(tutorMeaningRequest(input, context.latest), fetcher, remaining(8000))
       .then(({answer}) => JSON.parse(answer)).catch(() => null)
     : null;
   let draft;
@@ -294,11 +294,15 @@ export async function askTutor(input, previous, fetcher) {
     draft = {status: 'disambiguate', reply: meaning.text, title: ''};
   } else {
     if (meaning?.ambiguous === false && typeof meaning.text === 'string') {
+      context.interpretation = meaning.text;
       const position = previous ? -2 : -1;
       request.input = [...request.input.slice(0, position),
         {role: 'assistant', content: '[현재 학생 발화의 맥락 해석]\n' + meaning.text}, ...request.input.slice(position)];
     }
     draft = await structuredReply(request, remaining(45000, 11000));
+    if (meaning?.clarified && draft.status === 'guide' && typeof draft.reply === 'string') {
+      draft.reply = draft.reply.replace(/^((?:\*\*[^\n]+\*\*\s*)?)(?:맞아요|맞습니다|정확해요|그렇죠)[.!]\s*/u, '$1');
+    }
   }
   let solutionApproved = false;
   let answerOnly = false;
@@ -327,21 +331,41 @@ export async function askTutor(input, previous, fetcher) {
     }
     return unresolvedSolutionTurn(solution);
   }
-  if (turn.check) {
-    const followupRequest = checkedTutorRequest(input, turn.check);
+  const check = turn.check;
+  if (check) {
+    const followupRequest = checkedTutorRequest(input, check);
     if (configuredGPTModel() === 'gpt-6-luna') followupRequest.reasoning = {effort: 'low'};
     const followup = await askGPTResponse(followupRequest, fetcher, remaining(20000, 11000))
       .then(({answer}) => JSON.parse(answer)).catch(() => null);
-    const check = turn.check;
     turn = await prepareReply(followup, proposal => checkedTutorTurn(check, proposal), check.verification);
   }
-  if (!turn.review) return turn;
-  const {review, ...checkedTurn} = turn;
-  const reviewRequest = tutorReplyReviewRequest(input, context, review);
-  if (configuredGPTModel() === 'gpt-6-luna') reviewRequest.reasoning = {effort: 'low'};
-  const decision = await askGPTResponse(reviewRequest, fetcher, remaining(12000))
-    .then(({answer}) => JSON.parse(answer)).catch(() => null);
-  if (decision?.misread === true) return review.unclearTarget();
-  if (review.verification && decision?.misread !== false) return review.unavailable();
-  return decision?.allowed === true ? checkedTurn : review.fallback();
+  // A repaired hint must pass the same verification and disclosure checks as the first draft.
+  for (let attempt = 0; turn.review; attempt++) {
+    const {review, ...checkedTurn} = turn;
+    const reviewRequest = tutorReplyReviewRequest(input, context, review);
+    if (configuredGPTModel() === 'gpt-6-luna') reviewRequest.reasoning = {effort: 'low'};
+    const decision = await askGPTResponse(reviewRequest, fetcher, remaining(12000))
+      .then(({answer}) => JSON.parse(answer)).catch(() => null);
+    const misread = decision?.relation === 'wrong_target';
+    if (misread && (check || !review.guidance || !context.interpretation || attempt)) return review.unclearTarget();
+    if (review.verification && !['aligned', 'correction'].includes(decision?.relation)) return review.unavailable();
+    if (decision?.allowed !== true) return review.fallback();
+    if (!misread && (!review.guidance || decision.progress === 'finished' ||
+        (decision.progress !== 'revise' && /[?？]$/u.test(review.reply)))) return checkedTurn;
+    const rewriteBudget = remaining(15000, 6000);
+    if (attempt || rewriteBudget < 1000) return review.fallback();
+    const revision = await structuredReply(tutorProgressRequest(reviewRequest), rewriteBudget).catch(() => null);
+    if (!revision || typeof revision.reply !== 'string' || !revision.reply.trim() || revision.reply.length > 2400 ||
+        !Number.isInteger(revision.step) || revision.step < 1 || revision.step > review.guidance.plan.steps.length ||
+        ![1, 2, 3].includes(revision.hintLevel)) return review.fallback();
+    const {reply, step, hintLevel} = revision;
+    try {
+      turn = check ? checkedTutorTurn(check, {reply, step, hintLevel}) :
+        tutorResponse(JSON.stringify({...draft, reply, step, hintLevel}), previous, context) ?? review.fallback();
+    } catch (error) {
+      if (!(error instanceof TutorMathFormatError)) throw error;
+      return review.fallback();
+    }
+  }
+  return turn;
 }
