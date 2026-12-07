@@ -143,6 +143,33 @@ test('English opening renders source highlights separately from Korean commentar
   assert.doesNotMatch(output, /\[3점\]|evaluation criteria/);
 });
 
+test('a complete English blank is regenerated when the first draft stops after the opening sentence', async () => {
+  const opening = 'Scientific debates often rely on precision and measurements that other researchers can verify.';
+  const ending = 'Historians may instead expand the range of possible explanations. Newly discovered accounts can challenge earlier conclusions and the assumptions behind them, raising a new question about ________ rather than narrowing the discussion.';
+  const context = [opening + ' ' + ending,
+    '① research tools\n② certainty\n③ future work\n④ alternative sources\n⑤ data'].join('\n');
+  const input = chatInput({mode: 'think', messages: [{role: 'user', content: '[사고 모드 시작]\n' +
+    JSON.stringify({fileName: 'blank.png', context, subject: '영어', genre: '비문학',
+      intent: 'both', readingDepth: 'structured'})}]});
+  let calls = 0;
+  const deltas = [];
+  const output = await askStudyReply(input, 'think', async (_url, options) => {
+    const request = JSON.parse(options.body);
+    assert.equal(request.text.format.schema.properties.passages.minItems, 2);
+    const first = {original: opening, key: ['precision'], terms: [], explanation: '과학의 설명이에요.', connection: ''};
+    const last = {original: ending, key: ['expand the range'], terms: [], explanation: '역사와 대비해요.',
+      connection: '관점을 넓히면 앞선 결론을 다시 물어요.'};
+    const response = {title: '과학과 역사', summary: '', note: '', passages: ++calls === 1 ? [first] : [first, last],
+      problem: calls === 1 ? '' : '정답은 ②예요.'};
+    return Response.json({status: 'completed',
+      output: [{type: 'message', content: [{type: 'output_text', text: JSON.stringify(response)}]}]});
+  }, delta => deltas.push(delta));
+  assert.equal(calls, 2);
+  assert.deepEqual(deltas, [output]);
+  assert.match(output, /② Historians/);
+  assert.match(output, /### 문제 해설\n정답은 ②/);
+});
+
 test('science tutoring retains the discipline of the opening material across modes and follow-ups', () => {
   for (const [genre, guide] of [['물리학', /벡터의 방향/], ['화학', /계수비와 실제 몰수/],
     ['생명과학', /표현형과 가능한 유전자형/], ['지구과학', /관측자의 시선/],

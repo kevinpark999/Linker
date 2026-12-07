@@ -79,5 +79,6 @@ export function formatEnglishReadingResponse(raw) {
     problem.trim() && `### 문제 해설\n${problem.trim()}`, note.trim()
   ].filter(Boolean).join('\n\n');
   if (!answer) throw new Error('English reading response incomplete');
-  return {answer, title: Array.from(title.trim()).slice(0, 28).join('')};
+  return {answer, title: Array.from(title.trim()).slice(0, 28).join(''), sectionCount: sections.length,
+    hasBlank: passages.some(({original}) => /_{3,}/u.test(original)), hasProblem: Boolean(problem.trim())};
 }

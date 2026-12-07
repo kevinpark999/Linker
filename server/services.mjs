@@ -5,7 +5,7 @@ import {
 } from './deep-study.mjs';
 import { TutorMathFormatError } from './tutor-math-format.mjs';
 import { studyProblemContext } from './study-math.mjs';
-import { sourceHasReadingSections, uploadedStudyMaterial } from './study-subjects.mjs';
+import { completeEnglishBlank, sourceHasReadingSections, studyOpeningPrefix, uploadedStudyMaterial } from './study-subjects.mjs';
 import { inquiryInstructions, verifiedInquiryAnswer } from './inquiry-study.mjs';
 import { englishNonfictionFormat, englishReadingResponseFormat, englishReadingResponseInstructions,
   formatEnglishReadingResponse, nonfictionStudyInstructions } from './nonfiction-study.mjs';
@@ -208,12 +208,26 @@ export async function askStudyReply(input, mode, fetcher = fetch, onDelta) {
   const material = uploadedStudyMaterial(input.input[0].content);
   if (input.input.length === 1 && material?.subject === '영어' && material.genre === '비문학' &&
       ['passage', 'both'].includes(material.intent)) {
+    const opening = input.input[0].content;
+    const {context} = JSON.parse(opening.slice(studyOpeningPrefix(opening).length));
+    const blank = completeEnglishBlank(context);
+    const complete = blank && !material.allowPartial;
     const requireSections = material.readingDepth === 'structured' && !material.allowPartial &&
-      sourceHasReadingSections(input.input[0].content);
-    const response = await askGPT({...input,
-      instructions: input.instructions + '\n\n' + englishReadingResponseInstructions,
-      text: {format: englishReadingResponseFormat(requireSections)}}, fetcher);
-    const {answer, title} = formatEnglishReadingResponse(response);
+      (complete || sourceHasReadingSections(context.split(/^[ \t]*①[ \t]+/mu, 1)[0]));
+    const mustSolve = complete && material.intent === 'both';
+    const request = {...input, instructions: input.instructions + '\n\n' + englishReadingResponseInstructions +
+      (complete ? '\n이번 첨부에는 빈칸까지 이어지는 지문과 선지 다섯 개가 모두 있다. 첫 문장만 해설하고 멈추지 말고 이번 응답에서 빈칸이 포함된 마지막 문장까지 원문과 해설을 완성한다.' +
+        (mustSolve ? ' 지문 해설 직후 같은 응답의 problem에 정답과 나머지 네 선지의 근거를 쓴다.' : '') : ''),
+      text: {format: englishReadingResponseFormat(requireSections)}};
+    const incomplete = reply => (requireSections && reply.sectionCount < 2) ||
+      (complete && !reply.hasBlank) || (mustSolve && !reply.hasProblem);
+    let reply = formatEnglishReadingResponse(await askGPT(request, fetcher));
+    if (incomplete(reply)) {
+      reply = formatEnglishReadingResponse(await askGPT({...request, instructions: request.instructions +
+        '\n형식 검사를 통과할 답변을 처음부터 다시 작성한다. 본문을 두 대목 이상으로 나누고, 빈칸까지 보이는 본문은 끝까지 해설한다. 요청에 문제 해설이 있으면 선지 판단까지 같은 응답에 담는다.'}, fetcher));
+      if (incomplete(reply)) throw new Error('English reading response incomplete');
+    }
+    const {answer, title} = reply;
     const titled = Boolean(title && input.instructions.includes('[학습 제목]'));
     onDelta?.(answer + (titled ? '\n[학습 제목]' : ''));
     return titled ? answer + '\n[학습 제목] ' + title : answer;

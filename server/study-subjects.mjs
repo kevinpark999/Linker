@@ -10,15 +10,20 @@ export const englishReadingDepth = (subject, genre, value) =>
 export const studyOpeningPrefix = question => ['[사고 모드 시작]\n', '[첨부 문제]\n']
   .find(value => question.startsWith(value));
 
-export const sourceHasReadingSections = question => {
-  try {
-    const {context} = JSON.parse(question.slice(studyOpeningPrefix(question).length));
-    const body = context.split(/^[ \t]*①[ \t]+|\[(?:학생 필기|첨부 풀이)\]/mu, 1)[0];
-    return !/\[(?:지문 뒷부분 미첨부|첨부 잘림|판독 불가|나머지 생략)\]/u.test(body) &&
-      (body.match(/\b[A-Za-z]{2,}\b/gu)?.length ?? 0) >= 55 &&
-      (body.match(/[.!?][”’"]?(?=\s|$)/gu)?.length ?? 0) >= 4;
-  } catch { return false; }
-};
+const incompletePassage = /\[(?:지문 뒷부분 미첨부|첨부 잘림|판독 불가|나머지 생략)\]/u;
+export const sourceHasReadingSections = body => !incompletePassage.test(body) &&
+  (body.match(/\b[A-Za-z]{2,}\b/gu)?.length ?? 0) >= 55 &&
+  (body.match(/[.!?][”’"]?(?=\s|$)/gu)?.length ?? 0) >= 4;
+
+export function completeEnglishBlank(text) {
+  const source = text.split(/\[(?:학생 필기|첨부 풀이)\]/u, 1)[0];
+  if (incompletePassage.test(source)) return '';
+  const choices = [...source.matchAll(/([①②③④⑤])\s*(?=[^\s①②③④⑤])|^[ \t]*\(?([1-5])[.)][ \t]+(?=\S)/gmu)];
+  const numbers = choices.map(([, circled, digit]) => digit ?? ('①②③④⑤'.indexOf(circled) + 1)).join('');
+  const passage = choices.length ? source.slice(0, choices[0].index).trim() : '';
+  return numbers === '12345' &&
+    /_{3,}/u.test(passage) && (passage.match(/\b[A-Za-z]{2,}\b/gu)?.length ?? 0) >= 42 ? passage : '';
+}
 
 export function uploadedStudyMaterial(question) {
   const prefix = studyOpeningPrefix(question);
