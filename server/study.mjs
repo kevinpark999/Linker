@@ -249,8 +249,12 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
       turn = {reply: previousCheck.hint, title: '', complete: false, check: previousCheck};
     } else {
       if (choice) input.instructions += '\n학생은 직전 이해 확인에서 정답을 선택했다. 앱이 정답 근거를 먼저 보여 준다. reply는 그 다음 대목 원문과 해설부터 시작한다. 소설과 수필은 직전 원문에서 바로 이어지는 짧은 대목들에 다음 번호를 붙인다. 같은 사건이나 일화가 계속되면 그 안에서 이어 읽는다. 마지막 대목이었다면 선택한 학습 방식에 따라 문항 해설을 시작하거나 지문 읽기를 마친다. 완료한 부분을 반복하거나 진행 여부를 다시 묻지 않는다.';
-      const response = await askGPT({...input, text: {format: literatureResponseFormat}}, fetcher);
-      turn = parseLiteratureResponse(response);
+      const request = {...input, text: {format: literatureResponseFormat}};
+      turn = parseLiteratureResponse(await askGPT(request, fetcher));
+      if (!turn) {
+        turn = parseLiteratureResponse(await askGPT({...request, instructions: request.instructions +
+          '\n응답 형식을 한 번 더 확인한다. 이해 확인은 3개의 서로 다른 짧은 선지, 정답 번호, 피드백과 힌트를 check 안에 적고 reply에는 반복하지 않는다. 문항 해설이나 자료 요청만 있으면 check는 null이다.'}, fetcher));
+      }
       if (!turn) return {status: 422, body: {error: '문학 해설을 표시하지 못했어요. 다시 보내 주세요.'}};
       if (choice) {
         const next = turn.reply.trim().replace(/^(?:\*\*)?(?:맞아요|정답이에요|정답입니다|잘 골랐어요)[.!](?:\*\*)?[^\n]*(?:\n[ \t]*)*/u, '');
