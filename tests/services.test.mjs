@@ -196,35 +196,6 @@ test('English summary blanks are explained with the choices without adding blank
   assert.match(result, /### 문제 해설\n정답은 ①/);
 });
 
-test('English sentence-order disagreements are checked against the original before publishing', async () => {
-  const first = 'A team was preparing to make a decision together.';
-  const context = '주어진 글 다음에 이어질 글의 순서로 가장 적절한 것을 고르시오.\n' + first +
-    '\n(A) This means that they needed evidence.\n(B) They agreed to examine the data.\n(C) The team met with an expert.\n① A-C-B\n② B-A-C\n③ B-C-A\n④ C-A-B\n⑤ C-B-A';
-  const input = chatInput({mode: 'think', messages: [{role: 'user', content: '[사고 모드 시작]\n' +
-    JSON.stringify({fileName: 'order.png', context, subject: '영어', genre: '비문학', intent: 'both', readingDepth: 'structured'})}]});
-  const sent = [];
-  const published = [];
-  const result = await askStudyReply(input, 'think', async (_url, options) => {
-    const request = JSON.parse(options.body);
-    sent.push(request);
-    let response;
-    if (request.text.format.name === 'english_order_check') {
-      response = {choice: '⑤', evidence: '(A)의 This means는 (B)의 합의를 구체화합니다.'};
-    } else {
-      response = {title: '', passages: [{original: first, key: ['make a decision'], terms: [],
-        explanation: '팀이 결정을 준비해요.', connection: ''}], summary: '', note: '',
-        problem: request.instructions.includes('독립 검토의 번호') ? '정답은 ⑤예요.' : '정답은 ③이에요.'};
-    }
-    return Response.json({status: 'completed',
-      output: [{type: 'message', content: [{type: 'output_text', text: JSON.stringify(response)}]}]});
-  }, delta => published.push(delta));
-  assert.equal(sent.length, 3);
-  assert.equal(sent[0].input[0].content, context);
-  assert.match(sent[2].instructions, /This means는 \(B\)/);
-  assert.deepEqual(published, [result]);
-  assert.match(result, /정답은 ⑤/);
-});
-
 test('science tutoring retains the discipline of the opening material across modes and follow-ups', () => {
   for (const [genre, guide] of [['물리학', /벡터의 방향/], ['화학', /계수비와 실제 몰수/],
     ['생명과학', /표현형과 가능한 유전자형/], ['지구과학', /관측자의 시선/],

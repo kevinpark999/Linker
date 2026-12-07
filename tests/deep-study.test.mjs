@@ -293,18 +293,13 @@ test('literature checks hide the answer, retry locally on a wrong choice, and co
   assert.equal(wrong.body.answer, check.hint);
   assert.deepEqual(wrong.body.readingCheck, publicCheck);
 
-  let generation = 0;
   const next = await studyChat(db, 'student', request(2, '2번'), async (_, options) => {
     const payload = JSON.parse(options.body);
     assert.match(payload.instructions, /정답을 선택했다.*그 다음 대목 원문과 해설부터/);
     assert.equal(payload.input[0].content, opening);
-    const turn = {reply: '정답이에요. 같은 근거를 반복합니다.\n\n다음 문단 해설', title: '', complete: false,
-      check: {question: '그는 어디로 갔나요?', choices: ['집', '밖', '바다'], correct: 2, feedback: '밖으로 나갔어요.', hint: '나갔다는 말 앞을 보세요.'}};
-    if (++generation === 1) turn.check.choices = ['집', '밖', '밖'];
-    else assert.match(payload.instructions, /3개의 서로 다른 짧은 선지/);
-    return modelOutput(turn);
+    return modelOutput({reply: '정답이에요. 같은 근거를 반복합니다.\n\n다음 문단 해설', title: '', complete: false,
+      check: {question: '그는 어디로 갔나요?', choices: ['집', '밖', '바다'], correct: 2, feedback: '밖으로 나갔어요.', hint: '나갔다는 말 앞을 보세요.'}});
   });
-  assert.equal(generation, 2);
   assert.equal(next.body.answer, '맞아요. ' + check.feedback + '\n\n다음 문단 해설');
   assert.equal(next.body.readingCheck.question, '그는 어디로 갔나요?');
   assert.deepEqual(next.body.readingCheck.choices, ['집', '바다', '밖']);

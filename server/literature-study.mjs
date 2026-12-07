@@ -10,8 +10,7 @@ export const literatureResponseFormat = {
     title: string,
     complete: {type: 'boolean'},
     check: {anyOf: [{type: 'null'}, object({
-      question: string, choices: {type: 'array', items: string, minItems: 3, maxItems: 3},
-      correct: {type: 'integer', enum: [1, 2, 3]},
+      question: string, choices: {type: 'array', items: string}, correct: {type: 'integer'},
       feedback: string, hint: string
     })]}
   })
