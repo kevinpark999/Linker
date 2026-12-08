@@ -1,6 +1,6 @@
 import { fromNodeHeaders, toNodeHandler } from 'better-auth/node';
 import { auth, database, availableProviders, authReady, emailAuthReady } from '../server/auth.mjs';
-import { validateProfile, searchSchools, chatInput, askStudyReply, askTutor } from '../server/services.mjs';
+import { validateProfile, searchSchools, chatInput, askStudyReply, askTutor, tutorFailure } from '../server/services.mjs';
 import { readTutorAnswer } from '../server/deep-study.mjs';
 import { recordStudyTime, studyChat, studyOverview, studyThread, updateStudy } from '../server/study.mjs';
 import { saveLearningProfile, suggestNicknames } from '../server/study-profile.mjs';
@@ -192,13 +192,20 @@ export default async function handler(req, res) {
     }
     return json(res, 200, { answer: await askStudyReply(input, body.mode) });
   } catch (error) {
+    if (route === '/api/chat' && !res.headersSent) {
+      const failure = tutorFailure(error);
+      if (failure) return json(res, failure.status, {error: failure.error});
+    }
     if (route === '/api/material' && error?.code === 'UNCLEAR_SOURCE') {
       return json(res, 422, {error: error.message, code: error.code});
     }
     // Log only a machine-readable code, never connection strings or raw errors.
     const code = typeof error?.code === 'string' && /^[A-Z0-9_]{1,60}$/.test(error.code) ? error.code : '';
     console.error('Linker API failure', route.startsWith('/api/auth/') ? 'auth' : route, error?.name, code);
-    if (!res.headersSent) return json(res, 503, { error: '서비스 연결에 문제가 있습니다. 잠시 뒤 다시 시도해 주세요.' });
+    if (!res.headersSent) return json(res, 503, {
+      error: '서비스 연결에 문제가 있습니다. 잠시 뒤 다시 시도해 주세요.',
+      ...(route === '/api/chat' && !code.startsWith('OPENAI_') && {code: 'CHAT_INTERRUPTED'})
+    });
     if (!res.writableEnded && !res.destroyed) res.end(JSON.stringify({
       result: {status: 503, body: {error: '서비스 연결에 문제가 있습니다. 잠시 뒤 다시 시도해 주세요.'}}
     }) + '\n');

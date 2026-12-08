@@ -67,3 +67,26 @@ export function verifySubmittedValues(problem, question, {target, values}) {
   const outcome = matches.every(Boolean) ? 'correct' : matches.some(Boolean) ? 'partial' : 'incorrect';
   return {target, outcome, results};
 }
+
+// A candidate, its count and the selected root are different quantities. Only
+// certify a complete comparison when every claimed pair agrees with the source.
+export function verifiedRootSelection(problem, prior, answer) {
+  if (problem?.type !== 'cubic-conditions' || !/몇\s*개|개수/u.test(prior)) return false;
+  const compact = text => text.normalize('NFKC').replace(/\\alpha/gu, 'α').replaceAll('−', '-')
+    .replace(/\\(?:left|right|[()[\]])|[\s$]/gu, '');
+  const prompt = compact(prior);
+  if (!prompt.includes('g(f(' + problem.single + '))') || !prompt.includes('근')) return false;
+  const parts = compact(answer).split(/[,，]|(?:이?라서|이?므로|이?니까|따라서|그래서)/u).filter(Boolean);
+  const candidates = problem.candidates.filter(c => c.integralZero);
+  if (parts.length !== candidates.length + 1) return false;
+  const conclusion = parts.pop().match(/^([a-zα-ω])=(-?\d+(?:\/\d+)?)(?:이에요|예요|입니다|이다|요)?[.!]?$/u);
+  if (!conclusion || conclusion[2] !== problem.solution.root) return false;
+  const remaining = new Map(candidates.map(c => [c.root, c.singleCount]));
+  for (const part of parts) {
+    const pair = part.match(/^([a-zα-ω])=(-?\d+(?:\/\d+)?)(?:이면|면|일때|인경우)(\d+)개$/u);
+    if (!pair || pair[1] !== conclusion[1] || !prompt.includes(pair[1] + '=' + pair[2]) ||
+        remaining.get(pair[2]) !== Number(pair[3])) return false;
+    remaining.delete(pair[2]);
+  }
+  return remaining.size === 0;
+}

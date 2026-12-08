@@ -1,6 +1,6 @@
 import {
   checkedTutorRequest, checkedTutorTurn, confirmedSolutionTurn, continueTutor, directTutorMeaning, generalSolutionRequest,
-  solutionApprovalRequest, solutionComparisonRequest, tutorInstructions, tutorMathRewriteRequest,
+  needsTutorRevision, rootSelectionTurn, solutionApprovalRequest, solutionComparisonRequest, TutorDraftError, tutorInstructions, tutorMathRewriteRequest,
   tutorMeaningRequest, tutorProgressRequest, tutorReplyReviewRequest, tutorRequest, tutorResponse, unresolvedSolutionTurn
 } from './deep-study.mjs';
 import { TutorMathFormatError } from './tutor-math-format.mjs';
@@ -165,7 +165,9 @@ function completedGPTResponse(data) {
   }
   const answer = data.output?.flatMap(item => item.type === 'message' ? item.content ?? [] : [])
     .filter(item => item.type === 'output_text').map(item => item.text).join('\n').trim();
-  if (!answer || data.status !== 'completed' || answer.length > 12000) throw new Error('OpenAI response incomplete');
+  if (!answer || data.status !== 'completed' || answer.length > 12000) {
+    throw Object.assign(new Error('OpenAI response incomplete'), {code: 'INCOMPLETE_RESPONSE'});
+  }
   return { answer, output: data.output };
 }
 
@@ -252,25 +254,54 @@ export async function askStudyReply(input, mode, fetcher = fetch, onDelta) {
   }
 }
 
+function temporaryFailure(error) {
+  return error.name === 'TimeoutError' || /^OPENAI_(?:408|5\d\d|429$)/u.test(error.code ?? '') ||
+    (error instanceof TypeError && (error.message === 'fetch failed' || error.message === 'terminated'));
+}
+
+export function tutorFailure(error) {
+  if (error instanceof TutorDraftError || error instanceof TutorMathFormatError ||
+      ['OUTPUT_LIMIT', 'INCOMPLETE_RESPONSE'].includes(error.code)) {
+    return {status: 502, error: '풀이를 표시할 수 있는 형식으로 받지 못했어요. 같은 답을 다시 보내 주세요.'};
+  }
+  if (temporaryFailure(error)) {
+    return {status: 503, error: '풀이 응답이 지연되거나 중단됐어요. 같은 답을 다시 보내 주세요.'};
+  }
+  return null;
+}
+
 export async function askTutor(input, previous, fetcher) {
   let deadline = Date.now() + 55000;
   const remaining = (limit, reserve = 0) => Math.max(1, Math.min(limit, deadline - Date.now() - reserve));
   const context = studyProblemContext(input.input, previous);
   const firstTurn = input.input.length === 1;
+  const selection = rootSelectionTurn(previous, context, input.input.at(-2)?.content);
+  if (selection) return selection;
   // The original photo stays in saved history. Once corrected it must not
   // re-enter the model's context when the correction turn ages out of history.
   if (previous?.revised) input = {...input, input: [
     {role: 'user', content: '현재 문제 원문\n' + context.source}, ...input.input.slice(2).slice(-2 * previous.revised - 1)
   ]};
   const request = tutorRequest(input, previous, firstTurn);
-  async function structuredReply(payload, timeout) {
-    const {answer} = await askGPTResponse(payload, fetcher, timeout);
-    try { return JSON.parse(answer); }
-    catch (error) {
-      if (!(error instanceof SyntaxError)) throw error;
-      const instructions = payload.instructions + '\n반드시 지정한 JSON 스키마의 객체 하나만 반환한다. [검산 요청] 같은 표제나 설명을 JSON 앞뒤에 붙이지 않는다.';
-      const retry = await askGPTResponse({...payload, instructions}, fetcher, remaining(Math.min(timeout, 15000)));
-      return JSON.parse(retry.answer);
+  async function structuredReply(payload, timeout, reserve = 0) {
+    // Retry only the failing model request, before any public output or database write.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const {answer} = await askGPTResponse(payload, fetcher, timeout);
+        const result = JSON.parse(answer);
+        if (!result || typeof result !== 'object' || Array.isArray(result)) throw new TutorDraftError('Invalid tutor object');
+        return result;
+      } catch (error) {
+        const malformed = error instanceof SyntaxError || error instanceof TutorDraftError;
+        timeout = remaining(Math.min(timeout, 15000), reserve);
+        if (attempt || timeout < 1500 || (!malformed && !temporaryFailure(error) &&
+            !['OUTPUT_LIMIT', 'INCOMPLETE_RESPONSE'].includes(error.code))) {
+          if (malformed) throw new TutorDraftError('Invalid tutor object');
+          throw error;
+        }
+        payload = {...payload, instructions: payload.instructions +
+          '\n지정한 JSON 객체 하나만 간결하게 반환한다. JSON 앞뒤에 설명을 붙이지 않는다.'};
+      }
     }
   }
   async function prepareReply(proposal, build, verification) {
@@ -278,8 +309,8 @@ export async function askTutor(input, previous, fetcher) {
     catch (error) {
       if (!(error instanceof TutorMathFormatError)) throw error;
       const rewrite = tutorMathRewriteRequest(request.input, proposal.reply, error.message, verification);
-      const {answer} = await askGPTResponse(rewrite, fetcher, remaining(15000, 4000));
-      const {reply} = JSON.parse(answer);
+      const {reply} = await structuredReply(rewrite, remaining(15000, 4000), 4000);
+      if (typeof reply !== 'string') throw new TutorDraftError('Missing math rewrite');
       // Only the public wording may change. Run the original turn builder and review again.
       return build({...proposal, reply});
     }
@@ -299,7 +330,7 @@ export async function askTutor(input, previous, fetcher) {
       request.input = [...request.input.slice(0, position),
         {role: 'assistant', content: '[현재 학생 발화의 맥락 해석]\n' + meaning.text}, ...request.input.slice(position)];
     }
-    draft = await structuredReply(request, remaining(45000, 11000));
+    draft = await structuredReply(request, remaining(30000, 11000), 11000);
     if (meaning?.clarified && draft.status === 'guide' && typeof draft.reply === 'string') {
       draft.reply = draft.reply.replace(/^((?:\*\*[^\n]+\*\*\s*)?)(?:맞아요|맞습니다|정확해요|그렇죠)[.!]\s*/u, '$1');
     }
@@ -311,8 +342,18 @@ export async function askTutor(input, previous, fetcher) {
     solutionApproved = approval.allowed === true;
     answerOnly = approval.answerOnly === true;
   }
-  let turn = await prepareReply(draft, proposal =>
-    tutorResponse(JSON.stringify(proposal), previous, context, solutionApproved)) ?? continueTutor(previous, context);
+  const buildDraft = proposal => tutorResponse(JSON.stringify(proposal), previous, context, solutionApproved);
+  let turn;
+  try {
+    turn = await prepareReply(draft, buildDraft);
+  } catch (error) {
+    if (!(error instanceof TutorDraftError) || draft.status === 'complete' || remaining(15000, 9000) < 1500) throw error;
+    draft = await structuredReply({...request, instructions: request.instructions +
+      '\n단계와 계획을 다시 확인한다. step은 계획의 범위 안에서만 정하고, 학생에게 보일 질문을 짧게 쓴다.'},
+    remaining(15000, 9000), 9000);
+    turn = await prepareReply(draft, buildDraft);
+  }
+  turn ??= continueTutor(previous, context);
   if (turn.solution) {
     // Neither solver sees the conversation, the other result, or a previous attempt.
     deadline += 50000;
@@ -335,8 +376,8 @@ export async function askTutor(input, previous, fetcher) {
   if (check) {
     const followupRequest = checkedTutorRequest(input, check);
     if (configuredGPTModel() === 'gpt-6-luna') followupRequest.reasoning = {effort: 'low'};
-    const followup = await askGPTResponse(followupRequest, fetcher, remaining(20000, 11000))
-      .then(({answer}) => JSON.parse(answer)).catch(() => null);
+    const followup = await structuredReply(followupRequest, remaining(20000, 11000), 11000)
+      .catch(error => { if (tutorFailure(error)) throw error; return null; });
     turn = await prepareReply(followup, proposal => checkedTutorTurn(check, proposal), check.verification);
   }
   // A repaired hint must pass the same verification and disclosure checks as the first draft.
@@ -344,17 +385,16 @@ export async function askTutor(input, previous, fetcher) {
     const {review, ...checkedTurn} = turn;
     const reviewRequest = tutorReplyReviewRequest(input, context, review);
     if (configuredGPTModel() === 'gpt-6-luna') reviewRequest.reasoning = {effort: 'low'};
-    const decision = await askGPTResponse(reviewRequest, fetcher, remaining(12000))
-      .then(({answer}) => JSON.parse(answer)).catch(() => null);
+    const decision = await structuredReply(reviewRequest, remaining(12000))
+      .catch(error => { if (tutorFailure(error)) throw error; return null; });
     const misread = decision?.relation === 'wrong_target';
     if (misread && (check || !review.guidance || !context.interpretation || attempt)) return review.unclearTarget();
     if (review.verification && !['aligned', 'correction'].includes(decision?.relation)) return review.unavailable();
     if (decision?.allowed !== true) return review.fallback();
-    if (!misread && (!review.guidance || decision.progress === 'finished' ||
-        (decision.progress !== 'revise' && /[?？]$/u.test(review.reply)))) return checkedTurn;
+    if (!misread && !needsTutorRevision(review, decision)) return checkedTurn;
     const rewriteBudget = remaining(15000, 6000);
     if (attempt || rewriteBudget < 1000) return review.fallback();
-    const revision = await structuredReply(tutorProgressRequest(reviewRequest), rewriteBudget).catch(() => null);
+    const revision = await structuredReply(tutorProgressRequest(reviewRequest), rewriteBudget, 6000).catch(() => null);
     if (!revision || typeof revision.reply !== 'string' || !revision.reply.trim() || revision.reply.length > 2400 ||
         !Number.isInteger(revision.step) || revision.step < 1 || revision.step > review.guidance.plan.steps.length ||
         ![1, 2, 3].includes(revision.hintLevel)) return review.fallback();

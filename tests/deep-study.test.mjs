@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { confirmedSolutionTurn, readTutorAnswer, tutorResponse } from '../server/deep-study.mjs';
 import { checkedStudyProblem } from '../server/study-math.mjs';
-import { verifySubmittedValues } from '../server/study-guidance.mjs';
+import { verifiedRootSelection, verifySubmittedValues } from '../server/study-guidance.mjs';
 import { studyChat, studyThread } from '../server/study.mjs';
-import { askStudyReply, askTutor, chatInput } from '../server/services.mjs';
+import { askStudyReply, askTutor, chatInput, tutorFailure } from '../server/services.mjs';
 import { readLiteratureTurn, storeLiteratureTurn } from '../server/literature-study.mjs';
 import { TutorMathFormatError, normalizeTutorMath } from '../server/tutor-math-format.mjs';
 import browserMath from '../output/math-text.js';
@@ -394,6 +394,107 @@ const cubicProblem = String.raw`22. 최고차항의 계수가 \(\frac{1}{2}\)인
 (나) \(g(f(1))=g(f(4))=2,\quad g(f(0))=1\)
 \(f(5)\)의 값을 구하시오. [4점]`;
 
+
+test('candidate counts and the selected root are verified separately before moving to the final integral', async () => {
+  const prompt = String.raw`④ 상수항 결정 후 조건으로 후보 가리기
+\(\alpha=1\)일 때와 \(\alpha=2\)일 때 중 어느 쪽이 \(g(f(0))=1\)을 만족하나요? 각 구간에 근이 몇 개 들어갈까요?`;
+  const answer = 'α=1이면 1개, α=2이면 0개라서 α=1이에요.';
+  const problem = checkedStudyProblem(cubicProblem);
+  assert.ok(verifiedRootSelection(problem, prompt, answer));
+  for (const wrong of [answer.replace('0개', '1개'), answer.replace('α=2', 'α=1'),
+    answer.replace('1이에요', '2이에요'), answer.replace('α=1이면', 'β=1이면'), answer + ' 정답은요?']) {
+    assert.equal(verifiedRootSelection(problem, prompt, wrong), false);
+  }
+  assert.equal(verifiedRootSelection(problem, '방정식의 근은 몇 개인가요?', answer), false);
+  const send = conversation(cubicProblem);
+  const stages = ['근의 뜻', '간격 정하기', '후보 찾기', '후보 가리기'].map(title => ({...plan.steps[0], title}));
+  const initial = await send('후보를 어떻게 가리죠?', {plan: {...plan, problem: cubicProblem, steps: stages}, step: 4, reply: prompt});
+  const next = await send(answer, {}, () => assert.fail('No model verdict needed'));
+  assert.equal(initial.state.plan.steps.length, 4);
+  assert.equal(next.state.plan.steps.length, 5);
+  assert.equal(next.state.step, 5);
+  assert.match(next.answer, /⑤ 최종 함숫값 계산하기/);
+  assert.match(next.answer, /\\int_\{1\}\^\{5\}/);
+  assert.doesNotMatch(next.answer, /한 줄|보여 줄래요|④|=9/);
+});
+
+test('a verified answer advances even if the model asks for the same work again', async () => {
+  const next = '이제 위끝을 원시함수에 대입하면 얼마일까요?';
+  const send = conversation('정적분 ∫₀² (3x²+2x+1) dx의 값을 구하시오.', ({verification}) => {
+    assert.equal(verification.outcome, 'correct');
+    return {step: 2, hintLevel: 1, reply: next};
+  });
+  await send('도와주세요', {step: 1, reply: '적분 구간의 위끝은 얼마일까요?'});
+  const result = await send('2', {calculation: {kind: 'check', target: 'upper-bound', values: ['2']}},
+    undefined, undefined, () => ({step: 1, hintLevel: 2, reply: '그 값을 구할 때 쓴 식을 한 줄만 보여 줄래요?'}));
+  assert.equal(result.answer, next);
+  assert.equal(result.state.step, 2);
+});
+
+test('stage titles follow saved step numbers and are omitted for same-step hints', async () => {
+  const send = conversation('정적분 ∫₀² (3x²+2x+1) dx의 값을 구하시오.');
+  await send('도와주세요', {step: 1, reply: '**① 적분 구간 찾기**\n\n위끝은 얼마일까요?'});
+  const next = await send('2', {calculation: {kind: 'check', target: 'upper-bound', values: ['2']}},
+    undefined, undefined, () => ({step: 2, hintLevel: 1, reply: '**① 원시함수 구하기**\n\n무엇을 미분하면 이 식이 될까요?'}));
+  assert.match(next.answer, /^\*\*② 원시함수 구하기/);
+  const hint = await send('힌트', {step: 2, reply: '② 원시함수 구하기. 차수를 하나 올리면 몇 차일까요?'});
+  assert.equal(hint.answer, '차수를 하나 올리면 몇 차일까요?');
+  const options = '① 양수\n② 음수\n어느 쪽일까요?';
+  assert.equal((await send('부호는요?', {step: 2, reply: options})).answer, options);
+});
+
+test('transient model failures and invalid stages retry privately and store only one reviewed turn', async () => {
+  for (const failure of ['network', 'upstream', 'timeout', 'invalidStep', 'review']) {
+    const turns = [];
+    const id = crypto.randomUUID();
+    const db = studyDatabase(id, turns);
+    let drafts = 0, reviews = 0;
+    const request = {id, mode: 'think', requestId: crypto.randomUUID(), question: 'x+2=5를 풀고 싶어요', turnCount: 0};
+    const result = await studyChat(db, 'student', request, async (_, {body}) => {
+      const name = JSON.parse(body).text.format.name;
+      assert.equal(turns.length, 0);
+      if (name === 'study_reply_review') {
+        if (++reviews === 1 && failure === 'review') return new Response('', {status: 502});
+        return modelOutput({relation: 'aligned', allowed: true, progress: 'ok'});
+      }
+      assert.equal(name, 'deep_study_turn');
+      if (++drafts === 1) {
+        if (failure === 'network') throw new TypeError('fetch failed');
+        if (failure === 'upstream') return new Response('', {status: 503});
+        if (failure === 'timeout') throw new DOMException('timeout', 'TimeoutError');
+        if (failure === 'invalidStep') return modelOutput({...guide, step: 5});
+      }
+      return modelOutput(guide);
+    });
+    assert.equal(result.status, 200);
+    assert.equal(drafts, failure === 'review' ? 1 : 2);
+    assert.equal(reviews, failure === 'review' ? 2 : 1);
+    assert.equal(turns.length, 1);
+    await studyChat(db, 'student', request, () => assert.fail('Duplicate request must reuse the saved turn'));
+    assert.equal(turns.length, 1);
+  }
+});
+
+test('persistent tutor failures have a bounded retry and do not save a fabricated question', async () => {
+  for (const [status, expectedCalls] of [[503, 2], [401, 1], [400, 1], [200, 2]]) {
+    const turns = [];
+    const id = crypto.randomUUID();
+    let calls = 0;
+    const run = studyChat(studyDatabase(id, turns), 'student',
+      {id, mode: 'think', requestId: crypto.randomUUID(), question: '처음부터 모르겠어요', turnCount: 0}, async () => {
+        calls++;
+        return status === 200 ? modelOutput({...guide, step: 10}) : new Response('', {status});
+      });
+    await assert.rejects(run, error => {
+      const failure = tutorFailure(error);
+      if (status === 200) assert.equal(failure.status, 502);
+      if (status === 503) assert.match(failure.error, /응답이 지연/);
+      return true;
+    });
+    assert.equal(calls, expectedCalls);
+    assert.equal(turns.length, 0);
+  }
+});
 
 test('photo area problems verify intersections and integrate the positive difference in either order', () => {
   for (const source of ['1. 곡선 y = x²과 직선 y = 2x + 3으로 둘러싸인 부분의 넓이를 구하시오.',

@@ -45,7 +45,7 @@ test('multipart PDF uploads overlap and finish in file order', async () => {
 
 function setupAttachmentChat(post = () => assert.fail('Nothing should be submitted before a file is chosen'),
   schedule = (callback, delay) => delay === 1000 ? queueMicrotask(callback) : setTimeout(callback, delay),
-  checkOpening = () => ({missing: ''})) {
+  checkOpening = () => ({missing: ''}), mode = 'solve') {
   class Element {
     constructor() { this.children = []; this.dataset = {}; this.value = ''; this.handlers = {}; this.classList = {add() {}, toggle() {}}; }
     append(...nodes) { this.children.push(...nodes); }
@@ -72,10 +72,27 @@ function setupAttachmentChat(post = () => assert.fail('Nothing should be submitt
   vm.runInNewContext(source, {window, document, AbortController, crypto, setTimeout: schedule, clearTimeout,
     requestAnimationFrame: callback => callback()});
   const route = (path, body, options) => body.action === 'check-opening' ? checkOpening(body) : post(path, body, options);
-  const chat = window.setupChat(view, 'solve', route, () => {}, () => {});
+  const chat = window.setupChat(view, mode, route, () => {}, () => {});
   chat.enable(true);
   return {chat, material, nodes, pickerOpened: () => pickerOpened};
 }
+
+test('an interrupted math turn is resent once using the same request ID', async () => {
+  const sent = [];
+  const {material, nodes} = setupAttachmentChat(async (path, request) => {
+    assert.equal(path, '/api/chat');
+    sent.push({...request});
+    if (sent.length === 1) throw Object.assign(new Error('interrupted'), {status: 503, code: 'CHAT_INTERRUPTED'});
+    return {position: 1, answer: '양변에서 어떤 수를 뺄까요?'};
+  }, undefined, undefined, 'think');
+  material.stage({file: {name: '수학 문제.jpg'}, image: 'image-data', read: async () => ({text: 'x+1=4'})});
+  await new Promise(setImmediate);
+  nodes.find(node => node.textContent === '처음부터 모르겠어요').handlers.click();
+  await new Promise(setImmediate);
+  assert.equal(sent.length, 2);
+  assert.ok(sent[0].requestId);
+  assert.deepEqual(sent[0], sent[1]);
+});
 
 test('a missing opening attachment offers both choices before any explanation is sent', async () => {
   for (const addMore of [false, true]) {

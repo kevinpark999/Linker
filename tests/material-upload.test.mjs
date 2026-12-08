@@ -34,6 +34,7 @@ test('a 10MB PDF with multiple passages is inspected once and reused for selecte
     if (pathname === '/v1/responses') {
       const input = JSON.parse(body);
       assert.deepEqual(input.input[0].content.at(-1), {type: 'input_file', file_id: 'file-test'});
+      assert.doesNotMatch(input.instructions, /독립적으로 전사|두 인식문/);
       const classification = input.instructions.includes('subject, genre, sections, evidence');
       const answer = classification || input.instructions.includes('text는 빈 문자열') ? JSON.stringify({
         text: '',
@@ -41,7 +42,8 @@ test('a 10MB PDF with multiple passages is inspected once and reused for selecte
           {label: '첫 지문', subject: '국어', genre: '비문학'},
           {label: '둘째 지문', subject: '국어', genre: '문학'}
         ]
-      }) : input.instructions.includes('발문, 선택지, 보기') ? '문항과 지문 근거' : '지문';
+      }) : JSON.stringify({subject: '국어', genre: '비문학',
+        text: input.instructions.includes('발문, 선택지, 보기') ? '문항과 지문 근거' : '지문'});
       return Response.json({status: 'completed', output: [{
         type: 'message', content: [{type: 'output_text', text: answer}]
       }]});

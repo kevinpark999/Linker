@@ -341,7 +341,8 @@
     }
     async function batchPage(member, options, focus) {
       let text = member.batchText ?? member.classification?.text;
-      if (focus && (text?.includes('[나머지 생략]') || focus.subject && text?.includes('[그림]'))) {
+      if (focus && (text?.includes('[나머지 생략]') ||
+          ['과학', '사회'].includes(focus.subject) && text?.includes('[그림]'))) {
         text = (await member.read(options, member.section, focus)).text;
       } else if (!text) {
         if (!member.pageRead || member.pageRead.signal.aborted) {
@@ -600,7 +601,7 @@
       if (problem !== item || !(inquiry || readingSubject(subject)) || !intent || !needsFocus) return result;
       try {
         const focused = await item.read({signal: reading.signal}, item.section, {
-          intent, response: request.response, ...(inquiry && {subject}),
+          intent, response: request.response, subject,
           ...(subject === '과학' && item.classification.genre && {genre: item.classification.genre})
         });
         if (!focused?.text) return result;
@@ -615,7 +616,9 @@
       update('이미 올린 자료에서 빠진 부분을 다시 확인하고 있어요.');
       const focus = {intent: request.intent, response: request.response, verifyMissing: missing, recognized};
       const results = await Promise.allSettled([...(item.members ?? [item]), ...(request.sources ?? [])]
-        .map(async source => source.read({signal}, source.section, focus)));
+        .map(source => source.read({signal}, source.section, {
+          ...focus, subject: source.classification?.subject ?? item.classification.subject
+        })));
       const verified = results.map(result => result.status === 'fulfilled' ? result.value : null);
       const absent = verified.every(value => value?.verification === 'absent');
       const found = verified.filter(value => value?.verification === 'present' && value.text)
@@ -960,7 +963,16 @@
       cancelDraft = stop;
       document.addEventListener('visibilitychange', flushWhenHidden);
       try {
-        const turn = await post('/api/chat', attempt, {onDelta: showDelta});
+        let turn;
+        try {
+          turn = await post('/api/chat', attempt, {onDelta: showDelta});
+        } catch (failure) {
+          // A save may have succeeded even if its response failed. Reuse the
+          // request ID so the server can return the saved turn without a second write.
+          if (failure.code !== 'CHAT_INTERRUPTED' || pending !== attempt || draft || buffer.length) throw failure;
+          update('같은 질문으로 다시 연결하고 있어요.');
+          turn = await post('/api/chat', attempt, {onDelta: showDelta});
+        }
         onSaved(attempt.id, pending === attempt);
         if (pending !== attempt) return;
         turns = turn.position;
