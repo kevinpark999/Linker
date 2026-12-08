@@ -78,7 +78,8 @@
     const initialPlaceholder = input.placeholder;
     const attachmentURLs = new Set();
     const uploads = new Set();
-    let id, problem, reading, pending, retry, materialRequest, batch, cancelDraft, checkButtons = [];
+    let id, problem, reading, pending, retry, materialRequest, batch, checkButtons = [];
+    let currentSubject = '', currentGenre = '', finished = false, completionActions = null;
     let turns = 0, revision = 0, enabled = false, preparing = false, writing = false;
 
     transcript.hidden = choices.hidden = readingChoices.hidden = batchChoices.hidden = true;
@@ -144,9 +145,17 @@
       for (const control of checkButtons) control.disabled = true;
       checkButtons = [];
     }
+    function removeCompletionActions() {
+      if (!completionActions) return;
+      if (typeof completionActions.remove === 'function') completionActions.remove();
+      else if (Array.isArray(transcript.children)) {
+        transcript.children = transcript.children.filter(child => child !== completionActions);
+      }
+      completionActions = null;
+    }
     function update(message) {
       const followup = turns > 0 || writing;
-      input.hidden = send.hidden = !followup;
+      input.hidden = send.hidden = !followup || finished;
       composer.classList.toggle('attachment-entry', !followup);
       send.disabled = !enabled || Boolean(pending) || preparing;
       updateCheck();
@@ -156,11 +165,18 @@
     }
     function scrollToLatest() { reader.scrollTop = reader.scrollHeight; }
     function answerInline(node, text) {
-      text.split(/\*\*([^*\n]+)\*\*/gu).forEach((part, index) => {
-        const target = index % 2 ? element('strong') : node;
-        window.linkerMathText(target, part, {links: true});
-        if (target !== node) node.append(target);
-      });
+      const markup = /\*\*([^*\n]+)\*\*|\[(핵심(?:어구)?|어구)\]([^\n]+?)\[\/\2\]/gu;
+      let start = 0;
+      for (const match of text.matchAll(markup)) {
+        window.linkerMathText(node, text.slice(start, match.index), {links: true});
+        const target = match[1] !== undefined ? element('strong') :
+          match[2] === '어구' ? element('u', 'answer-difficult-text') :
+            element('mark', match[2] === '핵심어구' ? 'answer-key-text answer-difficult-text' : 'answer-key-text');
+        window.linkerMathText(target, match[1] ?? match[3], {links: true});
+        node.append(target);
+        start = match.index + match[0].length;
+      }
+      window.linkerMathText(node, text.slice(start), {links: true});
     }
     function tableCells(line) {
       const row = line.trim();
@@ -261,11 +277,12 @@
     }
     function assistantTurn(turn, active = true, draft) {
       clearCheck();
+      removeCompletionActions();
       if (draft) {
         draft.removeAttribute('aria-hidden');
         renderAnswer(draft, turn.answer);
       } else message('assistant', turn.answer);
-      if (!turn.readingCheck) return;
+      if (turn.readingCheck) {
       const {question, choices: options} = turn.readingCheck;
       const group = element('div', 'reading-choices literature-check');
       group.setAttribute('role', 'group');
@@ -285,6 +302,58 @@
       });
       transcript.append(group);
       updateCheck();
+      return;
+      }
+      if (active && readingSubject(currentSubject) && (currentGenre !== '문학' || turn.literatureComplete === true)) {
+        completionActions = element('div', 'reading-choices lesson-actions');
+        completionActions.setAttribute('role', 'group');
+        completionActions.setAttribute('aria-label', '해설 후 선택');
+        const finish = button('학습 완료하기');
+        const ask = button('추가 질문하기');
+        const personalize = button('학습 형식 조정하기');
+        completionActions.append(finish, ask, personalize);
+        finish.addEventListener('click', () => {
+          finished = true;
+          completionActions.replaceChildren(element('p', 'reading-question', '학습을 마무리했어요. 새 학습은 새 질문에서 시작할 수 있어요.'));
+          update('학습을 마무리했어요.');
+          scrollToLatest();
+        });
+        ask.addEventListener('click', () => {
+          finished = false;
+          removeCompletionActions();
+          input.hidden = send.hidden = false;
+          input.placeholder = '추가로 궁금한 점을 적어 주세요.';
+          input.focus();
+          scrollToLatest();
+        });
+        personalize.addEventListener('click', () => showLearningStyleFeedback(completionActions));
+        transcript.append(completionActions);
+      }
+    }
+    function showLearningStyleFeedback(container) {
+      container.replaceChildren(element('p', 'reading-question', '다음 국어·영어 학습에서 어떤 방식으로 설명하면 좋을지 알려 주세요.'));
+      const field = element('textarea', 'lesson-feedback-input');
+      field.maxLength = 500;
+      field.rows = 3;
+      field.placeholder = '예: 먼저 핵심을 짧게 정리하고, 어려운 표현은 예문과 함께 설명해 주세요.';
+      const save = button('저장하고 다음 학습에 반영');
+      const status = element('p', 'lesson-feedback-status');
+      status.setAttribute('role', 'status');
+      container.append(field, save, status);
+      field.focus();
+      save.addEventListener('click', async () => {
+        const feedback = field.value.trim();
+        if (!feedback) { status.textContent = '원하는 학습 방식을 입력해 주세요.'; field.focus(); return; }
+        save.disabled = true;
+        status.textContent = '저장하고 있어요.';
+        try {
+          await post('/api/profile', {action: 'save-learning-style-feedback', feedback});
+          container.replaceChildren(element('p', 'reading-question', '피드백을 저장했어요. 다음 국어·영어 학습부터 반영할게요.'));
+        } catch (error) {
+          status.textContent = error.message || '저장하지 못했어요. 다시 시도해 주세요.';
+          save.disabled = false;
+        }
+      });
     }
     function clearProblem() {
       reading?.abort();
@@ -301,6 +370,13 @@
     }
     function batchItemLabel(item) {
       return item.section ? item.file.name + ' · ' + item.section.label : item.file.name;
+    }
+    function openingQuestion(item, context, {response, intent, allowPartial, checkedOriginal}) {
+      const {subject, genre, readingDepth} = item.classification;
+      return (mode === 'think' ? thinkOpening : solveOpening) + JSON.stringify({
+        fileName: batchItemLabel(item).slice(0, 160), context, subject, genre, readingDepth, response, intent,
+        selection: item.selection, ...(allowPartial && {allowPartial}), ...(checkedOriginal && {checkedOriginal})
+      });
     }
     function showBatchChoices(scroll = true) {
       if (!batch) return;
@@ -555,7 +631,6 @@
     function open(thread) {
       revision++;
       pending = null;
-      cancelDraft?.();
       materialRequest?.abort();
       materialRequest = null;
       clearProblem();
@@ -566,6 +641,14 @@
       retry = null;
       id = thread?.id;
       turns = thread?.turns.length ?? 0;
+      finished = false;
+      removeCompletionActions();
+      currentSubject = currentGenre = '';
+      const firstQuestion = thread?.turns[0]?.question ?? '';
+      const materialPrefix = ['[사고 모드 시작]\n', '[첨부 문제]\n'].find(prefix => firstQuestion.startsWith(prefix));
+      if (materialPrefix) {
+        try { ({subject: currentSubject = '', genre: currentGenre = ''} = JSON.parse(firstQuestion.slice(materialPrefix.length))); } catch { /* Older records may not have material metadata. */ }
+      }
       writing = false;
       clearCheck();
       transcript.replaceChildren();
@@ -590,6 +673,23 @@
           .catch(error => ({error}));
       }
       return item.recognition;
+    }
+    function prepareFirstPassage(item, context, signal) {
+      if (mode !== 'think' || batch || item.request && !['passage', 'both'].includes(item.request.intent) ||
+          !context || item.classification?.subject !== '국어' ||
+          item.classification.genre !== '비문학') return;
+      const question = openingQuestion(item, context, {intent: 'passage', response: '지문 해설'});
+      if (question.length > 4000) return;
+      const abort = new AbortController();
+      const preparation = {context, abort, text: '', onDelta: null};
+      item.preparation = preparation;
+      preparation.result = post('/api/chat', {action: 'prepare-opening', question}, {
+        signal: AbortSignal.any([signal, abort.signal, AbortSignal.timeout(25000)]),
+        onDelta(delta) {
+          if (preparation.onDelta) preparation.onDelta(delta);
+          else preparation.text += delta;
+        }
+      }).then(result => result.prepared).catch(() => null);
     }
     async function finishOpening(item, request, result) {
       if (result.error?.code === 'UNCLEAR_SOURCE') return result;
@@ -628,9 +728,12 @@
       return {missing: absent ? verified.find(value => value.missing)?.missing || missing : '',
         checkedOriginal: !absent, found: [...new Set(found)].join('\n\n')};
     }
-    function showInitialQuestion({subject, genre}) {
+    function showInitialQuestion({subject, genre, readingDepth}) {
       choices.hidden = subject !== '수학';
       readingChoices.hidden = !choices.hidden;
+      const depthLabel = subject === '영어' && genre === '비문학' &&
+        (readingDepth === 'simple' ? '간단한 지문' : readingDepth === 'structured' ? '글의 구조를 파악해야 하는 지문' : '');
+      readingQuestion.textContent = (depthLabel ? depthLabel + '\n' : '') + '어떤 도움을 원하세요?';
       const presets = subject === '과학' && Object.hasOwn(scienceEvidenceLabels, genre)
         ? [[genre + ' 개념 설명', 'concept'], [scienceEvidenceLabels[genre], 'evidence'], [genre + ' 문제 해설', 'questions']]
         : startPresets[subject === '영어' ? '국어' : subject] ?? startPresets.기타;
@@ -643,7 +746,7 @@
     function splitOpening(item, sections) {
       const grouped = sections.map(section => ({
         file: item.file, image: item.image, source: item, section,
-        read: item.read, classification: {subject: section.subject, genre: section.genre}
+        read: item.read, classification: {subject: section.subject, genre: section.genre, readingDepth: section.readingDepth}
       }));
       const deferred = {
         source: item, request: item.request?.response ? item.request : undefined, selection: item.selection,
@@ -692,6 +795,7 @@
     async function showOpening(item) {
       retryAnswer.hidden = true;
       reading ??= new AbortController();
+      const {signal} = reading;
       if (item.members && !item.classification) {
         update('첨부한 자료를 한 문제로 함께 읽고 있어요.');
         const joined = await readOpening(item);
@@ -702,7 +806,7 @@
           update(joined.error?.message || '첨부한 자료를 함께 읽지 못했어요.');
           return;
         }
-        item.classification = {subject: joined.subject, genre: joined.genre};
+        item.classification = {subject: joined.subject, genre: joined.genre, readingDepth: joined.readingDepth};
         item.attachedWork = joined.hasWork;
       }
       if (!item.classification) update('과목을 확인하고 있어요.');
@@ -723,18 +827,25 @@
         if (result.subject && (result.subject !== '기타' || !item.classification)) {
           const prior = item.classification;
           item.classification = result.subject === prior?.subject
-            ? {...prior, subject: result.subject, genre: result.subject === '과학' ? result.genre : result.genre ?? prior.genre}
-            : {subject: result.subject, genre: result.genre};
+            ? {...prior, subject: result.subject, genre: result.subject === '과학' ? result.genre : result.genre ?? prior.genre,
+              readingDepth: result.readingDepth ?? prior.readingDepth}
+            : {subject: result.subject, genre: result.genre, readingDepth: result.readingDepth};
           if (!preparing && !writing && !item.request && !directInput.value.trim() &&
-              (prior?.subject !== result.subject || prior?.genre !== item.classification.genre) &&
+              (prior?.subject !== result.subject || prior?.genre !== item.classification.genre ||
+                prior?.readingDepth !== item.classification.readingDepth) &&
               (!choices.hidden || !readingChoices.hidden)) showInitialQuestion(item.classification);
         }
+        prepareFirstPassage(item, result.text, signal);
       });
       if (!await inspection || problem !== item) return;
       if (preparing || writing) return;
       if (englishLanguage(item.classification) && !item.request) {
-        await sendOpening('');
-        return;
+        await recognition;
+        if (problem !== item || !enabled || preparing || writing) return;
+        if (englishLanguage(item.classification)) {
+          await sendOpening('');
+          return;
+        }
       }
       if (item.selection && !item.request) {
         if (item.selection === '풀이 확인해주세요' && item.attachedWork && !item.draft) {
@@ -775,12 +886,17 @@
     async function sendOpening(response, intent) {
       if (!enabled || !problem || pending || preparing) return;
       const item = problem, current = revision;
+      currentSubject = item.classification?.subject ?? currentSubject;
+      currentGenre = item.classification?.genre ?? currentGenre;
       if (item.request?.response !== response || item.request?.intent !== intent) {
         item.request?.bubble?.remove();
         item.request = {response, intent, bubble: response ? message('user', response) : null};
       }
       const request = item.request;
-      const opening = mode === 'think' ? thinkOpening : solveOpening;
+      if (intent !== 'passage' && intent !== 'both') {
+        item.preparation?.abort.abort();
+        item.preparation = null;
+      }
       choices.hidden = readingChoices.hidden = missingChoices.hidden = true;
       retryAnswer.hidden = true;
       preparing = true;
@@ -799,13 +915,9 @@
         return;
       }
       request.text = text;
-      const {subject, genre} = item.classification;
+      const {subject} = item.classification;
       const context = [text, ...(request.supplements ?? [])].join('\n\n');
-      const encodeQuestion = source => opening + JSON.stringify({
-        fileName: batchItemLabel(item).slice(0, 160), context: source, subject, genre, response, intent,
-        selection: item.selection, ...(request.allowPartial && {allowPartial: true}),
-        ...(request.checkedOriginal && {checkedOriginal: true})
-      });
+      const encodeQuestion = source => openingQuestion(item, source, request);
       const question = encodeQuestion(context);
       if (question.length > 4000 && request.supplements?.length) {
         request.supplements = request.checkedSupplements ?? [];
@@ -828,7 +940,7 @@
           if (request.checkedContext !== context) {
             update('선택한 해설에 필요한 자료를 확인하고 있어요.');
             const checked = await post('/api/material', {action: 'check-opening', text: context,
-              focus: {intent, response}}, {signal: reading.signal});
+              focus: {intent, response, ...(subject === '영어' && {subject})}}, {signal: reading.signal});
             if (current !== revision || problem !== item) return;
             const verified = checked.missing ? await verifyMissingMaterial(item, request, context, checked.missing, reading.signal) : null;
             if (current !== revision || problem !== item) return;
@@ -839,6 +951,8 @@
             request.checkedSupplements = request.supplements;
           }
           if (request.missing) {
+            item.preparation?.abort.abort();
+            item.preparation = null;
             preparing = false;
             missingNote.textContent = request.missing;
             missingChoices.hidden = false;
@@ -867,13 +981,21 @@
           extra = extra.slice(0, Math.max(0, extra.length - excess));
         }
       }
-      await sendTurn(encodeQuestion(finalContext));
+      const preparation = item.preparation?.context === finalContext && !request.allowPartial && !request.checkedOriginal &&
+        subject === '국어' && item.classification.genre === '비문학' ? item.preparation : null;
+      if (!preparation) {
+        item.preparation?.abort.abort();
+        item.preparation = null;
+      }
+      await sendTurn(encodeQuestion(finalContext), '', preparation);
     }
-    async function sendTurn(question, response = '') {
+    async function sendTurn(question, response = '', preparation = null) {
       id ??= crypto.randomUUID();
       const wasChoice = !choices.hidden;
       const wasReadingChoice = !readingChoices.hidden;
       const attempt = retry?.question === question ? retry : {id, mode, turnCount: turns, question, requestId: crypto.randomUUID()};
+      finished = false;
+      removeCompletionActions();
       retry = pending = attempt;
       choices.hidden = readingChoices.hidden = true;
       input.value = '';
@@ -901,9 +1023,6 @@
         if (target > top) reader.scrollTop = target;
         followedTop = reader.scrollTop;
       };
-      const animate = () => !document.hidden && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-      const buffer = [];
-      let frame, lastFrame, credit = 0, finishRate, finish;
       const append = text => {
         if (!draft) {
           draft = message('assistant', '');
@@ -912,8 +1031,9 @@
           draft.append(draftText);
         }
         const combined = draftTail + text;
-        draftTail = combined.match(/\n-{0,3}$/u)?.[0] ?? '';
-        const visible = draftTail ? combined.slice(0, -draftTail.length) : combined;
+        draftTail = combined.match(/(?:\n-{0,3}|\[\/?(?:핵(?:심(?:어(?:구)?)?)?|어(?:구)?)?)$/u)?.[0] ?? '';
+        const visible = (draftTail ? combined.slice(0, -draftTail.length) : combined)
+          .replace(/\[\/?(?:핵심(?:어구)?|어구)\]/gu, '');
         const parts = visible.split(/\n---(?=\n|$)\n?/u);
         parts.forEach((part, index) => {
           if (index) {
@@ -924,54 +1044,43 @@
         });
         if (!document.hidden) followAnswer();
       };
-      const stop = () => {
-        if (frame !== undefined) cancelAnimationFrame(frame);
-        frame = undefined;
-        document.removeEventListener('visibilitychange', flushWhenHidden);
-        if (cancelDraft === stop) cancelDraft = null;
-        finish?.();
-      };
-      function flushWhenHidden() {
-        if (!document.hidden) return;
-        if (frame !== undefined) cancelAnimationFrame(frame);
-        frame = lastFrame = undefined;
-        if (buffer.length && pending === attempt) append(buffer.splice(0).join(''));
-        finish?.();
-      }
-      const tick = now => {
-        frame = undefined;
-        if (pending !== attempt) { stop(); return; }
-        const rate = finishRate ?? Math.max(42, Math.min(210, buffer.length * 2));
-        credit += rate * Math.min(40, lastFrame === undefined ? 16 : now - lastFrame) / 1000;
-        lastFrame = now;
-        const count = Math.min(buffer.length, Math.floor(credit));
-        credit -= count;
-        if (count) append(buffer.splice(0, count).join(''));
-        if (buffer.length) frame = requestAnimationFrame(tick);
-        else {
-          lastFrame = undefined;
-          credit = 0;
-          finish?.();
-        }
-      };
       const showDelta = delta => {
-        if (pending !== attempt || !delta) return;
-        if (!animate() && frame === undefined) { append(delta); return; }
-        buffer.push(...Array.from(delta));
-        frame ??= requestAnimationFrame(tick);
+        if (pending === attempt && delta) append(delta);
       };
-      cancelDraft = stop;
-      document.addEventListener('visibilitychange', flushWhenHidden);
       try {
         let turn;
-        try {
-          turn = await post('/api/chat', attempt, {onDelta: showDelta});
-        } catch (failure) {
-          // A save may have succeeded even if its response failed. Reuse the
-          // request ID so the server can return the saved turn without a second write.
-          if (failure.code !== 'CHAT_INTERRUPTED' || pending !== attempt || draft || buffer.length) throw failure;
-          update('같은 질문으로 다시 연결하고 있어요.');
-          turn = await post('/api/chat', attempt, {onDelta: showDelta});
+        if (preparation) {
+          if (preparation.text) append(preparation.text);
+          preparation.onDelta = showDelta;
+          const prepared = await preparation.result;
+          if (pending !== attempt) return;
+          if (prepared) {
+            try {
+              turn = await post('/api/chat', {...attempt, prepared});
+            } catch (failure) {
+              if (failure.code !== 'OPENING_EXPIRED') throw failure;
+            }
+          }
+          if (!turn) {
+            draft?.remove();
+            draft = draftText = undefined;
+            draftTail = '';
+            followedTop = undefined;
+            follow = true;
+            problem.preparation = null;
+          }
+        }
+        if (!turn) {
+          try {
+            turn = await post('/api/chat', attempt, {onDelta: showDelta});
+          } catch (failure) {
+            const canRetry = failure.code === 'CHAT_INTERRUPTED' ||
+              (currentSubject === '영어' && [502, 503, 504].includes(failure.status));
+            if (!canRetry || pending !== attempt || draft) throw failure;
+            // Reuse the request ID in case the first attempt was already saved.
+            update('같은 질문으로 다시 연결하고 있어요.');
+            turn = await post('/api/chat', attempt, {onDelta: showDelta});
+          }
         }
         onSaved(attempt.id, pending === attempt);
         if (pending !== attempt) return;
@@ -992,13 +1101,6 @@
           uploads.delete(extra);
         }
         problem = null;
-        if (!draft && !buffer.length && animate()) showDelta(turn.answer);
-        if (buffer.length) {
-          finishRate = Math.max(55, Math.min(380, buffer.length / 2.1));
-          if (animate()) await new Promise(resolve => { finish = resolve; });
-          else append(buffer.splice(0).join(''));
-        }
-        if (pending !== attempt) return;
         if (!draft && !document.hidden) append('');
         assistantTurn(turn, true, draft);
         if (draft && !document.hidden) followAnswer();
@@ -1012,7 +1114,6 @@
         retryAnswer.hidden = !problem;
         if (writing || !wasReadingChoice) input.value ||= problem?.request?.response || response;
       } finally {
-        stop();
         if (pending === attempt) { pending = null; update(error); }
       }
       if (completed && batch?.current === completed) {

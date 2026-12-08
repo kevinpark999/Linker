@@ -174,6 +174,74 @@ test('opening header classification inspects only the first two nonempty text li
   assert.deepEqual(result, {subject: '국어', genre: '문학'});
 });
 
+test('a self-contained English blank with five choices does not require a separate question stem', async () => {
+  const passage = '34. Scientific discussions progress by refining claims and improving precision. Historical interpretation can proceed quite differently, because new accounts may bring previously overlooked perspectives to light. These interpretations therefore broaden the range of viewpoints and prompt us to question ________ rather than simply to narrow down the options.';
+  const choices = '① evaluation criteria\n② apparently settled conclusions\n③ new possibilities\n④ coexistence of viewpoints\n⑤ available sources';
+  const focus = {intent: 'both', response: '지문 해설과 문제 해설', subject: '영어'};
+  assert.deepEqual(await checkOpeningMaterial(passage + '\n' + choices, focus,
+    () => assert.fail('The passage and five options are enough')), {missing: ''});
+  assert.deepEqual(await checkOpeningMaterial(passage + '\n' + choices.split('\n').slice(0, 4).join('\n'),
+    focus, mock('{"missing":"⑤번 선지가 필요해요."}')), {missing: '⑤번 선지가 필요해요.'});
+});
+
+test('a clear English main-idea photo uses one transcription and needs no extra completeness request', async () => {
+  const source = '22. 다음 글의 요지로 가장 적절한 것은?\n' +
+    'Some residents cannot avoid exposure to pollution even when they understand its risks. For example, they may have to use a common water source. Reducing exposure in these situations requires public measures that individuals cannot take on their own.\n' +
+    '① social measures\n② individual choices\n③ research funding\n④ stronger warnings\n⑤ better reporting';
+  let calls = 0;
+  const image = 'data:image/png;base64,example';
+  const result = await readMaterial(image, async (url, options) => {
+    assert.equal(++calls, 1);
+    return mock(JSON.stringify({text: source, subject: '영어', genre: '비문학', sections: []}))(url, options);
+  }, {inspect: true});
+  assert.equal(result.text, source);
+  const focus = {intent: 'both', response: '지문 해설과 문제 해설', subject: '영어'};
+  assert.deepEqual(await checkOpeningMaterial(source, focus,
+    () => assert.fail('No additional request is needed')), {missing: ''});
+  assert.deepEqual(await checkOpeningMaterial(source.replace('⑤ better reporting', '[첨부 잘림]'), focus,
+    mock('{"missing":"⑤번 선지를 올려 주세요."}')), {missing: '⑤번 선지를 올려 주세요.'});
+});
+
+test('visible English blank and story cues correct uncertain attachment routing', async () => {
+  const image = 'data:image/png;base64,example';
+  const recognize = (text, subject, genre) =>
+    readMaterial(image, mock(JSON.stringify({text, subject, genre, sections: []})), {inspect: true});
+  const blank = '33. Communities often develop rules that match local needs and conditions. Those rules work best when people understand how decisions are made and can share what they know about the resource. When residents are affected by the rules, they should have an opportunity to ________.\n① participate\n② leave\n③ earn profits\n④ move\n⑤ report';
+  const story = '(A) Anna was waiting by the door.\n(B) Cora arrived.\n(C) Jane asked a question.\n(D) Anna replied.\n1. 이어질 순서는?\n2. 밑줄 친 부분이 가리키는 대상이 다른 것은?';
+  const letter = '18. 다음 글의 목적으로 가장 적절한 것은?\nDear Ms. Green,\nWe would like to ask you to speak at our workshop.\nSincerely,\nThe organizing team';
+  assert.equal((await recognize(blank, '기타')).subject, '영어');
+  assert.equal((await recognize(story, '영어', '비문학')).genre, '문학');
+  assert.deepEqual(await recognize(letter, '영어', '문법·어휘'),
+    {text: letter, subject: '영어', genre: '비문학', readingDepth: 'simple'});
+});
+
+test('English reading depth is preserved for individual passages and grouped attachments', async () => {
+  const image = 'data:image/png;base64,example';
+  const notice = {subject: '영어', genre: '비문학', readingDepth: 'simple'};
+  const argument = {subject: '영어', genre: '비문학', readingDepth: 'structured'};
+  const grouped = await classifyMaterial(image, mock(JSON.stringify({sections: [
+    {...notice, label: '안내문'}, {...argument, label: '빈칸 추론'}
+  ]})));
+  assert.deepEqual(grouped.sections.map(section => section.readingDepth), ['simple', 'structured']);
+  const source = 'Children must be accompanied by a guardian.';
+  assert.deepEqual(await readMaterial(image, mock(JSON.stringify({...notice, text: source})), {classify: true}),
+    {...notice, text: source});
+  assert.deepEqual(await readMaterial(image, mock(JSON.stringify({...notice, genre: '문법·어휘', text: source})),
+    {classify: true}), {subject: '영어', genre: '문법·어휘', text: source});
+});
+
+test('the instruction range on an English insertion problem does not enlarge the requested material', async () => {
+  const source = '[38～39] 글의 흐름으로 보아, 주어진 문장이 들어가기에 가장 적절한 곳을 고르시오.\n39. The sentence above belongs here.';
+  const focus = {intent: 'both', response: '지문 해설과 문제 해설', subject: '영어'};
+  const result = await checkOpeningMaterial(source, focus, async (url, options) => {
+    const request = JSON.parse(options.body);
+    assert.doesNotMatch(JSON.parse(request.input[0].content).text, /38～39/);
+    assert.match(JSON.parse(request.input[0].content).text, /39\. The sentence/);
+    return mock('{"missing":""}')(url, options);
+  });
+  assert.deepEqual(result, {missing: ''});
+});
+
 test('fast attachment classification identifies different passages without returning a transcript', async () => {
   const result = await classifyMaterial('data:image/png;base64,example', async (url, options) => {
     const payload = JSON.parse(options.body);

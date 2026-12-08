@@ -5,9 +5,12 @@ import {
 } from './deep-study.mjs';
 import { TutorMathFormatError } from './tutor-math-format.mjs';
 import { studyProblemContext } from './study-math.mjs';
-import { uploadedStudyMaterial } from './study-subjects.mjs';
+import { completeEnglishBlank, completeEnglishReadingQuestion, englishSentenceQuestion, sourceHasReadingSections, studyOpeningPrefix, uploadedStudyMaterial } from './study-subjects.mjs';
 import { inquiryInstructions, verifiedInquiryAnswer } from './inquiry-study.mjs';
-import { nonfictionStudyInstructions } from './nonfiction-study.mjs';
+import { englishNonfictionFormat, englishReadingResponseFormat, englishReadingResponseInstructions,
+  englishSentenceReadingFormat, englishSentenceReadingInstructions, englishSentenceSolutionFormat,
+  englishSentenceSolutionInstructions, formatEnglishSentenceSolution, formatEnglishReadingResponse,
+  nonfictionStudyInstructions } from './nonfiction-study.mjs';
 import { literatureStudyInstructions } from './literature-study.mjs';
 import { quickKoreanGenres, quickKoreanInstructions, quickKoreanTasks } from './quick-korean-study.mjs';
 
@@ -121,6 +124,9 @@ export function chatInput(body) {
       ' 첫 사용자 메시지가 [사고 모드 시작]으로 시작하면 description은 문제 설명, context는 첨부 자료 인식 내용, response는 학생이 고른 선택지 또는 직접 입력한 학습 상태다. 이미 시작 방식을 선택했으므로 같은 선택지를 다시 묻지 말고 response에 맞춰 첫 학습 안내를 한다. 원문을 통째로 다시 쓰지 않는다. 핵심 조건이 판독되지 않았거나 문제를 특정할 수 없으면 그 부분만 확인한다.' :
       ' 첫 사용자 메시지가 [첨부 문제]로 시작하면 context의 조건으로 곧바로 정답과 풀이를 제시한다. response에 학생이 직접 쓴 요청이 있으면 그 요청에 먼저 답한다. 핵심 조건이 판독되지 않았으면 필요한 부분만 확인하고 빈 조건을 추측하지 않는다. 첨부 내용을 그대로 반복하지 않는다.'))) +
       (readingGuide ? '\n\n' + (english ? readingGuide.replace('수능 국어', '수능 영어') : readingGuide) : '') +
+      (english && reading && readingGenre === '비문학' ? '\n\n' + englishNonfictionFormat +
+        (material.readingDepth ? '\n선택한 자료의 독해 유형은 ' +
+          (material.readingDepth === 'simple' ? '간단한 지문' : '글의 구조를 파악해야 하는 지문') + '이다.' : '') : '') +
       (english ? ' 원문과 선지를 인용할 때 영어 표기와 어순을 유지하고 해설은 한국어로 쓴다. 독해에서 해석이 필요한 표현은 뜻을 짧게 짚고 읽는 흐름을 이어 간다.' : '') +
       (material?.allowPartial && input.length === 1
         ? ' 학생은 부족한 자료를 안내받고 현재 첨부로 가능한 부분을 진행하기로 선택했다. 확인할 수 있는 부분부터 실질적으로 설명한다. 자료 선택이나 제출을 다시 요구하지 않는다. 확인할 수 없는 대목은 그 범위만 짧게 알리고, 원문이나 정답을 추측하지 않는다.' : '') +
@@ -202,8 +208,73 @@ export async function askGPT(input, fetcher = fetch) {
   return (await askGPTResponse(input, fetcher)).answer;
 }
 
+async function askEnglishSentenceReply(input, material, question, fetcher) {
+  const {sentences, filled, context, type} = question;
+  const read = material.intent !== 'questions';
+  const solve = material.intent !== 'passage';
+  const reading = read && askGPTResponse({
+    ...input, input: [{role: 'user', content: JSON.stringify(sentences)}],
+    instructions: input.instructions + '\n\n' + englishSentenceReadingInstructions,
+    text: {format: englishSentenceReadingFormat(sentences.length)},
+    max_output_tokens: 3200,
+    ...(configuredGPTModel() === 'gpt-6-luna' && {reasoning: {effort: 'low'}})
+  }, fetcher, 40000);
+  const model = configuredGPTModel() === 'gpt-6-luna' ? 'gpt-6.2-astra' : configuredGPTModel();
+  const solving = solve && askGPTResponse({
+    model, max_output_tokens: 2400,
+    ...(/^gpt-6(?:\.|-)/u.test(model) && {reasoning: {effort: 'low'}}),
+    input: [{role: 'user', content: JSON.stringify({context, filled})}],
+    instructions: englishSentenceSolutionInstructions(type),
+    text: {format: englishSentenceSolutionFormat}
+  }, fetcher, 40000);
+  const [readingResult, solutionResult] = await Promise.all([reading, solving]);
+  const problem = solutionResult ? formatEnglishSentenceSolution(JSON.parse(solutionResult.answer), question) : '';
+  const draft = readingResult?.answer ?? JSON.stringify({title: '', passages: [], summary: ''});
+  return formatEnglishReadingResponse(draft, read ? sentences : [], problem);
+}
+
 export async function askStudyReply(input, mode, fetcher = fetch, onDelta) {
   const material = uploadedStudyMaterial(input.input[0].content);
+  const openingContent = input.input[0].content;
+  const englishOpening = input.input.length === 1 && material?.subject === '영어' && material.genre === '비문학';
+  const context = englishOpening ? JSON.parse(openingContent.slice(studyOpeningPrefix(openingContent).length)).context : '';
+  if (englishOpening && ['passage', 'both', 'questions'].includes(material.intent)) {
+    const sentenceQuestion = !material.allowPartial && material.readingDepth !== 'simple' && englishSentenceQuestion(context);
+    if (sentenceQuestion) {
+      const {answer, title} = await askEnglishSentenceReply(input, material, sentenceQuestion, fetcher);
+      const titled = Boolean(title && input.instructions.includes('[학습 제목]'));
+      onDelta?.(answer + (titled ? '\n[학습 제목]' : ''));
+      return titled ? answer + '\n[학습 제목] ' + title : answer;
+    }
+  }
+  if (englishOpening && ['passage', 'both'].includes(material.intent)) {
+    const blank = completeEnglishBlank(context);
+    const complete = blank && !material.allowPartial;
+    const requireSections = !material.allowPartial &&
+      (Boolean(complete && material.readingDepth === 'structured') ||
+        sourceHasReadingSections(context.split(/^[ \t]*①[ \t]+/mu, 1)[0]));
+    const mustSolve = !material.allowPartial && material.intent === 'both' && completeEnglishReadingQuestion(context);
+    const request = {...input, instructions: input.instructions + '\n\n' + englishReadingResponseInstructions +
+      (complete ? (blank.summary
+        ? '\n빈칸 (A), (B)는 본문과 별도로 주어진 요약문에 있다. 원문 대목에는 본문만 끝까지 싣고, 요약문과 각 빈칸은 문제 해설 차례에 다룬다.'
+        : '\n이번 첨부에는 빈칸까지 이어지는 지문과 선지 다섯 개가 모두 있다. 첫 문장만 해설하고 멈추지 말고 이번 응답에서 빈칸이 포함된 마지막 문장까지 원문과 해설을 완성한다.')
+        : '') +
+      (mustSolve ? '\n지문 해설 직후 같은 응답의 problem에 정답과 나머지 네 선지의 근거를 쓴다.' : ''),
+      text: {format: englishReadingResponseFormat(requireSections)},
+      ...(configuredGPTModel() === 'gpt-6-luna' && {reasoning: {effort: 'low'}})};
+    const incomplete = reply => (requireSections && reply.sectionCount < 2) ||
+      (complete && !blank.summary && !reply.hasBlank) || (mustSolve && !reply.hasAllChoices);
+    let reply = formatEnglishReadingResponse(await askGPT(request, fetcher));
+    if (incomplete(reply)) {
+      reply = formatEnglishReadingResponse(await askGPT({...request, instructions: request.instructions +
+        '\n답변을 처음부터 다시 작성한다. 본문을 두 대목 이상으로 나눠 끝까지 해설한다. 요청에 문제 해설이 있으면 선지 판단까지 같은 응답에 담는다.'}, fetcher));
+      if (incomplete(reply)) throw new Error('English reading response incomplete');
+    }
+    const {answer, title} = reply;
+    const titled = Boolean(title && input.instructions.includes('[학습 제목]'));
+    onDelta?.(answer + (titled ? '\n[학습 제목]' : ''));
+    return titled ? answer + '\n[학습 제목] ' + title : answer;
+  }
   if (!['과학', '사회'].includes(material?.subject)) {
     return onDelta ? streamGPT(input, fetcher, onDelta) : askGPT(input, fetcher);
   }

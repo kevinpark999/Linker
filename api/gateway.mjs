@@ -2,7 +2,7 @@ import { fromNodeHeaders, toNodeHandler } from 'better-auth/node';
 import { auth, database, availableProviders, authReady, emailAuthReady } from '../server/auth.mjs';
 import { validateProfile, searchSchools, chatInput, askStudyReply, askTutor, tutorFailure } from '../server/services.mjs';
 import { readTutorAnswer } from '../server/deep-study.mjs';
-import { recordStudyTime, studyChat, studyOverview, studyThread, updateStudy } from '../server/study.mjs';
+import { prepareStudyOpening, recordStudyTime, studyChat, studyOverview, studyThread, updateStudy } from '../server/study.mjs';
 import { saveLearningProfile, suggestNicknames } from '../server/study-profile.mjs';
 import { validateImage, validatePDF, readMaterial, classifyMaterial, classifyMaterialHeader, classifyTextHeader, classifyTextMaterial, checkOpeningMaterial, findProblem, groupMaterialPages, joinMaterialPages, materialFocus, materialSection, readTextSection } from '../server/materials.mjs';
 import { uploadPDF } from '../server/material-upload.mjs';
@@ -120,6 +120,17 @@ export default async function handler(req, res) {
       return json(res, result.status, result.body);
     }
     if (route === '/api/profile') {
+      if (body.action === 'save-learning-style-feedback') {
+        const feedback = typeof body.feedback === 'string' ? body.feedback.trim() : '';
+        if (!feedback || feedback.length > 500) {
+          return json(res, 400, {error: '학습 방식 피드백을 1자에서 500자 사이로 입력해 주세요.'});
+        }
+        const saved = await db.query(`update public.learning_profiles
+          set data = jsonb_set(data, '{learningStyleFeedback}', to_jsonb($2::text), true), updated_at = now()
+          where user_id = $1 returning data`, [userId, feedback]);
+        if (!saved.rowCount) return json(res, 403, {error: '학습 프로필을 먼저 설정해 주세요.'});
+        return json(res, 200, {saved: true});
+      }
       const profile = validateProfile(body);
       if (!profile) return json(res, 400, { error: '학습 프로필 항목을 확인해 주세요.' });
       if (!await saveLearningProfile(db, userId, profile)) {
@@ -172,14 +183,24 @@ export default async function handler(req, res) {
       if (!description || description.length > 4000) return json(res, 400, {error: '문제 설명을 4000자 이내로 적어 주세요.'});
       return json(res, 200, await findProblem(description));
     }
-    if (Object.hasOwn(body, 'id')) {
+    if (body.action === 'prepare-opening' || Object.hasOwn(body, 'id')) {
       const streaming = req.headers.accept?.includes('application/x-ndjson');
       const onDelta = streaming ? delta => {
         if (res.destroyed || res.writableEnded) return;
         if (!res.headersSent) res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
         res.write(JSON.stringify({delta}) + '\n');
       } : undefined;
-      const result = await studyChat(db, userId, body, fetch, onDelta);
+      let result;
+      if (body.action === 'prepare-opening') {
+        const disconnect = new AbortController();
+        res.once('close', () => disconnect.abort());
+        const fetchWhileConnected = (url, options) => fetch(url, {
+          ...options, signal: AbortSignal.any([disconnect.signal, options.signal])
+        });
+        result = await prepareStudyOpening(userId, body.question, fetchWhileConnected, onDelta);
+      } else {
+        result = await studyChat(db, userId, body, fetch, onDelta);
+      }
       if (res.destroyed) return;
       if (res.headersSent) return res.end(JSON.stringify({result}) + '\n');
       return json(res, result.status, result.body);

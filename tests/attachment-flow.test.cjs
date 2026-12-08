@@ -69,7 +69,7 @@ function setupAttachmentChat(post = () => assert.fail('Nothing should be submitt
   };
   const source = fs.readFileSync('output/live-study.js', 'utf8')
     .replace('  window.linkerStudy =', '  window.setupChat = setupChat;\n  window.linkerStudy =');
-  vm.runInNewContext(source, {window, document, AbortController, crypto, setTimeout: schedule, clearTimeout,
+  vm.runInNewContext(source, {window, document, AbortController, AbortSignal, crypto, setTimeout: schedule, clearTimeout,
     requestAnimationFrame: callback => callback()});
   const route = (path, body, options) => body.action === 'check-opening' ? checkOpening(body) : post(path, body, options);
   const chat = window.setupChat(view, mode, route, () => {}, () => {});
@@ -92,6 +92,29 @@ test('an interrupted math turn is resent once using the same request ID', async 
   assert.equal(sent.length, 2);
   assert.ok(sent[0].requestId);
   assert.deepEqual(sent[0], sent[1]);
+});
+
+test('deep nonfiction prepares before a choice and saves the prepared answer after review', async () => {
+  const requests = [];
+  const review = Promise.withResolvers();
+  const {material, nodes} = setupAttachmentChat(async (path, request) => {
+    requests.push(request);
+    if (request.action === 'prepare-opening') return {prepared: {answer: '첫 문단 해설'}};
+    return {position: 1, answer: '첫 문단 해설'};
+  }, undefined, () => review.promise, 'think');
+  material.stage({file: {name: '국어 비문학.jpg'}, image: 'image-data',
+    read: async () => ({text: '지문과 문항', subject: '국어', genre: '비문학'})});
+  await new Promise(setImmediate);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].action, 'prepare-opening');
+  assert.equal(requests[0].id, undefined);
+  const choice = nodes.find(node => node.className === 'reading-choices').children[2].handlers.click();
+  assert.equal(requests.length, 1);
+  review.resolve({missing: ''});
+  await choice;
+  assert.equal(requests.length, 2);
+  assert.equal(JSON.parse(requests[1].question.split('\n')[1]).intent, 'both');
+  assert.equal(requests[1].prepared.answer, '첫 문단 해설');
 });
 
 test('a missing opening attachment offers both choices before any explanation is sent', async () => {
@@ -514,6 +537,49 @@ test('an unreadable condition blocks the first chat turn and can be replaced wit
   await reading.children[3].handlers.click();
   assert.equal(sent.length, 1);
   assert.equal(JSON.parse(sent[0].question.split('\n')[1]).context, '(나)와 (다)가 중성');
+});
+
+test('English reading answers render red text, underlines and bold links between passages', async () => {
+  const requests = [];
+  const {material, nodes} = setupAttachmentChat(async (_path, request) => {
+    requests.push(request);
+    return {position: 1, answer:
+      '① [핵심]All children[/핵심] must [어구]be accompanied[/어구] by a [핵심어구]guardian[/핵심어구].\n\n**보호자와 함께 참가해야 해요.**'};
+  });
+  material.stage({file: {name: '영어.jpg'}, image: 'image-data',
+    classify: async () => ({subject: '영어', genre: '비문학'}),
+    read: async () => ({text: 'All children must be accompanied by a guardian.',
+      subject: '영어', genre: '비문학', readingDepth: 'simple'})});
+  await new Promise(setImmediate);
+  const choices = nodes.find(node => node.className === 'reading-choices');
+  assert.equal(choices.children[0].textContent, '간단한 지문\n어떤 도움을 원하세요?');
+  assert.equal(requests.length, 0);
+  await choices.children[1].handlers.click();
+  assert.equal(JSON.parse(requests[0].question.split('\n')[1]).readingDepth, 'simple');
+  const [original, explanation] = nodes.find(node => node.className === 'live-message assistant').children;
+  assert.deepEqual(original.children.map(node => [node.tag, node.className, node.textContent]), [
+    ['mark', 'answer-key-text', 'All children'], ['u', 'answer-difficult-text', 'be accompanied'],
+    ['mark', 'answer-key-text answer-difficult-text', 'guardian']
+  ]);
+  assert.equal(explanation.children[0].tag, 'strong');
+  assert.equal(explanation.children[0].textContent, '보호자와 함께 참가해야 해요.');
+});
+
+test('English reading retries a temporary gateway error with the same study turn', async () => {
+  const requests = [];
+  const {material, nodes} = setupAttachmentChat(async (_path, request) => {
+    requests.push(request);
+    if (requests.length === 1) throw Object.assign(new Error('Temporary gateway error'), {status: 503});
+    return {position: 1, answer: '해설을 불러왔어요.'};
+  });
+  material.stage({file: {name: '영어.jpg'}, image: 'image-data',
+    classify: async () => ({subject: '영어', genre: '비문학', readingDepth: 'simple'}),
+    read: async () => ({text: 'Please return books by Friday.', subject: '영어', genre: '비문학'})});
+  await new Promise(setImmediate);
+  await nodes.find(node => node.className === 'reading-choices').children[1].handlers.click();
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0], requests[1]);
+  assert.equal(nodes.filter(node => node.className === 'live-message assistant').length, 1);
 });
 
 test('genotype tables render headers, empty cells and formatted cell content between paragraphs', async () => {

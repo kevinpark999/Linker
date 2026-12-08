@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { askGPT, chatInput, searchSchools, validateProfile } from '../server/services.mjs';
+import { askGPT, askStudyReply, chatInput, searchSchools, validateProfile } from '../server/services.mjs';
 
 test('the first uploaded subject is reused for replies and legacy conversations default to math', () => {
   const opening = (prefix, subject) => prefix + '\n' + JSON.stringify({
@@ -92,16 +92,162 @@ test('quick Korean gives a complete answer for each intent using the correspondi
 });
 
 test('English reading reuses the reading guides and grammar uses immediate explanation in both modes', () => {
-  const input = (mode, genre) => chatInput({mode, messages: [{role: 'user', content: '[첨부 문제]\n' +
-    JSON.stringify({fileName: '영어.txt', context: 'She goes to school.', subject: '영어', genre, intent: 'passage'})}]});
+  const input = (mode, genre, readingDepth) => chatInput({mode, messages: [{role: 'user', content: '[첨부 문제]\n' +
+    JSON.stringify({fileName: '영어.txt', context: 'She goes to school.', subject: '영어', genre, readingDepth, intent: 'passage'})}]});
   assert.match(input('think', '비문학').instructions, /수능 영어 비문학은 학생과 같은 위치/);
+  const {instructions: nonfiction} = input('think', '비문학');
+  assert.match(nonfiction, /두 유형 모두 번호 옆에 해당 대목의 영어 원문 문장을 빠짐없이 그대로/);
+  assert.match(nonfiction, /\[핵심\].*\[어구\]/);
+  assert.match(nonfiction, /간단한 지문은 안내 항목이나 시간 순서/);
+  assert.match(nonfiction, /오답 선지는 각각/);
+  assert.match(input('think', '비문학', 'simple').instructions, /선택한 자료의 독해 유형은 간단한 지문이다/);
+  const quick = input('solve', '비문학', 'structured').instructions;
+  assert.match(quick, /같은 응답에서 해설/);
+  assert.match(quick, /\[핵심\]/);
+  assert.match(quick, /선택한 자료의 독해 유형은 글의 구조를 파악해야 하는 지문이다/);
   assert.match(input('think', '문학').instructions, /check에 이해 확인 질문/);
   assert.match(input('solve', '문학').instructions, /같은 응답에서 정리한다/);
   for (const mode of ['think', 'solve']) {
-    const {instructions} = input(mode, '문법·어휘');
+    const {instructions} = input(mode, '문법·어휘', 'simple');
     assert.match(instructions, /^영어 문법·어휘를 간단히 해설한다/);
     assert.match(instructions, /이해 확인을 요청하지 않는다/);
     assert.doesNotMatch(instructions, /check에 이해 확인 질문/);
+    assert.doesNotMatch(instructions, /\[핵심\]/);
+  }
+});
+
+test('English opening renders source highlights separately from Korean commentary', async () => {
+  const original = 'Historical interpretation questions previous certainty and precision by introducing new accounts of familiar events and comparing them against earlier explanations.';
+  const source = 'Researchers use different methods to make progress in different fields. Scientific inquiry aims to improve the precision of its claims through careful testing and measurement. Historians can instead compare old explanations with new accounts that reveal previously overlooked perspectives and details. These accounts can expand the set of possible interpretations and expose assumptions about which there was previously a great degree of agreement. ' + original;
+  const input = chatInput({mode: 'think', messages: [{role: 'user', content: '[사고 모드 시작]\n' +
+    JSON.stringify({fileName: '34.png', context: source, subject: '영어', genre: '비문학',
+      intent: 'both', readingDepth: 'structured'})}]});
+  const output = await askStudyReply(input, 'think', async (_url, options) => {
+    const request = JSON.parse(options.body);
+    assert.equal(request.text.format.name, 'english_reading_explanation');
+    assert.equal(request.text.format.schema.properties.passages.minItems, 2);
+    assert.equal(request.stream, undefined);
+    const response = {title: '역사적 해석', summary: '', note: '',
+      passages: [{original: original + ' [3점]\n① evaluation criteria', key: ['previous certainty and precision'],
+        terms: [{expression: 'certainty', meaning: '확실성'}], explanation: '기존 결론을 다시 물어요.',
+        connection: '앞에서 본 과학과 대비돼요.'},
+      {original: 'Historians can instead compare old explanations with new accounts.', key: ['new accounts'],
+        terms: [], explanation: '새로운 설명을 함께 살펴봐요.', connection: ''}],
+      problem: '정답은 ②예요. ①은 평가 기준이라서 맞지 않아요.'};
+    return Response.json({status: 'completed',
+      output: [{type: 'message', content: [{type: 'output_text', text: JSON.stringify(response)}]}]});
+  });
+  assert.match(output, /① Historical interpretation questions \[핵심\]previous \[\/핵심\]\[핵심어구\]certainty\[\/핵심어구\]/);
+  assert.match(output, /certainty: 확실성\n\n기존 결론을 다시 물어요\.\n\n\*\*앞에서 본 과학과 대비돼요\.\*\*/);
+  assert.match(output, /### 문제 해설\n정답은 ②/);
+  assert.doesNotMatch(output, /\[3점\]|evaluation criteria/);
+});
+
+test('a complete English blank is regenerated when the first draft stops after the opening sentence', async () => {
+  const opening = 'Scientific debates often rely on precision and measurements that other researchers can verify.';
+  const ending = 'Historians may instead expand the range of possible explanations. Newly discovered accounts can challenge earlier conclusions and the assumptions behind them, raising a new question about ________ rather than narrowing the discussion.';
+  const context = [opening + ' ' + ending,
+    '① research tools\n② certainty\n③ future work\n④ alternative sources\n⑤ data'].join('\n');
+  const input = chatInput({mode: 'think', messages: [{role: 'user', content: '[사고 모드 시작]\n' +
+    JSON.stringify({fileName: 'blank.png', context, subject: '영어', genre: '비문학',
+      intent: 'both', readingDepth: 'structured'})}]});
+  let calls = 0;
+  const deltas = [];
+  const output = await askStudyReply(input, 'think', async (_url, options) => {
+    const request = JSON.parse(options.body);
+    assert.equal(request.text.format.schema.properties.passages.minItems, 2);
+    const first = {original: opening, key: ['precision'], terms: [], explanation: '과학의 설명이에요.', connection: ''};
+    const last = {original: ending, key: ['expand the range'], terms: [], explanation: '역사와 대비해요.',
+      connection: '관점을 넓히면 앞선 결론을 다시 물어요.'};
+    const response = {title: '과학과 역사', summary: '', note: '', passages: ++calls === 1 ? [first] : [first, last],
+      problem: calls === 1 ? '정답은 ②예요.' : '정답은 ②예요.\n① 방법은 대상이 아니에요.\n③ 미래는 언급하지 않아요.\n④ 자료는 수단이에요.\n⑤ 수치에 관한 문항이 아니에요.'};
+    return Response.json({status: 'completed',
+      output: [{type: 'message', content: [{type: 'output_text', text: JSON.stringify(response)}]}]});
+  }, delta => deltas.push(delta));
+  assert.equal(calls, 2);
+  assert.deepEqual(deltas, [output]);
+  assert.match(output, /② Historians/);
+  assert.match(output, /### 문제 해설\n정답은 ②/);
+});
+
+test('English summary blanks are explained with the choices without adding blanks to the source', async () => {
+  const original = 'Scientific explanations can bring many different observations together under a small number of principles. Another approach starts with a particular event and looks for the mechanism that produced it. Recurring mechanisms can then explain why the same patterns appear in other events.';
+  const context = [original, 'Find (A) ________ and (B) ________.',
+    '① least / patterns\n② fixed / features\n③ limited / functions\n④ fixed / rules\n⑤ least / assumptions'].join('\n');
+  const input = chatInput({mode: 'think', messages: [{role: 'user', content: '[사고 모드 시작]\n' +
+    JSON.stringify({fileName: 'summary.png', context, subject: '영어', genre: '비문학', intent: 'both', readingDepth: 'structured'})}]});
+  let calls = 0;
+  const result = await askStudyReply(input, 'think', async (_url, options) => {
+    calls++;
+    assert.match(JSON.parse(options.body).instructions, /빈칸 \(A\), \(B\)는 본문과 별도로 주어진 요약문/);
+    const response = {title: '', summary: '', note: '', problem: '정답은 ①이에요.\n② 고정된 수가 아니에요.\n③ 기능을 묻지 않아요.\n④ 규칙의 고정성을 주장하지 않아요.\n⑤ 가정이 아니라 패턴이에요.',
+      passages: [
+        {original: original.split('. ')[0] + '.', key: [original, 'small number', 'different observations'],
+          terms: [], explanation: '적은 원리로 설명해요.', connection: ''},
+        {original: original.split('. ').slice(1).join('. '), key: ['recurring mechanisms'],
+          terms: [], explanation: '개별 사건의 원인을 살펴요.', connection: '접근 방법이 달라요.'}
+      ]};
+    return Response.json({status: 'completed',
+      output: [{type: 'message', content: [{type: 'output_text', text: JSON.stringify(response)}]}]});
+  });
+  assert.equal(calls, 1);
+  assert.match(result, /a \[핵심\]small number\[\/핵심\] of principles/);
+  assert.doesNotMatch(result, /\[핵심\]different observations|____/);
+  assert.match(result, /### 문제 해설\n정답은 ①/);
+});
+
+test('structured English blank and coherence questions preserve each original sentence and solve separately', async () => {
+  for (const scenario of [
+    {
+      type: 'blank',
+      context: '34. A shared rule makes coordination possible across an entire community with many different interests, even when people cannot count on goodwill. Rules can also support individual freedom by letting people make choices freely. Ideally, people choose the rules on which they would rationally agree. If a rule forbids only acts they would not freely choose, it cannot be ________. [3점]\n* goodwill: 선의\n① regarded as a reasonable limit\n② applied evenly\n③ understood as a restraint\n④ abolished\n⑤ discussed',
+      answer: 3, count: 4, sourceLine: /\*\*대목 4\*\* If a rule forbids only acts they would not freely choose, it cannot be ________\./,
+      proof: /it cannot be understood as a restraint\./
+    },
+    {
+      type: 'unrelated',
+      context: '35. 다음 글에서 전체 흐름과 관계없는 문장은?\nWe want to make more time for daily exercise and healthy habits. Work can often displace those plans.\n① Some meetings come up unexpectedly. ② That happens even when people plan well. ③ In the short term, a deadline can come first.\n④ Earlier deadlines are printed in larger type on our calendar. ⑤ But in the long term, neglecting those habits comes at a cost.',
+      answer: 4, count: 7, sourceLine: /\*\*대목 6\*\* ④ Earlier deadlines are printed in larger type on our calendar\./,
+      proof: /정답은 ④이에요/
+    }
+  ]) {
+    const input = chatInput({mode: 'think', messages: [{role: 'user', content: '[사고 모드 시작]\n' +
+      JSON.stringify({fileName: 'exam.png', context: scenario.context, subject: '영어', genre: '비문학',
+        intent: 'both', readingDepth: 'structured'})}]});
+    const calls = [];
+    const result = await askStudyReply(input, 'think', async (_url, options) => {
+      const request = JSON.parse(options.body);
+      const {name, schema} = request.text.format;
+      calls.push(name);
+      const data = JSON.parse(request.input[0].content);
+      let reply;
+      if (name === 'english_sentence_reading') {
+        assert.equal(schema.properties.passages.maxItems, scenario.count);
+        assert.equal(data.length, scenario.count);
+        assert.match(request.instructions, /앞 문장의 행동이나 원칙을 받으면/);
+        reply = {title: '', summary: '', highlights: [{sentence: 1, phrase: data[0].split(' ').slice(0, 2).join(' ')}],
+          passages: data.map((_sentence, index) => ({
+            terms: [], explanation: '문장을 읽어요.', connection: index ? '앞 표현과 연결돼요.' : ''
+        }))};
+      } else {
+        if (scenario.type === 'blank') {
+          assert.equal(data.filled.length, 5);
+          assert.ok(data.filled.every(sentence => sentence.includes('it cannot be')));
+        } else {
+          assert.match(request.instructions, /각 후보를 빼 보고/);
+          assert.match(data.context, /④ Earlier deadlines/);
+        }
+        reply = {choice: scenario.answer, reasons: ['근거 1', '근거 2', '근거 3', '근거 4', '근거 5']};
+      }
+      return Response.json({status: 'completed',
+        output: [{type: 'message', content: [{type: 'output_text', text: JSON.stringify(reply)}]}]});
+    });
+    assert.deepEqual(calls, ['english_sentence_reading', 'english_sentence_solution']);
+    assert.equal([...result.matchAll(/\*\*대목 \d+\*\*/gu)].length, scenario.count);
+    assert.equal([...result.matchAll(/\[핵심\]/gu)].length, 1);
+    assert.match(result, scenario.sourceLine);
+    assert.match(result, scenario.proof);
+    assert.doesNotMatch(result, /goodwill: 선의|\[3점\]/);
   }
 });
 
