@@ -426,6 +426,33 @@ test('classification and transcription begin together, and the opening needs onl
   }
 });
 
+test('a math photo with an inconclusive header shows math choices once the problem is recognized', async () => {
+  const {material, nodes} = setupAttachmentChat();
+  const math = nodes.find(node => node.className === 'reading-choices math-start-choices');
+  const generic = nodes.find(node => node.className === 'reading-choices');
+  const {promise, resolve} = Promise.withResolvers();
+  material.stage({file: {name: '22.png'}, image: 'image-data',
+    classify: async () => ({subject: '기타'}), read: () => promise});
+  await new Promise(setImmediate);
+  assert.equal(math.hidden, true);
+  assert.equal(generic.hidden, true);
+  resolve({subject: '수학', text: '도함수를 이용해 f(5)의 값을 구하시오.'});
+  await new Promise(setImmediate);
+  assert.equal(generic.hidden, true);
+  assert.equal(math.hidden, false);
+  assert.ok(math.children.some(node => node.textContent === '처음부터 모르겠어요'));
+});
+
+test('an unreadable attachment with no confirmed subject offers a retry instead of generic choices', async () => {
+  const {material, nodes} = setupAttachmentChat();
+  material.stage({file: {name: '22.png'}, image: 'image-data',
+    classify: async () => ({subject: '기타'}),
+    read: async () => { throw new Error('인식 응답 시간이 초과됐어요.'); }});
+  await new Promise(setImmediate);
+  assert.equal(nodes.find(node => node.className === 'reading-choices').hidden, true);
+  assert.equal(nodes.find(node => node.textContent === '해설 다시 요청').hidden, false);
+});
+
 test('an incomplete transcript is focused on the request when the selected part was omitted', async () => {
   const reads = [];
   const sent = [];

@@ -1,9 +1,11 @@
 import { askGPTResponse, configuredGPTModel, scienceModelOptions } from './services.mjs';
+import { checkedStudyProblem } from './study-math.mjs';
 import { completeEnglishBlank, completeEnglishReadingQuestion, englishReadingDepth, scienceDisciplines, studyGenre, studySubjects } from './study-subjects.mjs';
 
 const subjectRule = '자료가 학생에게 묻는 능력을 기준으로 과목을 ' + studySubjects.join(', ') +
   ' 중 하나로 판별한다. 예를 들어 과학 소재라도 영어 독해 문항은 영어, 국어 독서 문항은 국어다. ' +
   '(가), (나)의 내용·전개·관점을 비교하는 등 한글 지문의 표현이나 구조를 묻는 문항은 소재가 역사·사회·과학이어도 국어다. 지문 없이 문항만 있어도 같은 원칙으로 분류한다. 수능형 설명문만 있고 별도의 교과 문제나 활동이 없다면 국어 비문학이다. ' +
+  '시험지 제목이나 선택지가 없어도 함수·수열·방정식의 조건만으로 값, 해, 극한 등을 구하는 문항은 수학이다. ' +
   '원문이 사회탐구 개념·사료·지도·통계로 판단하는 문항이면 사회, 과학탐구 개념·실험·관측 자료로 현상을 설명하는 문항이면 과학이다. (가)·(나) 비교나 계산이 있다는 사실만으로 국어나 수학으로 바꾸지 않는다. ' +
   '판독에 필요한 정보가 부족하거나 여러 과목에서 주 과목을 정할 수 없으면 기타로 한다.';
 const scienceClassificationRule = '과학은 subject를 과학으로 두고, genre에는 ' + scienceDisciplines.join(', ') +
@@ -20,6 +22,15 @@ const passageContinuationRule = '국어 지문은 첨부의 각 페이지 이미
 const koreanReadingStem = /(?:^|\n)\s*\d{1,2}[.．)번]?\s*(?:\(가\)\s*(?:와\s*|[,，～~∼-]\s*)\s*\(나\)|윗\s*글(?:의\s*(?:내용\s*(?:전개|과|이)|서술\s*방식)|을\s*이해한\s*내용|에서\s*답을\s*찾을\s*수\s*없는\s*질문))/u;
 const literatureStem = /(?:서술상\s*특징|등장인물|화자의\s*(?:태도|정서|상황)|작품을\s*감상)/u;
 const linkedSection = /^\s*\(([가나다라마])\)\s*\S/u;
+const mathTerms = /도함수|정적분|부정적분|(?:삼차|이차|절댓값|합성|역|다항|연속|지수|로그)\s*함수|(?:등차|등비)\s*수열|(?:부등식|방정식)(?:의|을|이)/u;
+const mathTask = /(?:값|넓이|길이|개수|극한|좌표|해|실근|공차|공비)(?:을|를)?\s*(?:구하시오|구하여라|구하면|구해|은\s*[?？]|는\s*[?？])|(?:방정식|부등식)을\s*풀/u;
+
+function isUnlabeledMath(source) {
+  if (!source.trim()) return false;
+  if (/^\s*수학\s*영역(?=\s|$|[:：])/u.test(source) || checkedStudyProblem(source)) return true;
+  const inquiryContext = /탐구\s*영역|다음\s*(?:실험|관측)|실험\s*(?:결과|과정)|기체|용액|유전자|전기\s*회로|가속도|속력|물체|수출량|인구/u;
+  return !inquiryContext.test(source) && mathTerms.test(source) && mathTask.test(source);
+}
 
 // Accept encoded image bytes only: never fetch an arbitrary client URL.
 export function validateImage(body) {
@@ -332,7 +343,11 @@ async function recognizeMaterial(attachment, fetcher, classify, timeout, section
   }, fetcher, Math.min(remainingTime(), 42000));
   const second = materialTranscript(blind.answer, includeSubject, inspect);
   if (!second.text) return second;
-  return publicResult(await reconcileReadings(input, result, second, fetcher, remainingTime()));
+  const verified = await reconcileReadings(input, result, second, fetcher, remainingTime());
+  if ((includeSubject || inspect) && verified.subject === '기타') {
+    return publicResult({...verified, ...materialClassification(verified, verified.text)});
+  }
+  return publicResult(verified);
 }
 
 function areLinkedSections(sections) {
@@ -420,6 +435,7 @@ function materialClassification({subject, genre, readingDepth}, text = '') {
     if (literatureStem.test(source)) genre = '문학';
     else if (/내용\s*전개|견해|사상|경제|조건화|경상\s*수지|영상을\s*(?:합성|이용)|기하\s*변환/u.test(source)) genre = '비문학';
   }
+  if ((!studySubjects.includes(subject) || subject === '기타') && isUnlabeledMath(source)) return {subject: '수학'};
   if (!studyGenre(subject, genre) && ['사회', '과학', '기타'].includes(subject) && source.length >= 360 &&
       /^(?:\[?[가-힣].*?[이다]\.|[\s\S]*?\n[가-힣].*?[이다]\.)/u.test(source.trim()) &&
       (source.match(/[가-힣]다\.(?=\s|$)/gu)?.length ?? 0) >= 6 &&

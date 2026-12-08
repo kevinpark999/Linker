@@ -674,6 +674,12 @@
       }
       return item.recognition;
     }
+    function showOpeningReadError(item, error) {
+      item.replaceUnclear = error?.code === 'UNCLEAR_SOURCE';
+      item.recognition = null;
+      retryAnswer.hidden = false;
+      update(error?.message || '첨부한 자료에서 문제를 읽지 못했어요. 다른 자료를 선택해 주세요.');
+    }
     function prepareFirstPassage(item, context, signal) {
       if (mode !== 'think' || batch || item.request && !['passage', 'both'].includes(item.request.intent) ||
           !context || item.classification?.subject !== '국어' ||
@@ -874,11 +880,16 @@
         await sendOpening(request, reading ? 'direct' : undefined);
       } else {
         await new Promise(resolve => setTimeout(resolve, openingQuestionDelay));
+        let result;
         if (needsOpeningClassification(item.classification)) {
           await Promise.race([item.inspection ?? recognition, recognition]);
-          if (needsOpeningClassification(item.classification)) await recognition;
+          if (needsOpeningClassification(item.classification)) result = await recognition;
         }
         if (problem !== item || !enabled || preparing || writing) return;
+        if (item.classification.subject === '기타' && result && !result.text) {
+          showOpeningReadError(item, result.error);
+          return;
+        }
         if (englishLanguage(item.classification)) await sendOpening('');
         else showInitialQuestion(item.classification);
       }
@@ -908,10 +919,7 @@
       if (current !== revision || problem !== item) return;
       if (!text) {
         preparing = false;
-        item.replaceUnclear = error?.code === 'UNCLEAR_SOURCE';
-        item.recognition = null;
-        retryAnswer.hidden = false;
-        update(error?.message || '첨부한 자료에서 문제를 읽지 못했어요. 다른 자료를 선택해 주세요.');
+        showOpeningReadError(item, error);
         return;
       }
       request.text = text;

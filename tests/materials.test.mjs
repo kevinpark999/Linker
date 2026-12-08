@@ -63,6 +63,22 @@ test('material recognition passes a vision input and returns editable transcript
   });
   assert.equal(result.text, 'f(1)=1');
 });
+
+test('an unlabeled math question is classified from the transcribed problem, including after correction', async () => {
+  const image = 'data:image/png;base64,example';
+  const text = '22. 최고차항의 계수가 1/2인 삼차함수 f(x)가 있다.\n(가) 도함수 f′(x)의 두 근 사이 거리는 2이다.\nf(5)의 값을 구하시오.';
+  const unlabeled = text => JSON.stringify({subject: '기타', genre: null, sections: [], text});
+  assert.deepEqual(await readMaterial(image, mock(unlabeled(text)), {inspect: true}), {subject: '수학', text});
+
+  const outputs = [unlabeled('22. 최고차항의 계수는 1/2이다.'), unlabeled('22. 최고차항의 계수는 1/3이다.'),
+    JSON.stringify({choice: 'corrected', corrected: text, location: ''})];
+  assert.deepEqual(await readMaterial(image, (url, options) => mock(outputs.shift())(url, options), {inspect: true}),
+    {subject: '수학', text});
+  assert.equal(outputs.length, 0);
+
+  const inquiry = '다음 실험의 결과이다. 실험에 사용하는 물체의 가속도를 이차함수로 나타낸다. 가속도의 최댓값을 구하시오.';
+  assert.equal((await readMaterial(image, mock(unlabeled(inquiry)), {inspect: true})).subject, '기타');
+});
 test('a passage cut after a complete sentence still requires the continuation for full reading', async () => {
   const text = '그는 조선말로 물었다.\n[지문 뒷부분 미첨부]\n[학생 필기]\n사건 3';
   const material = await readMaterial('data:image/png;base64,example', (url, options) => {
