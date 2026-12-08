@@ -225,9 +225,9 @@ test('structured English blank and coherence questions preserve each original se
         assert.equal(schema.properties.passages.maxItems, scenario.count);
         assert.equal(data.length, scenario.count);
         assert.match(request.instructions, /앞 문장의 행동이나 원칙을 받으면/);
-        reply = {title: '', summary: '', passages: data.map((sentence, index) => ({
-          key: [sentence.match(/[A-Za-z]+(?: [A-Za-z]+)?/u)[0]],
-          terms: [], explanation: '문장을 읽어요.', connection: index ? '앞 표현과 연결돼요.' : ''
+        reply = {title: '', summary: '', highlights: [{sentence: 1, phrase: data[0].split(' ').slice(0, 2).join(' ')}],
+          passages: data.map((_sentence, index) => ({
+            terms: [], explanation: '문장을 읽어요.', connection: index ? '앞 표현과 연결돼요.' : ''
         }))};
       } else {
         if (scenario.type === 'blank') {
@@ -244,7 +244,7 @@ test('structured English blank and coherence questions preserve each original se
     });
     assert.deepEqual(calls, ['english_sentence_reading', 'english_sentence_solution']);
     assert.equal([...result.matchAll(/\*\*대목 \d+\*\*/gu)].length, scenario.count);
-    assert.ok([...result.matchAll(/\[핵심\]/gu)].length <= 2);
+    assert.equal([...result.matchAll(/\[핵심\]/gu)].length, 1);
     assert.match(result, scenario.sourceLine);
     assert.match(result, scenario.proof);
     assert.doesNotMatch(result, /goodwill: 선의|\[3점\]/);
