@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {validateImage, validatePDF, readMaterial, classifyMaterial, classifyTextHeader, classifyTextMaterial, checkOpeningMaterial, findProblem, groupMaterialPages, joinMaterialPages, materialFocus} from '../server/materials.mjs';
+import {validateImage, validatePDF, readMaterial, classifyMaterial, classifyTextHeader, classifyTextMaterial, checkOpeningMaterial, findProblem, groupMaterialPages, joinMaterialPages, materialFocus, materialReadFailure} from '../server/materials.mjs';
 import {checkedStudyProblem, studyProblemContext} from '../server/study-math.mjs';
 
 const mock = (answer, annotations = []) => async (_, options) => {
@@ -401,6 +401,56 @@ test('ambiguous math bound cannot be passed on as a recognized problem', async (
   await assert.rejects(readMaterial('data:image/png;base64,example', (url, options) =>
     mock(replies.shift())(url, options)), {code: 'UNCLEAR_SOURCE', message: /하한/});
   assert.equal(replies.length, 0);
+});
+
+test('math attachment retries only the failing vision stage before publishing a verified transcript', async () => {
+  const image = 'data:image/png;base64,example';
+  const first = 'f(−1)=2일 때 f(3)의 값을 구하시오.';
+  const second = 'f(1)=2일 때 f(3)의 값을 구하시오.';
+  for (const stage of ['first', 'independent', 'comparison']) {
+    const calls = [];
+    const result = await readMaterial(image, (url, options) => {
+      const payload = JSON.parse(options.body);
+      const current = payload.text?.format.name === 'source_comparison' ? 'comparison' :
+        payload.instructions.includes('독립적으로 전사한다') ? 'independent' : 'first';
+      const firstAttempt = !calls.includes(current);
+      calls.push(current);
+      if (firstAttempt && current === stage) {
+        if (current === 'first') throw new TypeError('fetch failed');
+        if (current === 'comparison') return new Response('', {status: 503});
+        return mock('완성되지 않은 JSON')(url, options);
+      }
+      const answer = current === 'comparison' ? {choice: 'second', corrected: '', location: ''} :
+        {subject: '수학', text: current === 'first' ? first : second};
+      return mock(JSON.stringify(answer))(url, options);
+    }, {inspect: true});
+    assert.deepEqual(result, {subject: '수학', text: second});
+    assert.deepEqual(calls, ['first', 'independent', 'comparison'].flatMap(step => step === stage ? [step, step] : [step]));
+  }
+});
+
+test('persistent vision failures get a specific error without publishing an unchecked transcript', async () => {
+  const image = 'data:image/png;base64,example';
+  for (const [failure, expectedStatus, expectedCode, expectedAttempts] of [
+    [503, 503, 'MATERIAL_READ_TEMPORARY', 2],
+    [200, 502, 'MATERIAL_READ_INCOMPLETE', 2],
+    [401, undefined, undefined, 1]
+  ]) {
+    let attempts = 0;
+    await assert.rejects(readMaterial(image, (url, options) => {
+      if (!JSON.parse(options.body).instructions.includes('독립적으로 전사한다')) {
+        return mock('{"subject":"수학","text":"f(x)의 값을 구하시오."}')(url, options);
+      }
+      attempts++;
+      return failure === 200 ? mock('완성되지 않은 JSON')(url, options) : new Response('', {status: failure});
+    }, {inspect: true}), error => {
+      const result = materialReadFailure(error);
+      assert.equal(result?.status, expectedStatus);
+      assert.equal(result?.body.code, expectedCode);
+      return true;
+    });
+    assert.equal(attempts, expectedAttempts);
+  }
 });
 
 test('inspection can recover a subject without a transcript when the vision response is incomplete', async () => {

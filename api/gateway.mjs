@@ -4,7 +4,7 @@ import { validateProfile, searchSchools, chatInput, askStudyReply, askTutor, tut
 import { readTutorAnswer } from '../server/deep-study.mjs';
 import { prepareStudyOpening, recordStudyTime, studyChat, studyOverview, studyThread, updateStudy } from '../server/study.mjs';
 import { saveLearningProfile, suggestNicknames } from '../server/study-profile.mjs';
-import { validateImage, validatePDF, readMaterial, classifyMaterial, classifyMaterialHeader, classifyTextHeader, classifyTextMaterial, checkOpeningMaterial, findProblem, groupMaterialPages, joinMaterialPages, materialFocus, materialSection, readTextSection } from '../server/materials.mjs';
+import { validateImage, validatePDF, readMaterial, classifyMaterial, classifyMaterialHeader, classifyTextHeader, classifyTextMaterial, checkOpeningMaterial, findProblem, groupMaterialPages, joinMaterialPages, materialFocus, materialReadFailure, materialSection, readTextSection } from '../server/materials.mjs';
 import { uploadPDF } from '../server/material-upload.mjs';
 import { usesMathTutor } from '../server/study-subjects.mjs';
 
@@ -223,6 +223,10 @@ export default async function handler(req, res) {
     // Log only a machine-readable code, never connection strings or raw errors.
     const code = typeof error?.code === 'string' && /^[A-Z0-9_]{1,60}$/.test(error.code) ? error.code : '';
     console.error('Linker API failure', route.startsWith('/api/auth/') ? 'auth' : route, error?.name, code);
+    if (route === '/api/material' && !res.headersSent) {
+      const failure = materialReadFailure(error);
+      if (failure) return json(res, failure.status, failure.body);
+    }
     if (!res.headersSent) return json(res, 503, {
       error: '서비스 연결에 문제가 있습니다. 잠시 뒤 다시 시도해 주세요.',
       ...(route === '/api/chat' && !code.startsWith('OPENAI_') && {code: 'CHAT_INTERRUPTED'})

@@ -1,4 +1,4 @@
-import { askGPTResponse, configuredGPTModel, scienceModelOptions } from './services.mjs';
+import { askGPTResponse, configuredGPTModel, isTemporaryModelFailure, scienceModelOptions } from './services.mjs';
 import { checkedStudyProblem } from './study-math.mjs';
 import { completeEnglishBlank, completeEnglishReadingQuestion, englishReadingDepth, scienceDisciplines, studyGenre, studySubjects } from './study-subjects.mjs';
 
@@ -272,6 +272,38 @@ function unclearSource(location) {
   return Object.assign(new Error(where + ' 부분을 정확히 읽기 어려워요. 이 부분이 선명하게 보이는 문제 사진을 다시 올려 주세요.'), {code: 'UNCLEAR_SOURCE'});
 }
 
+function invalidMaterialRead(message, cause) {
+  return Object.assign(new Error(message, {cause}), {code: 'INVALID_MATERIAL_READ'});
+}
+
+function isIncompleteMaterialRead(error) {
+  return ['INVALID_MATERIAL_READ', 'OUTPUT_LIMIT', 'INCOMPLETE_RESPONSE'].includes(error.code);
+}
+
+export function materialReadFailure(error) {
+  if (isIncompleteMaterialRead(error)) {
+    return {status: 502, body: {code: 'MATERIAL_READ_INCOMPLETE',
+      error: '첨부 자료의 판독 응답이 완성되지 않았어요. 해설 다시 요청을 눌러 주세요.'}};
+  }
+  if (isTemporaryModelFailure(error) || error.code === 'MATERIAL_READ_TIMEOUT') {
+    return {status: 503, body: {code: 'MATERIAL_READ_TEMPORARY',
+      error: '첨부 자료를 읽는 응답이 지연되거나 중단됐어요. 해설 다시 요청을 눌러 주세요.'}};
+  }
+  return null;
+}
+
+async function retryMaterialRead(read, remainingTime, limit, allowIncomplete = true) {
+  try {
+    return await read(Math.min(remainingTime(), limit));
+  } catch (error) {
+    const recoverable = isTemporaryModelFailure(error) || (allowIncomplete && isIncompleteMaterialRead(error));
+    if (!recoverable) throw error;
+    const time = Math.min(remainingTime(), 15000);
+    if (time < 1500) throw error;
+    return read(time);
+  }
+}
+
 async function reconcileReadings(input, first, second, fetcher, timeout) {
   const normalize = value => value.replaceAll('\r\n', '\n').trim();
   if (normalize(first.text) === normalize(second.text) && !first.text.includes('[판독 불가]')) return first;
@@ -285,14 +317,16 @@ async function reconcileReadings(input, first, second, fetcher, timeout) {
         corrected: {type: 'string'}, location: {type: 'string'}}
     }}}
   }, fetcher, timeout);
-  const comparison = parseMaterialJSON(answer);
+  let comparison;
+  try { comparison = parseMaterialJSON(answer); }
+  catch (error) { throw invalidMaterialRead('Invalid source comparison JSON', error); }
   if (comparison?.choice === 'unclear') throw unclearSource(comparison.location);
   if (comparison?.choice === 'first') return first;
   if (comparison?.choice === 'second') return second;
   if (comparison?.choice === 'corrected' && comparison.corrected?.trim()) {
     return {...first, ...materialTranscript(comparison.corrected, false, false)};
   }
-  throw new Error('Invalid source comparison');
+  throw invalidMaterialRead('Invalid source comparison');
 }
 
 async function recognizeMaterial(attachment, fetcher, classify, timeout, section, inspect = false, focus) {
@@ -317,14 +351,15 @@ async function recognizeMaterial(attachment, fetcher, classify, timeout, section
   const budget = timeout ?? (visual ? 100000 : 50000);
   const remainingTime = () => {
     const ms = budget - (Date.now() - started);
-    if (ms <= 0) throw new Error('Material recognition timed out');
+    if (ms <= 0) throw Object.assign(new Error('Material recognition timed out'), {code: 'MATERIAL_READ_TIMEOUT'});
     return ms;
   };
   if (visual) input.instructions += ' 모든 과목에서 풀이에 쓰이는 도형, 그래프, 표는 기호, 좌표, 축·눈금·범례와 위치 관계를 옮긴다. 주관식과 서술형도 부호, 지수, 부등호, 구간 끝점, 조건의 대상과 부정 표현을 보존한다. 과학 자료이면 다음 기준도 적용한다. ' + scienceSourceCheck;
   let result;
   try {
-    result = await readWithLowerEffort(input, fetcher, Math.min(budget, inspect ? 34000 : 42000),
-      'low', answer => materialTranscript(answer, includeSubject, inspect));
+    result = await retryMaterialRead(time => readWithLowerEffort(input, fetcher, time,
+      'low', answer => materialTranscript(answer, includeSubject, inspect)),
+    remainingTime, inspect ? 34000 : 42000, !inspect);
   } catch (error) {
     const remaining = budget - (Date.now() - started);
     if (!inspect || remaining < 1000 || /^OPENAI_4\d\d/u.test(error.code ?? '')) throw error;
@@ -338,12 +373,15 @@ async function recognizeMaterial(attachment, fetcher, classify, timeout, section
   const subject = result.subject && result.subject !== '기타' ? result.subject : focus?.subject;
   if (isLanguageSubject(subject)) return publicResult(result);
   // Keep the first reading out of the second reader's context.
-  const blind = await askGPTResponse({...input, ...scienceModelOptions(),
+  const secondRequest = {...input, ...scienceModelOptions(),
     instructions: input.instructions + ' 원본만 보고 독립적으로 전사한다. 특히 서로 비슷한 글자와 수식의 지수·첨자, 조건마다 가리키는 대상을 한 글자씩 읽는다.'
-  }, fetcher, Math.min(remainingTime(), 42000));
-  const second = materialTranscript(blind.answer, includeSubject, inspect);
+  };
+  const second = await retryMaterialRead(async time => {
+    const {answer} = await askGPTResponse(secondRequest, fetcher, time);
+    return materialTranscript(answer, includeSubject, inspect);
+  }, remainingTime, 42000);
   if (!second.text) return second;
-  const verified = await reconcileReadings(input, result, second, fetcher, remainingTime());
+  const verified = await retryMaterialRead(time => reconcileReadings(input, result, second, fetcher, time), remainingTime, 42000);
   if ((includeSubject || inspect) && verified.subject === '기타') {
     return publicResult({...verified, ...materialClassification(verified, verified.text)});
   }
@@ -381,13 +419,15 @@ async function readWithLowerEffort(input, fetcher, timeout = 50000, effort, pars
 }
 
 function materialTranscript(answer, classify, inspect) {
-  const recognized = classify || inspect ? parseMaterialJSON(answer) : {text: answer};
+  let recognized;
+  try { recognized = classify || inspect ? parseMaterialJSON(answer) : {text: answer}; }
+  catch (error) { throw invalidMaterialRead('Invalid material transcript JSON', error); }
   if (inspect && recognized) {
     const grouped = classifySections(recognized);
     if (grouped.sections) return {...materialClassification(recognized), ...grouped};
   }
   if (typeof recognized?.text !== 'string' || !recognized.text.trim()) {
-    throw new Error('Invalid material transcript');
+    throw invalidMaterialRead('Invalid material transcript');
   }
   const text = recognized.text.trim();
   const classification = materialClassification(recognized, text);

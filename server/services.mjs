@@ -325,8 +325,8 @@ export async function askStudyReply(input, mode, fetcher = fetch, onDelta) {
   }
 }
 
-function temporaryFailure(error) {
-  return error.name === 'TimeoutError' || /^OPENAI_(?:408|5\d\d|429$)/u.test(error.code ?? '') ||
+export function isTemporaryModelFailure(error) {
+  return error.name === 'TimeoutError' || /^OPENAI_(?:408|5\d\d|429(?:_RATE_LIMIT_EXCEEDED)?$)/u.test(error.code ?? '') ||
     (error instanceof TypeError && (error.message === 'fetch failed' || error.message === 'terminated'));
 }
 
@@ -335,7 +335,7 @@ export function tutorFailure(error) {
       ['OUTPUT_LIMIT', 'INCOMPLETE_RESPONSE'].includes(error.code)) {
     return {status: 502, error: '풀이를 표시할 수 있는 형식으로 받지 못했어요. 같은 답을 다시 보내 주세요.'};
   }
-  if (temporaryFailure(error)) {
+  if (isTemporaryModelFailure(error)) {
     return {status: 503, error: '풀이 응답이 지연되거나 중단됐어요. 같은 답을 다시 보내 주세요.'};
   }
   return null;
@@ -365,7 +365,7 @@ export async function askTutor(input, previous, fetcher) {
       } catch (error) {
         const malformed = error instanceof SyntaxError || error instanceof TutorDraftError;
         timeout = remaining(Math.min(timeout, 15000), reserve);
-        if (attempt || timeout < 1500 || (!malformed && !temporaryFailure(error) &&
+        if (attempt || timeout < 1500 || (!malformed && !isTemporaryModelFailure(error) &&
             !['OUTPUT_LIMIT', 'INCOMPLETE_RESPONSE'].includes(error.code))) {
           if (malformed) throw new TutorDraftError('Invalid tutor object');
           throw error;
