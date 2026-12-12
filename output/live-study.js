@@ -46,6 +46,10 @@
     물리학: '물리 상황·그래프 해석', 화학: '실험·입자 모형 해석',
     생명과학: '생명 현상·자료 해석', 지구과학: '지구·천체 관측 자료 해석'
   };
+  const practiceLabels = {
+    unchecked: '확인 문제 미시도', open: '문제 진행 중', retry: '다시 도전 중', hint: '힌트 사용 중',
+    uncertain: '판정 보류', independent: '첫 시도 성공', assisted: '힌트 후 성공', corrected: '재시도 성공'
+  };
 
   function setupChat(view, mode, post, onSaved, onNew) {
     const composer = view.querySelector('.composer');
@@ -55,6 +59,11 @@
     const empty = view.querySelector('.empty');
     const reader = element('div', 'chat-reader');
     const transcript = element('div', 'live-transcript');
+    const practicePanel = element('div', 'live-choices practice-panel');
+    practicePanel.setAttribute('role', 'group');
+    practicePanel.setAttribute('aria-label', '이해 확인');
+    practicePanel.hidden = true;
+    let practicing = false;
     const choices = element('div', 'reading-choices math-start-choices');
     const readingChoices = element('div', 'reading-choices');
     const batchChoices = element('div', 'reading-choices batch-choices');
@@ -110,7 +119,7 @@
     directLabel.append(element('span', '', '직접 입력'), directInput);
     readingChoices.append(directLabel);
     empty.before(reader);
-    reader.append(empty, transcript, batchChoices, choices, readingChoices, missingChoices, retryAnswer);
+    reader.append(empty, transcript, practicePanel, batchChoices, choices, readingChoices, missingChoices, retryAnswer);
     note.setAttribute('role', 'status');
     input.maxLength = 4000;
     send.setAttribute('aria-label', '메시지 보내기');
@@ -148,8 +157,8 @@
     function removeCompletionActions() {
       if (!completionActions) return;
       if (typeof completionActions.remove === 'function') completionActions.remove();
-      else if (Array.isArray(transcript.children)) {
-        transcript.children = transcript.children.filter(child => child !== completionActions);
+      else if (Array.isArray(reader.children)) {
+        reader.children = reader.children.filter(child => child !== completionActions);
       }
       completionActions = null;
     }
@@ -159,7 +168,10 @@
       composer.classList.toggle('attachment-entry', !followup);
       send.disabled = !enabled || Boolean(pending) || preparing;
       updateCheck();
-      material.lock(Boolean(pending) || preparing);
+      material.lock(Boolean(pending) || preparing || practicing);
+      for (const control of practicePanel.children) {
+        if (control.type === 'button') control.disabled = !enabled || Boolean(pending) || preparing;
+      }
       note.textContent = message ?? (!enabled ? 'GPT 연결을 준비 중입니다.' :
         !problem && !turns ? '카메라, 파일, 갤러리 중 하나로 문제를 가져오세요.' : '');
     }
@@ -275,6 +287,43 @@
       empty.hidden = true;
       return node;
     }
+    function showPractice(turn, answering = Boolean(turn.practice?.pending)) {
+      const exercise = turn.practice;
+      practicing = answering;
+      input.placeholder = answering ? '확인 문제의 답과 이유를 함께 적어 주세요.' : initialPlaceholder;
+      practicePanel.replaceChildren();
+      practicePanel.hidden = mode !== 'think' || Boolean(turn.readingCheck) || turn.lesson === 'clarify';
+      if (practicePanel.hidden) return;
+      const action = (label, handler) => {
+        const control = button(label);
+        control.addEventListener('click', () => {
+          if (!enabled || preparing || pending) return;
+          if (material.hasAttachment?.()) return update('첨부한 자료를 먼저 보내거나 지워 주세요.');
+          return handler();
+        });
+        practicePanel.append(control);
+      };
+      const request = (kind, label) => action(label, () => {
+        if (kind === 'start' && input.value.trim()) return update('작성 중인 질문을 먼저 보내거나 지워 주세요.');
+        return sendTurn(label, label, null, kind);
+      });
+      if (exercise?.pending) {
+        if (answering) request('hint', '힌트 받기');
+        action(answering ? '원래 학습으로 돌아가기' : '확인 문제 이어 풀기', () => {
+          if (input.value.trim()) return update('작성 중인 내용을 먼저 보내거나 지워 주세요.');
+          showPractice(turn, !answering);
+          update();
+          input.focus();
+        });
+      } else {
+        const lead = exercise ? '같은 개념을 다른 문제에 적용해 볼까요?' :
+          turn.lesson === 'solution' ? '해설을 봤어요. 이번에는 혼자 풀어 볼까요?' :
+          turn.lesson === 'guide' || turn.lesson === 'diagnose' ? '지금 단계만 따로 연습할 수 있어요.' :
+          readingSubject(currentSubject) ? '읽은 내용을 내 말로 설명해 볼까요?' : '새 문제에 직접 적용해 볼까요?';
+        practicePanel.append(element('p', 'practice-lead', lead));
+        request('start', exercise ? '한 문제 더 풀기' : '혼자 풀어보기');
+      }
+    }
     function assistantTurn(turn, active = true, draft) {
       clearCheck();
       removeCompletionActions();
@@ -282,6 +331,12 @@
         draft.removeAttribute('aria-hidden');
         renderAnswer(draft, turn.answer);
       } else message('assistant', turn.answer);
+      if (turn.practice) {
+        const {result, attempts, hints} = turn.practice;
+        transcript.append(element('p', 'practice-result', '확인 문제 · ' + practiceLabels[result] +
+          ' · 시도 ' + attempts + '회 · 힌트 ' + hints + '회'));
+      }
+      if (active) showPractice(turn);
       if (turn.readingCheck) {
       const {question, choices: options} = turn.readingCheck;
       const group = element('div', 'reading-choices literature-check');
@@ -304,16 +359,18 @@
       updateCheck();
       return;
       }
-      if (active && readingSubject(currentSubject) && (currentGenre !== '문학' || turn.literatureComplete === true)) {
+      if (active && !practicing && readingSubject(currentSubject) &&
+          (currentGenre !== '문학' || turn.literatureComplete === true || turn.practice)) {
         completionActions = element('div', 'reading-choices lesson-actions');
         completionActions.setAttribute('role', 'group');
         completionActions.setAttribute('aria-label', '해설 후 선택');
-        const finish = button('학습 완료하기');
+        const finish = button(mode === 'think' ? '여기서 마치기' : '학습 완료하기');
         const ask = button('추가 질문하기');
         const personalize = button('학습 형식 조정하기');
         completionActions.append(finish, ask, personalize);
         finish.addEventListener('click', () => {
           finished = true;
+          practicePanel.hidden = true;
           completionActions.replaceChildren(element('p', 'reading-question', '학습을 마무리했어요. 새 학습은 새 질문에서 시작할 수 있어요.'));
           update('학습을 마무리했어요.');
           scrollToLatest();
@@ -327,7 +384,7 @@
           scrollToLatest();
         });
         personalize.addEventListener('click', () => showLearningStyleFeedback(completionActions));
-        transcript.append(completionActions);
+        reader.append(completionActions);
       }
     }
     function showLearningStyleFeedback(container) {
@@ -553,6 +610,9 @@
       if (pending || preparing || !batch || batch.done.has(item)) return;
       id = retry = null;
       turns = 0;
+      practicing = finished = false;
+      practicePanel.hidden = true;
+      removeCompletionActions();
       clearCheck();
       writing = false;
       batch.current = item;
@@ -642,6 +702,8 @@
       id = thread?.id;
       turns = thread?.turns.length ?? 0;
       finished = false;
+      practicing = false;
+      practicePanel.hidden = true;
       removeCompletionActions();
       currentSubject = currentGenre = '';
       const firstQuestion = thread?.turns[0]?.question ?? '';
@@ -997,18 +1059,21 @@
       }
       await sendTurn(encodeQuestion(finalContext), '', preparation);
     }
-    async function sendTurn(question, response = '', preparation = null) {
+    async function sendTurn(question, response = '', preparation = null, practice) {
       id ??= crypto.randomUUID();
       const wasChoice = !choices.hidden;
       const wasReadingChoice = !readingChoices.hidden;
-      const attempt = retry?.question === question ? retry : {id, mode, turnCount: turns, question, requestId: crypto.randomUUID()};
+      const attempt = retry?.question === question && retry.practice === practice ? retry :
+        {id, mode, turnCount: turns, question, requestId: crypto.randomUUID(), ...(practice && {practice})};
+      const savedInput = input.value;
       finished = false;
-      removeCompletionActions();
+      if (completionActions) completionActions.hidden = true;
       retry = pending = attempt;
       choices.hidden = readingChoices.hidden = true;
       input.value = '';
       const bubble = response ? message('user', response) : null;
-      update('응답을 작성하고 있어요.');
+      update(practice === 'start' ? '확인 문제를 만들고 있어요.' :
+        practice === 'answer' ? '답과 근거를 확인하고 있어요.' : '응답을 작성하고 있어요.');
       scrollToLatest();
       let error;
       let completed;
@@ -1111,6 +1176,7 @@
         problem = null;
         if (!draft && !document.hidden) append('');
         assistantTurn(turn, true, draft);
+        if (practice === 'hint') input.value ||= savedInput;
         if (draft && !document.hidden) followAnswer();
       } catch (failure) {
         if (pending !== attempt) return;
@@ -1120,7 +1186,9 @@
         choices.hidden = !wasChoice;
         readingChoices.hidden = !wasReadingChoice;
         retryAnswer.hidden = !problem;
-        if (writing || !wasReadingChoice) input.value ||= problem?.request?.response || response;
+        if (completionActions) completionActions.hidden = false;
+        if (practice) input.value ||= savedInput;
+        else if (writing || !wasReadingChoice) input.value ||= problem?.request?.response || response;
       } finally {
         if (pending === attempt) { pending = null; update(error); }
       }
@@ -1150,6 +1218,10 @@
     async function submit(value) {
       if (!enabled || pending || preparing || (!turns && !writing)) return;
       const content = value.trim();
+      if (practicing) {
+        if (content) await sendTurn(content, content, null, 'answer');
+        return;
+      }
       if (!content && !material.hasAttachment()) return;
       const current = revision;
       const request = new AbortController();
@@ -1343,7 +1415,9 @@
         const open = button('', 'study-history-open');
         const label = record.mode === 'think' ? '심층해석' : '간단해설';
         const date = record.updatedAt ? ' · ' + timeLabel.format(new Date(record.updatedAt)) : '';
-        open.append(element('strong', '', record.title), element('small', '', label + date));
+        const result = practiceLabels[record.practiceResult];
+        open.append(element('strong', '', record.title), element('small', '', label + date +
+          (result ? ' · ' + (record.practiceResult === 'unchecked' ? result : '최근 확인 ' + result) : '')));
         open.addEventListener('click', () => openThread(record.id));
         const rename = button('수정', 'account-secondary');
         rename.setAttribute('aria-label', record.title + ' 제목 수정');

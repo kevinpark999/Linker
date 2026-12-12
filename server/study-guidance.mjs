@@ -1,5 +1,5 @@
-import { add, equal, exactNumber, multiply, negate, rational } from './polynomial.mjs';
-import { checkRoot, readCandidates } from './study-polynomial.mjs';
+import { equal, exactNumber } from './polynomial.mjs';
+import { checkDiscriminant, checkRoot, discriminantOf, readCandidates } from './study-polynomial.mjs';
 
 export const verificationTargets = [
   'equation-root', 'discriminant', 'upper-bound', 'lower-bound', 'upper', 'lower',
@@ -23,9 +23,8 @@ function valueCheck(problem, target) {
   if (problem.type === 'equation' || problem.type === 'bounded-area') {
     if (target === 'equation-root') return candidate => checkRoot(problem, candidate);
     if (target === 'discriminant' && problem.difference.length === 3) {
-      const [c, b, a] = problem.difference;
-      const expected = add(multiply(b, b), negate(multiply(rational(4n), multiply(a, c))));
-      return candidate => !candidate.factor && equal(candidate, expected);
+      const expected = discriminantOf(problem.difference);
+      return candidate => checkDiscriminant(expected, candidate);
     }
   }
   if (problem.type === 'definite-integral' || problem.type === 'bounded-area') {
@@ -52,12 +51,16 @@ export function verifySubmittedValues(problem, question, {target, values}) {
   const check = valueCheck(problem, target);
   if (!check) return null;
   const results = [];
+  const submitted = [];
   try {
     for (const literal of values) {
       if (typeof literal !== 'string' || !literal.trim() || literal.length > 80 || !hasLiteral(question, literal.trim())) return null;
       const candidates = readCandidates(literal);
       if (!candidates) return null;
-      results.push({literal, matches: candidates.map(check)});
+      const matches = candidates.map(check);
+      if (matches.includes(null)) return null;
+      submitted.push(...candidates);
+      results.push({literal, matches});
     }
   } catch (error) {
     if (error instanceof RangeError) return null;
@@ -65,7 +68,14 @@ export function verifySubmittedValues(problem, question, {target, values}) {
   }
   const matches = results.flatMap(result => result.matches);
   const outcome = matches.every(Boolean) ? 'correct' : matches.some(Boolean) ? 'partial' : 'incorrect';
-  return {target, outcome, results};
+  const verification = {target, outcome, results};
+  if (target === 'equation-root' && outcome === 'correct') {
+    // For a quadratic with irrational roots the sign of the radical distinguishes
+    // the two branches even when the student writes equivalent radicals differently.
+    const distinct = new Set(submitted.map(value => value.factor ? (value.factor.n > 0n ? '+' : '-') : exactNumber(value)));
+    verification.allRootsFound = problem.answer !== 'all-real' && distinct.size === (problem.roots?.length ?? 2);
+  }
+  return verification;
 }
 
 // A candidate, its count and the selected root are different quantities. Only

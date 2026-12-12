@@ -1,6 +1,8 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { askGPT, askStudyReply, askTutor, chatInput } from './services.mjs';
 import { readTutorAnswer } from './deep-study.mjs';
+import { practicePrefix, practiceTurn, practicePending, publicPractice, readPractice } from './study-practice.mjs';
+import { studyProblemContext } from './study-math.mjs';
 import { displayStudyTitle, studyTitle } from './study-title.mjs';
 import { lockedTransaction } from './study-profile.mjs';
 import { uploadedStudyMaterial, usesMathTutor } from './study-subjects.mjs';
@@ -17,10 +19,12 @@ const changed = { status: 409, body: { error: '다른 화면에서 대화가 변
 export async function studyOverview(db, userId) {
   const [folders, threads, timer, activity] = await Promise.all([
     db.query('select id, name from public.study_folders where user_id = $1 order by name, id', [userId]),
-    db.query(`select t.id, t.folder_id as "folderId", t.mode, t.title, t.updated_at as "updatedAt", s.question
+    db.query(`select t.id, t.folder_id as "folderId", t.mode, t.title, t.updated_at as "updatedAt", s.question,
+        (select p.answer from public.study_turns p where p.thread_id = t.id and p.user_id = t.user_id
+          and t.mode = 'think' and p.answer like $2 order by p.position desc limit 1) as "lastPractice"
       from public.study_threads t left join public.study_turns s
         on s.thread_id = t.id and s.user_id = t.user_id and s.position = 1
-      where t.user_id = $1 and t.turn_count > 0 order by t.updated_at desc, t.id`, [userId]),
+      where t.user_id = $1 and t.turn_count > 0 order by t.updated_at desc, t.id`, [userId, practicePrefix + '%']),
     db.query(`select id, started_at as "startedAt" from public.study_sessions
       where user_id = $1 and ended_at is null`, [userId]),
     db.query(`with intervals as (
@@ -43,8 +47,9 @@ export async function studyOverview(db, userId) {
       coalesce(c.think, 0) as think, coalesce(c.solve, 0) as solve
     from time_by_day t full join chats_by_day c on t.date = c.date order by date`, [userId])
   ]);
-  const records = threads.rows.map(({question, ...thread}) => ({
-    ...thread, title: displayStudyTitle(thread.title, question)
+  const records = threads.rows.map(({question, lastPractice, ...thread}) => ({
+    ...thread, title: displayStudyTitle(thread.title, question),
+    ...(thread.mode === 'think' && {practiceResult: readPractice(lastPractice)?.result ?? 'unchecked'})
   }));
   return { folders: folders.rows, threads: records, timer: timer.rows[0] ?? null, days: activity.rows };
 }
@@ -63,7 +68,11 @@ export async function recordStudyTime(db, userId, elapsedMs) {
 }
 
 function publicTurn(turn, tutorMode, literature, mode) {
-  if (tutorMode) return {...turn, answer: readTutorAnswer(turn.answer).answer};
+  if (mode === 'think' && turn.answer.startsWith(practicePrefix)) return {...turn, ...publicPractice(turn.answer)};
+  if (tutorMode) {
+    const {answer, state} = readTutorAnswer(turn.answer);
+    return {...turn, answer, ...(state && {lesson: state.status === 'complete' ? 'solution' : state.status})};
+  }
   const reading = literature && readLiteratureTurn(turn.answer);
   if (!reading) return turn;
   const {reply, check, complete} = reading;
@@ -182,12 +191,14 @@ function readPreparedOpening(userId, question, prepared) {
   return prepared;
 }
 
-export async function studyChat(db, userId, { id, requestId, mode, question, turnCount, folderId = null, prepared }, fetcher = fetch, onDelta) {
+export async function studyChat(db, userId, { id, requestId, mode, question, turnCount, folderId = null, prepared, practice }, fetcher = fetch, onDelta) {
   const content = typeof question === 'string' ? question.trim() : '';
   if (!isStudyId(id) || !isStudyId(requestId) || !['think', 'solve'].includes(mode) ||
       !Number.isSafeInteger(turnCount) || turnCount < 0 || turnCount > 2147483646 || !content || content.length > 4000) {
     return bad('질문 입력을 확인해 주세요.');
   }
+  if (practice !== undefined && (mode !== 'think' || !turnCount || prepared ||
+      !['start', 'hint', 'answer'].includes(practice))) return bad('이해 확인 요청을 확인해 주세요.');
   if (turnCount === 0) {
     if (folderId !== null && !isStudyId(folderId)) return bad('폴더를 확인해 주세요.');
     const title = studyTitle(content);
@@ -208,14 +219,26 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
   const deepLiterature = mode === 'think' && literature;
   const previousResult = async () => (await db.query(`select position, question, answer from public.study_turns
     where thread_id = $1 and user_id = $2 and request_id = $3`, [id, userId, requestId])).rows[0];
-  const matchingTurn = turn => turn && turn.question === content && turn.position === turnCount + 1
-    ? {status: 200, body: publicTurn(turn, tutorMode, literature, mode)} : changed;
+  const matchingTurn = turn => {
+    if (!turn || turn.question !== content || turn.position !== turnCount + 1) return changed;
+    const body = publicTurn(turn, tutorMode, literature, mode);
+    if (body.practice) {
+      const action = {open: 'start', hint: 'hint'}[body.practice.result] ?? 'answer';
+      if (practice !== action) return changed;
+    } else if (practice) return changed;
+    return {status: 200, body};
+  };
   const repeated = await previousResult();
   if (repeated) return matchingTurn(repeated);
   if (thread.turn_count !== turnCount) return changed;
-  const { rows } = turnCount === 0 ? {rows: []} : await db.query(`select question, answer from public.study_turns
+  // Keep seven actual lesson turns even after a long independent exercise.
+  const { rows: recent } = turnCount === 0 ? {rows: []} : await db.query(`select question, answer from public.study_turns
     where user_id = $1 and thread_id = $2 and position <= $3
-      and (position = 1 or position > $3 - 7) order by position`, [userId, id, turnCount]);
+      and (position in (1, $3) or position in (
+        select position from public.study_turns where user_id = $1 and thread_id = $2 and position <= $3
+          and answer not like $4 order by position desc limit 7
+      )) order by position`, [userId, id, turnCount, practicePrefix + '%']);
+  const rows = recent.filter(row => !row.answer.startsWith(practicePrefix));
   const history = tutorMode ? rows.map(row => ({...row, ...readTutorAnswer(row.answer)})) : rows;
   const messages = history.flatMap(row => [
     {role: 'user', content: row.question},
@@ -237,7 +260,18 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
       preferences.map(value => `「${value}」`).join(' / ') + ' 학생의 현재 요청과 충돌하면 현재 요청을 우선한다.';
   }
   let answer, title;
-  if (tutorMode) {
+  if (practice) {
+    const previous = readPractice(recent.at(-1)?.answer);
+    const latest = rows.at(-1);
+    if (!latest || (practice === 'start' ? practicePending(previous) : !practicePending(previous))) return changed;
+    const lesson = publicTurn(latest, tutorMode, literature, mode);
+    if (lesson.readingCheck || lesson.lesson === 'clarify') return bad('먼저 진행 중인 질문에 답해 주세요.');
+    const material = uploadedStudyMaterial(firstQuestion);
+    const source = tutorMode ? studyProblemContext(messages, history.at(-1).state).source : firstQuestion;
+    answer = await practiceTurn({action: practice, subject: material?.subject ?? '수학', source,
+      lesson: lesson.answer, previous, student: content}, fetcher);
+    if (!answer) return {status: 422, body: {error: '이해 확인을 준비하지 못했어요. 원래 학습을 이어가거나 다시 시도해 주세요.'}};
+  } else if (tutorMode) {
     const previous = history.at(-1)?.state ?? null;
     const turn = await askTutor(input, previous, fetcher);
     ({stored: answer, title} = turn);

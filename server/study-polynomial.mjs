@@ -17,6 +17,9 @@ function normalizeSource(source) {
     .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+/gu, text => '^' + digits(text, superscript))
     .normalize('NFKC')
     .replaceAll('**', '').replace(/\$/gu, '').replace(/[−–]/gu, '-')
+    // Keep the boundary in plain text before "10 x" and "1 0x" become indistinguishable.
+    .replace(/(∫\s*_\s*(?:\{[^{}]+\}|-?\d+)\s*\^\s*)(-?\d+)(?=\s)/gu, '$1{$2}')
+    .replace(/(\\int\s*_\s*(?:\{[^{}]+\}|-?\d+)\s*\^\s*)(\d)(?=\s|\\[,;! ])/gu, '$1{$2}')
     .replace(/\\(?:left|right|quad|[,;!()[\]])/gu, '')
     .replace(/\\(?:cdot|times)|[·×]/gu, '*').replace(/\\int/gu, '∫')
     .replace(/([a-z)])\^\{(\d{1,2})\}/gu, '$1^$2')
@@ -50,6 +53,20 @@ function integerSqrt(value) {
     next = (current + value / current) / 2n;
   }
   return current;
+}
+
+export function discriminantOf([c, b, a]) {
+  return add(multiply(b, b), negate(multiply(rational(4n), multiply(a, c))));
+}
+
+export function checkDiscriminant(expected, candidate) {
+  if (candidate.factor) return false;
+  if (equal(candidate, expected)) return true;
+  // Multiplying an equation by k multiplies its discriminant by k².
+  // Without the student's transformed equation, a rational square ratio is inconclusive.
+  if (!expected.n || !candidate.n || (expected.n < 0n) !== (candidate.n < 0n)) return false;
+  const ratio = divide(candidate, expected);
+  return integerSqrt(ratio.n) ** 2n === ratio.n && integerSqrt(ratio.d) ** 2n === ratio.d ? null : false;
 }
 
 function equationSolutions({left, right, difference}) {
@@ -92,7 +109,7 @@ function integralParts(text, allowBare) {
     text.match(/^(?:다음)?정적분의값을구하시오[.:](.+)$/u)?.[1];
   const body = framed ?? (allowBare ? text.replace(/[.!]$/u, '') : '');
   const [, lowerBraced, lowerPlain, upperBraced, upperPlain, integrand, variable] =
-    body.match(/^∫_(?:\{([^{}]+)\}|(-?\d{1,3}))\^(?:\{([^{}]+)\}|(-?\d))(.+)d([a-z])$/u) ?? [];
+    body.match(/^∫_(?:\{([^{}]+)\}|(-?\d{1,3}))\^(?:\{([^{}]+)\}|(-?\d)(?!\d))(.+)d([a-z])$/u) ?? [];
   if (!variable) return null;
   const lower = boundValue(lowerBraced ?? lowerPlain);
   const upper = boundValue(upperBraced ?? upperPlain);
@@ -149,6 +166,10 @@ export function readCandidates(literal) {
     .replace(/^\(\((-?\d+)\)\/\((\d+)\)\)$/u, '$1/$2');
   const simple = readNumber(text);
   if (simple) return [simple];
+  if (text.startsWith('±')) {
+    const magnitude = readNumber(text.slice(1));
+    if (magnitude && magnitude.n >= 0n) return [magnitude, negate(magnitude)];
+  }
   const fraction = text.match(/^\(\(([^()]+)\)\/\((\d+)\)\)$/u) ??
     text.match(/^\(([^()]+)\)\/(\d{1,12})$/u) ?? text.match(/^([+±-]?\d*√\d+)\/(\d{1,12})$/u);
   const match = (fraction?.[1] ?? text).match(/^(?:(-?\d{1,12})(?=[+±-]))?([+±-]?)(\d{1,12})?√(\d{1,24})$/u);
@@ -182,7 +203,7 @@ function equationText(problem) {
   if (answer === 'all-real') return rearranged + ' 모든 실수가 원래 식을 만족합니다.';
   if (answer === 'none') {
     return rearranged + (discriminant === undefined ? ' 좌변이 0이 아닌 상수이므로 실수 해가 없습니다.' :
-      ' 판별식이 ' + inline(String(discriminant)) + '이므로 실근이 없습니다.');
+      ' 판별식이 ' + inline(texNumber(discriminantOf(difference))) + '이므로 실근이 없습니다.');
   }
   if (!roots) {
     const formula = (center.n ? texNumber(center) : '') + '\\pm' + (equal(scale, one) ? '' : texNumber(scale)) + '\\sqrt{' + discriminant + '}';

@@ -3,7 +3,7 @@ import test from 'node:test';
 import { confirmedSolutionTurn, readTutorAnswer, tutorResponse } from '../server/deep-study.mjs';
 import { checkedStudyProblem } from '../server/study-math.mjs';
 import { verifiedRootSelection, verifySubmittedValues } from '../server/study-guidance.mjs';
-import { prepareStudyOpening, studyChat, studyThread } from '../server/study.mjs';
+import { prepareStudyOpening, studyChat, studyOverview, studyThread } from '../server/study.mjs';
 import { askStudyReply, askTutor, chatInput, tutorFailure } from '../server/services.mjs';
 import { readLiteratureTurn, storeLiteratureTurn } from '../server/literature-study.mjs';
 import { TutorMathFormatError, normalizeTutorMath } from '../server/tutor-math-format.mjs';
@@ -71,6 +71,99 @@ function modelOutput(result) {
   return Response.json({status: 'completed', output: [{type: 'message',
     content: [{type: 'output_text', text: JSON.stringify(result)}]}]});
 }
+
+test('practice keeps the rubric private, tracks help, and resumes the original tutor after reopening', async () => {
+  const id = crypto.randomUUID();
+  const turns = [];
+  const db = studyDatabase(id, turns);
+  const opening = '[사고 모드 시작]\n' + JSON.stringify({subject: '수학', fileName: '수학.jpg',
+    context: plan.problem, response: '교점을 구했어요.'});
+  const lesson = tutorResponse(JSON.stringify(guide), null, {source: plan.problem, latest: opening});
+  turns.push({question: opening, answer: lesson.stored, position: 1});
+  const request = (practice, question) => ({mode: 'think', id, requestId: crypto.randomUUID(), turnCount: turns.length, practice, question});
+  const send = (body, replies) => studyChat(db, 'student', body, async (_, options) => {
+    const payload = JSON.parse(options.body);
+    const name = payload.text.format.name;
+    assert.ok(Object.hasOwn(replies, name), name);
+    if (name === 'practice_review') assert.doesNotMatch(options.body, /비공개 기준/u);
+    return modelOutput(replies[name]);
+  });
+  const draft = {prompt: '다른 두 함수의 위아래를 비교하고 이유를 써 보세요.', criteria: '비공개 기준'};
+  const correct = {practice_feedback: {verdict: 'correct', feedback: '값을 비교한 근거가 정확해요.'},
+    practice_review: {supported: true}};
+  assert.equal((await send(request('answer', '통과'), {})).status, 409);
+  const start = request('start', '혼자 풀어보기');
+  const opened = await send(start, {practice_question: draft});
+  assert.equal(opened.body.practice.result, 'open');
+  assert.equal(opened.body.answer, draft.prompt);
+  assert.deepEqual(await send(start, {}), opened);
+  assert.equal((await send({...start, practice: 'answer'}, {})).status, 409);
+  assert.equal((await send(request('start', '다시'), {})).status, 409);
+  const hint = await send(request('hint', '힌트 받기'), {practice_hint: {hint: '사이의 값을 대입해 보세요.'}});
+  assert.equal(hint.body.practice.hints, 1);
+  const retry = await send(request('answer', '이해했어요'), {
+    practice_feedback: {verdict: 'retry', feedback: '어느 쪽이 더 크죠?'}
+  });
+  assert.equal(retry.body.practice.result, 'retry');
+  const reopened = await studyThread(db, 'student', id);
+  assert.doesNotMatch(JSON.stringify(reopened.body), /비공개 기준|심층해석 기록|이해 확인 v1/u);
+  assert.deepEqual(reopened.body.turns.at(-1).practice, retry.body.practice);
+  const completed = await send(request('answer', '한 점에서 직선의 값이 더 커요.'), correct);
+  assert.deepEqual(completed.body.practice, {result: 'assisted', attempts: 2, hints: 1, pending: false});
+  assert.equal((await send(request('hint', '힌트'), {})).status, 409);
+  await send(request('start', '한 문제 더'), {practice_question: draft});
+  const success = await send(request('answer', '한 점에서 직선의 값이 더 커요.'), correct);
+  assert.equal(success.body.practice.result, 'independent');
+  const overview = await studyOverview({query: async sql => ({rows: sql.includes('as "lastPractice"') ?
+    [{title: '학습', mode: 'think', question: opening, lastPractice: turns.at(-1).answer},
+      {title: '다른 학습', mode: 'think', question: opening, lastPractice: null}] : []})}, 'student');
+  assert.deepEqual(overview.threads.map(t => t.practiceResult), ['independent', 'unchecked']);
+  assert.doesNotMatch(JSON.stringify(overview), /비공개 기준/u);
+  await send(request('start', '한 문제 더'), {practice_question: draft});
+  await send(request('answer', '그냥 찍었어요.'), {
+    practice_feedback: {verdict: 'retry', feedback: '두 값을 비교해 볼까요?'}
+  });
+  const corrected = await send(request('answer', '한 점에서 직선의 값이 더 커요.'), correct);
+  assert.deepEqual(corrected.body.practice, {result: 'corrected', attempts: 2, hints: 0, pending: false});
+  const resumed = await studyChat(db, 'student', request(undefined, '원래 문제에서 다음은요?'), async (_, options) => {
+    const payload = JSON.parse(options.body);
+    assert.doesNotMatch(options.body, /비공개 기준|이해 확인 v1|힌트 받기|어느 쪽이 더 크죠/u);
+    if (payload.text.format.name === 'study_turn_meaning') return modelOutput({ambiguous: false, text: '다음 단계'});
+    if (payload.text.format.name === 'study_reply_review') return modelOutput({allowed: true, relation: 'aligned', progress: 'ok'});
+    assert.equal(payload.text.format.name, 'deep_study_turn');
+    assert.match(payload.input.at(-2).content, /"step":2/u);
+    return modelOutput({...guide, plan: null, calculation: null});
+  });
+  assert.equal(resumed.body.lesson, 'guide');
+});
+
+test('every subject can use a written exercise and an unsupported success is withheld', async () => {
+  for (const subject of ['국어', '영어', '과학', '사회', '기타']) {
+    const id = crypto.randomUUID();
+    const opening = '[사고 모드 시작]\n' + JSON.stringify({subject, fileName: '자료.jpg', context: '수업 자료'});
+    const turns = [{question: opening, answer: '수업 해설', position: 1}];
+    const db = studyDatabase(id, turns);
+    const request = (practice, question) => ({mode: 'think', id, requestId: crypto.randomUUID(), turnCount: turns.length, practice, question});
+    const start = request('start', '혼자 풀어보기');
+    assert.equal((await studyChat(db, 'student', {...start, mode: 'solve'})).status, 400);
+    const empty = await studyChat(db, 'student', start, async () => modelOutput({prompt: '', criteria: ''}));
+    assert.equal(empty.status, 422);
+    assert.equal(turns.length, 1);
+    const first = await studyChat(db, 'student', start, async (_, {body}) => {
+      const context = JSON.parse(JSON.parse(body).input[0].content);
+      assert.equal(context.subject, subject);
+      assert.equal(context.lesson, '수업 해설');
+      return modelOutput({prompt: '어떤 근거가 있을까요?', criteria: '근거'});
+    });
+    assert.equal(first.body.practice.pending, true);
+    const result = await studyChat(db, 'student', request('answer', '답'), async (_, {body}) =>
+      modelOutput(JSON.parse(body).text.format.name === 'practice_review' ? {supported: false} :
+        {verdict: 'correct', feedback: '잘했어요.'}));
+    assert.equal(result.body.practice.result, 'uncertain');
+    assert.doesNotMatch(result.body.answer, /잘했어요/u);
+    assert.equal(result.body.practice.pending, true);
+  }
+});
 
 test('science opening reserves the answer and an exhausted hint retries without duplicating streamed text', async () => {
   const id = '10000000-0000-4000-8000-000000000099';

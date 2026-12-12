@@ -55,6 +55,12 @@
 #study-screens .history-row .history-item>span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #study-screens .live-choices{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:10px}
 #study-screens .live-choices button{padding:7px 10px;border:1px solid var(--line);border-radius:6px;background:var(--soft);color:var(--ink)}
+#study-screens .practice-panel{align-items:center;border-top:1px solid var(--line);padding:14px 0 4px;margin-top:14px}
+#study-screens .practice-panel button{min-height:42px;font:inherit;font-size:13px}
+#study-screens .practice-panel button:first-of-type{background:var(--ink);color:var(--page);border-color:var(--ink)}
+#study-screens .practice-panel button:disabled{opacity:.55;cursor:default}
+#study-screens .practice-lead{flex:1 1 190px;color:var(--ink);font-size:13px;line-height:1.5;margin:0}
+#study-screens .practice-result{font-size:12px;color:var(--secondary);margin:0 0 12px}
 #study-screens .reading-choices{display:grid;gap:6px;margin:8px 0 14px}
 #study-screens :is(.live-choices,.reading-choices)[hidden]{display:none}
 @media (prefers-reduced-motion:no-preference){

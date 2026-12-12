@@ -51,19 +51,25 @@ function setupAttachmentChat(post = () => assert.fail('Nothing should be submitt
     append(...nodes) { this.children.push(...nodes); }
     replaceChildren(...nodes) { this.children = nodes; }
     before() {}
+    focus() {}
     setAttribute() {}
     addEventListener(event, handler) { this.handlers[event] = handler; }
   }
   const nodes = [];
   const document = {hidden: true, addEventListener() {}, removeEventListener() {},
     createElement(tag) { const node = new Element(); node.tag = tag; nodes.push(node); return node; }};
-  const view = {querySelector: () => new Element()};
+  const fields = new Map();
+  const view = {querySelector: selector => {
+    if (!fields.has(selector)) fields.set(selector, new Element());
+    return fields.get(selector);
+  }};
   let material;
   let pickerOpened = false;
   const window = {
     linkerMaterial(view, post, hooks) {
       material = hooks;
-      return {reset() {}, lock() {}, enable() {}, openFiles() { pickerOpened = true; }};
+      return {reset() {}, lock() {}, enable() {}, hasAttachment: () => false, prepare: async value => value,
+        openFiles() { pickerOpened = true; }};
     },
     linkerMathText(node, text) { node.textContent = (node.textContent || '') + text; }
   };
@@ -74,8 +80,52 @@ function setupAttachmentChat(post = () => assert.fail('Nothing should be submitt
   const route = (path, body, options) => body.action === 'check-opening' ? checkOpening(body) : post(path, body, options);
   const chat = window.setupChat(view, mode, route, () => {}, () => {});
   chat.enable(true);
-  return {chat, material, nodes, pickerOpened: () => pickerOpened};
+  return {chat, material, nodes, fields, pickerOpened: () => pickerOpened};
 }
+
+test('a learner can answer, request help without losing a draft, or resume the lesson', async () => {
+  const calls = [];
+  const {chat, nodes, fields} = setupAttachmentChat(async (_, request) => {
+    calls.push(request);
+    const result = {start: 'open', hint: 'hint', answer: 'assisted'}[request.practice];
+    return {position: request.turnCount + 1, answer: '안내', ...(result && {practice: {
+      result, attempts: Number(result === 'assisted'), hints: Number(result !== 'open'), pending: result !== 'assisted'
+    }})};
+  }, undefined, undefined, 'think');
+  const thread = {id: crypto.randomUUID(), turns: [{question: 'x²=4', answer: '두 근입니다.', lesson: 'solution'}]};
+  chat.open(thread);
+  const panel = nodes.find(node => node.className === 'live-choices practice-panel');
+  const press = label => panel.children.find(node => node.textContent === label).handlers.click();
+  const input = fields.get('.message');
+  assert.equal(panel.hidden, false);
+  await press('혼자 풀어보기');
+  assert.match(input.placeholder, /답과 이유/u);
+  input.value = '제곱하면';
+  await press('힌트 받기');
+  assert.equal(input.value, '제곱하면');
+  input.value += ' 9가 되므로 두 근이에요.';
+  await fields.get('.send').handlers.click();
+  assert.deepEqual(calls.map(c => c.practice), ['start', 'hint', 'answer']);
+  assert.equal(calls[2].question, '제곱하면 9가 되므로 두 근이에요.');
+  assert.ok(nodes.some(node => node.className === 'practice-result' && node.textContent.includes('힌트 후 성공')));
+  chat.open({...thread, turns: [...thread.turns, {question: '혼자 풀어보기', answer: '확인 문제',
+    practice: {result: 'open', attempts: 0, hints: 0, pending: true}}]});
+  await press('원래 학습으로 돌아가기');
+  input.value = '원래 풀이로 돌아가요.';
+  await fields.get('.send').handlers.click();
+  assert.equal(calls.at(-1).practice, undefined);
+  assert.equal(calls.at(-1).turnCount, 2);
+});
+
+test('a pending literature choice and quick mode never open a second exercise', () => {
+  for (const mode of ['think','solve']) {
+    const {chat, nodes} = setupAttachmentChat(undefined, undefined, undefined, mode);
+    const turn = {question: '문학', answer: '해설'};
+    if (mode === 'think') turn.readingCheck = {question: '누구인가요?', choices: ['가', '나', '다']};
+    chat.open({id: crypto.randomUUID(), turns: [turn]});
+    assert.equal(nodes.find(node => node.className === 'live-choices practice-panel').hidden, true);
+  }
+});
 
 test('an interrupted math turn is resent once using the same request ID', async () => {
   const sent = [];
