@@ -83,48 +83,25 @@ function setupAttachmentChat(post = () => assert.fail('Nothing should be submitt
   return {chat, material, nodes, fields, pickerOpened: () => pickerOpened};
 }
 
-test('a learner can answer, request help without losing a draft, or resume the lesson', async () => {
-  const calls = [];
+test('deep study keeps the regular composer after lessons and restored exercise history', async () => {
+  const sent = [];
   const {chat, nodes, fields} = setupAttachmentChat(async (_, request) => {
-    calls.push(request);
-    const result = {start: 'open', hint: 'hint', answer: 'assisted'}[request.practice];
-    return {position: request.turnCount + 1, answer: '안내', ...(result && {practice: {
-      result, attempts: Number(result === 'assisted'), hints: Number(result !== 'open'), pending: result !== 'assisted'
-    }})};
+    sent.push(request);
+    return {position: request.turnCount + 1, answer: '추가 설명'};
   }, undefined, undefined, 'think');
-  const thread = {id: crypto.randomUUID(), turns: [{question: 'x²=4', answer: '두 근입니다.', lesson: 'solution'}]};
-  chat.open(thread);
-  const panel = nodes.find(node => node.className === 'live-choices practice-panel');
-  const press = label => panel.children.find(node => node.textContent === label).handlers.click();
-  const input = fields.get('.message');
-  assert.equal(panel.hidden, false);
-  await press('혼자 풀어보기');
-  assert.match(input.placeholder, /답과 이유/u);
-  input.value = '제곱하면';
-  await press('힌트 받기');
-  assert.equal(input.value, '제곱하면');
-  input.value += ' 9가 되므로 두 근이에요.';
+  const id = crypto.randomUUID();
+  const turns = [{question: 'x²=4', answer: '두 근입니다.'}];
+  const noPractice = () => assert.ok(!nodes.some(node => node.className === 'live-choices practice-panel' ||
+    node.tag === 'button' && ['혼자 풀어보기', '한 문제 더 풀기'].includes(node.textContent)));
+  chat.open({id, turns});
+  noPractice();
+  chat.open({id, turns: [...turns, {question: '혼자 풀어보기', answer: '예전 문제'}]});
+  fields.get('.message').value = '원래 풀이를 설명해 주세요.';
   await fields.get('.send').handlers.click();
-  assert.deepEqual(calls.map(c => c.practice), ['start', 'hint', 'answer']);
-  assert.equal(calls[2].question, '제곱하면 9가 되므로 두 근이에요.');
-  assert.ok(nodes.some(node => node.className === 'practice-result' && node.textContent.includes('힌트 후 성공')));
-  chat.open({...thread, turns: [...thread.turns, {question: '혼자 풀어보기', answer: '확인 문제',
-    practice: {result: 'open', attempts: 0, hints: 0, pending: true}}]});
-  await press('원래 학습으로 돌아가기');
-  input.value = '원래 풀이로 돌아가요.';
-  await fields.get('.send').handlers.click();
-  assert.equal(calls.at(-1).practice, undefined);
-  assert.equal(calls.at(-1).turnCount, 2);
-});
-
-test('a pending literature choice and quick mode never open a second exercise', () => {
-  for (const mode of ['think','solve']) {
-    const {chat, nodes} = setupAttachmentChat(undefined, undefined, undefined, mode);
-    const turn = {question: '문학', answer: '해설'};
-    if (mode === 'think') turn.readingCheck = {question: '누구인가요?', choices: ['가', '나', '다']};
-    chat.open({id: crypto.randomUUID(), turns: [turn]});
-    assert.equal(nodes.find(node => node.className === 'live-choices practice-panel').hidden, true);
-  }
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].turnCount, 2);
+  assert.equal(sent[0].practice, undefined);
+  noPractice();
 });
 
 test('an interrupted math turn is resent once using the same request ID', async () => {
