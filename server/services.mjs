@@ -159,12 +159,27 @@ const providerCodes = new Set([
   'invalid_request_error', 'authentication_error', 'server_error'
 ]);
 
+// Some 401s have a null code and only describe the cause in the message.
+// Return fixed categories only. Never copy a substring from the message.
+function authenticationReason(detail) {
+  const message = typeof detail?.message === 'string' ? detail.message : '';
+  if (/leaked|compromised|exposed publicly/i.test(message)) return 'KEY_EXPOSURE';
+  if (/missing scopes?|insufficient permissions?|permission to (?:use|access)/i.test(message)) return 'MISSING_PERMISSION';
+  if (/ip (?:address|allowlist)|ip[_ ]not[_ ]allowed/i.test(message)) return 'IP_RESTRICTION';
+  if (/(?:project|organization|account).{0,100}(?:deactivated|disabled|suspended|archived)/i.test(message)) return 'ACCOUNT_DISABLED';
+  if (/api key.{0,100}(?:revoked|deactivated|disabled|expired|invalidated|deleted)/i.test(message)) return 'KEY_DISABLED';
+  if (/incorrect api key|invalid api key/i.test(message)) return 'KEY_REJECTED';
+  if (/didn.t provide an api key|missing (?:api key|bearer)|no api key provided/i.test(message)) return 'KEY_MISSING';
+  if (/(?:project|organization).{0,100}(?:mismatch|does not match|not found|not a member)|must be a member/i.test(message)) return 'PROJECT_ACCESS';
+}
+
 export class OpenAIRequestError extends Error {
   constructor(status, detail) {
     super('OpenAI request failed');
     this.status = status;
     const reason = [detail?.code, detail?.type].find(value => providerCodes.has(value));
     this.code = 'OPENAI_' + status + (reason ? '_' + reason.toUpperCase() : '');
+    if (status === 401) this.authReason = authenticationReason(detail);
     if (['model', 'reasoning.effort', 'max_output_tokens', 'input', 'text.format', 'text.format.schema',
       'input[0].content[1].file_data', 'input[0].content[1].image_url'].includes(detail?.param)) {
       this.param = detail.param;

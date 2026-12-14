@@ -483,6 +483,26 @@ test('attachment diagnostics separate provider failures without disclosing upstr
   assert.ok(!JSON.stringify(internal).includes(secret));
 });
 
+test('generic 401 diagnostics disclose only a predefined category, even when the provider echoes a key', async () => {
+  for (const [message, reason] of [
+    ['Incorrect API key provided: sk-private', 'KEY_REJECTED'],
+    ['This API key was revoked: sk-private', 'KEY_DISABLED'],
+    ['You have insufficient permissions. Missing scopes: sk-private', 'MISSING_PERMISSION'],
+    ['IP address is not allowed: sk-private', 'IP_RESTRICTION'],
+    ['Your organization was deactivated: sk-private', 'ACCOUNT_DISABLED'],
+    ['A new error containing sk-private', '']
+  ]) {
+    const error = {message, code: null, type: 'invalid_request_error'};
+    await assert.rejects(readMaterial('data:application/pdf;base64,example', async () =>
+      Response.json({error}, {status: 401}), {inspect: true}), failure => {
+      const {body} = materialReadFailure(failure);
+      assert.equal(body.reason, 'OPENAI_401_INVALID_REQUEST_ERROR' + (reason ? ' · ' + reason : ''));
+      assert.ok(!JSON.stringify(body).includes('sk-private'));
+      return true;
+    });
+  }
+});
+
 test('inspection can recover a subject without a transcript when the vision response is incomplete', async () => {
   let invocation = 0;
   const result = await readMaterial('data:image/png;base64,example', async (url, options) => {

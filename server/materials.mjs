@@ -281,6 +281,8 @@ function isIncompleteMaterialRead(error) {
 }
 
 function providerMessage(error) {
+  if (error.authReason === 'MISSING_PERMISSION') return '서버에 AI 요청 권한이 부족해요. 운영자 확인이 필요해요.';
+  if (error.authReason === 'IP_RESTRICTION') return 'AI 서비스가 서버의 접속 주소를 허용하지 않아요. 운영자 확인이 필요해요.';
   if (/_(INSUFFICIENT_QUOTA|BILLING_HARD_LIMIT_REACHED)$/.test(error.code)) return 'AI 서비스의 사용 한도가 소진됐어요. 운영자 확인이 필요해요.';
   if (error.status === 401) return '서버의 AI 인증에 실패했어요. 운영자 확인이 필요해요.';
   if (error.status === 403) return 'AI 서비스가 서버의 접근을 거부했어요. 운영자 확인이 필요해요.';
@@ -296,7 +298,7 @@ export function materialReadFailure(error, stage = '자료 처리') {
     status, body: {code, stage, reason, error: stage + ' 중 ' + message + ' (' + reason + ')'}
   });
   if (error instanceof OpenAIRequestError) {
-    const reason = error.code + (error.param ? ' · ' + error.param : '');
+    const reason = [error.code, error.authReason, error.param].filter(Boolean).join(' · ');
     const temporary = isTemporaryModelFailure(error);
     return failure(temporary ? 503 : 502, temporary ? 'MATERIAL_READ_TEMPORARY' : 'MATERIAL_PROVIDER_ERROR',
       providerMessage(error), reason);
