@@ -304,11 +304,12 @@
       updateCheck();
       return;
       }
-      if (active && readingSubject(currentSubject) && (currentGenre !== '문학' || turn.literatureComplete === true)) {
+      const readingComplete = turn.literatureComplete ?? turn.readingComplete ?? (currentGenre !== '문학');
+      if (active && readingSubject(currentSubject) && readingComplete) {
         completionActions = element('div', 'reading-choices lesson-actions');
         completionActions.setAttribute('role', 'group');
         completionActions.setAttribute('aria-label', '해설 후 선택');
-        const finish = button(mode === 'think' ? '여기서 마치기' : '학습 완료하기');
+        const finish = button('학습 완료하기');
         const ask = button('추가 질문하기');
         const personalize = button('학습 형식 조정하기');
         completionActions.append(finish, ask, personalize);
@@ -1102,8 +1103,9 @@
         directInput.value = '';
         input.placeholder = initialPlaceholder;
         // The original attachment remains visible until another conversation is opened.
-        completed = typeof turn.literatureComplete === 'boolean'
-          ? (turn.literatureComplete ? batch?.current : null) : problem;
+        const readingComplete = turn.literatureComplete ?? turn.readingComplete;
+        completed = typeof readingComplete === 'boolean'
+          ? (readingComplete ? batch?.current : null) : problem;
         if (problem && !batch) {
           problem.release?.();
           uploads.delete(problem);

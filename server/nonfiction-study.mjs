@@ -21,7 +21,8 @@ export const englishReadingResponseFormat = (requireSections, directAnswer) => (
     })), ...(requireSections && {minItems: 2})},
     summary: text,
     problem: text,
-    note: text
+    note: text,
+    complete: {type: 'boolean'}
   })
 });
 
@@ -32,7 +33,8 @@ export const englishReadingResponseInstructions = [
   'key는 대목마다 빈 배열 또는 구절 하나다. 중심 주장, 중요한 대비, 정답을 가르는 정보만 original에서 정확히 복사한다. 여섯 단어 이내의 구절을 고른다. 예를 들어 행사가 얼마나 진행되는지 묻는다면 two weeks만 강조한다. terms에는 밑줄을 그을 어려운 영어 표현과 문맥 속 뜻을 적는다. 어려운 표현이 없으면 빈 배열로 둔다.',
   'explanation에는 짧은 한국어 해설을, connection에는 구조를 이해하는 데 중요한 앞뒤 연결을 독립된 한국어 문장으로 적는다. 연결이 없으면 빈 문자열로 둔다. 두 필드에 원문 강조 태그, 눈여겨볼 표현 목록, 마크다운 강조를 넣지 않는다.',
   'summary에는 필요한 경우 읽은 대목의 요약을 적는다. problem에는 정답과 결정적 근거를 먼저 적고 오답을 ①~⑤ 중 해당 번호로 시작하는 별도 줄에 하나씩 설명한다. 순서·삽입·무관한 문장 문제에서 ①~⑤가 본문 안에 있어도 나머지 번호의 근거를 하나씩 적는다. 학생이 문제 해설도 선택했고 현재 지문 읽기가 끝났으면 problem에 해설을 반드시 적는다. 빈칸과 선지가 있는 문항은 별도 한국어 발문이 없어도 빈칸 문제로 해설한다.',
-  'title은 28자 이내로 적는다. 추가 자료가 필요하면 note에 적고, 필요 없는 문자열과 배열은 비운다. 선택한 범위를 따라 아직 읽지 않은 대목이나 요청하지 않은 문제를 먼저 풀지 않는다.'
+  'title은 28자 이내로 적는다. 추가 자료가 필요하면 note에 적고, 필요 없는 문자열과 배열은 비운다. 선택한 범위를 따라 아직 읽지 않은 대목이나 요청하지 않은 문제를 먼저 풀지 않는다.',
+  'complete는 학생이 선택한 해설을 끝냈을 때만 true다. 읽을 문단이나 요청한 문항 해설이 남아 있거나 필요한 자료를 기다리고 있으면 false다. 도중에 개별 질문에 답해도 남아 있는 지문 읽기는 완료되지 않는다.'
 ].join('\n');
 
 export const englishSentenceReadingFormat = count => ({
@@ -107,7 +109,7 @@ function annotatePassage(original, key, terms) {
 }
 
 export function formatEnglishReadingResponse(raw, sourceSentences, checkedProblem) {
-  const {title, lead = '', startAt = 1, passages, highlights = [], summary, problem = '', note = ''} = JSON.parse(raw);
+  const {title, lead = '', startAt = 1, passages, highlights = [], summary, problem = '', note = '', complete} = JSON.parse(raw);
   if (sourceSentences && passages.length !== sourceSentences.length) {
     throw new Error('English sentence reading incomplete');
   }
@@ -132,7 +134,7 @@ export function formatEnglishReadingResponse(raw, sourceSentences, checkedProble
   if (!answer) throw new Error('English reading response incomplete');
   const explainedChoices = [...problem.matchAll(/[①②③④⑤]|^\s*[-*]?\s*([1-5])[.)번]/gmu)]
     .map(match => match[1] ? '①②③④⑤'[Number(match[1]) - 1] : match[0]);
-  return {answer, title: Array.from(title.trim()).slice(0, 28).join(''), sectionCount: sections.length,
+  return {answer, title: Array.from(title.trim()).slice(0, 28).join(''), complete, sectionCount: sections.length,
     hasBlank: passages.some(({original}) => /_{3,}/u.test(original)),
     hasAllChoices: new Set(explainedChoices).size === 5};
 }

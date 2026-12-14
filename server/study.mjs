@@ -3,9 +3,9 @@ import { askGPT, askStudyReply, askTutor, chatInput } from './services.mjs';
 import { readTutorAnswer } from './deep-study.mjs';
 import { displayStudyTitle, studyTitle } from './study-title.mjs';
 import { lockedTransaction } from './study-profile.mjs';
-import { uploadedStudyMaterial, usesMathTutor } from './study-subjects.mjs';
+import { studyOpeningPrefix, uploadedStudyMaterial, usesMathTutor } from './study-subjects.mjs';
 import { canPrepareOpeningPassage } from './materials.mjs';
-import { literatureChoice, literatureModelHistory, literatureResponseFormat, parseLiteratureResponse,
+import { literatureChoice, literatureModelHistory, literatureResponseFormat, literatureQuotesMatch, parseLiteratureResponse,
   readLiteratureTurn, storeLiteratureTurn } from './literature-study.mjs';
 
 const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
@@ -64,6 +64,14 @@ export async function recordStudyTime(db, userId, elapsedMs) {
 
 // Old exercises still occupy turn positions. Only their visible reply belongs in saved chats.
 const legacyPracticePrefix = '[이해 확인 v1]\n';
+const readingInProgress = '[읽기 진행 중 v1]\n';
+const readingComplete = '[읽기 완료 v1]\n';
+function readingReply(answer) {
+  if (answer.startsWith(readingInProgress)) return {answer: answer.slice(readingInProgress.length), readingComplete: false};
+  if (answer.startsWith(readingComplete)) return {answer: answer.slice(readingComplete.length), readingComplete: true};
+  return {answer};
+}
+
 function publicTurn(turn, tutorMode, literature, mode) {
   if (mode === 'think' && turn.answer.startsWith(legacyPracticePrefix)) {
     try {
@@ -74,7 +82,7 @@ function publicTurn(turn, tutorMode, literature, mode) {
   }
   if (tutorMode) return {...turn, answer: readTutorAnswer(turn.answer).answer};
   const reading = literature && readLiteratureTurn(turn.answer);
-  if (!reading) return turn;
+  if (!reading) return {...turn, ...readingReply(turn.answer)};
   const {reply, check, complete} = reading;
   if (mode !== 'think') return {...turn, answer: reply};
   return {...turn, answer: reply, literatureComplete: complete,
@@ -166,9 +174,9 @@ function sharedOpening(question) {
   return prefix + JSON.stringify({fileName, context, subject: '국어', genre: '비문학', intent: 'passage', response: '지문 해설'});
 }
 
-function preparedSignature(userId, opening, {answer, title, expires}) {
+function preparedSignature(userId, opening, {answer, title, complete, expires}) {
   return createHmac('sha256', process.env.BETTER_AUTH_SECRET)
-    .update(JSON.stringify(['linker:korean-opening:v2', userId, opening, answer, title, expires])).digest();
+    .update(JSON.stringify(['linker:korean-opening:v3', userId, opening, answer, title, complete, expires])).digest();
 }
 
 export async function prepareStudyOpening(userId, question, fetcher = fetch, onDelta) {
@@ -177,13 +185,15 @@ export async function prepareStudyOpening(userId, question, fetcher = fetch, onD
   const input = chatInput({mode: 'think', messages: [{role: 'user', content: opening}]});
   if (!input) return {status: 200, body: {prepared: null}};
   input.instructions += ' 첫 문단의 원문과 해설에 집중하고, 뒤에서 문항을 해설할지에 관한 안내는 생략한다.' + titleInstruction;
-  const response = await askStudyReply(input, 'think', fetcher, onDelta && withoutStudyTitle(onDelta));
-  const prepared = {...firstStudyAnswer(response), expires: Date.now() + preparedLifetime};
+  let complete;
+  const response = await askStudyReply(input, 'think', fetcher, onDelta && withoutStudyTitle(onDelta), value => { complete = value; });
+  const prepared = {...firstStudyAnswer(response), complete, expires: Date.now() + preparedLifetime};
   return {status: 200, body: {prepared: {...prepared, signature: preparedSignature(userId, opening, prepared).toString('hex')}}};
 }
 
 function readPreparedOpening(userId, question, prepared) {
   if (!prepared || typeof prepared.answer !== 'string' || !prepared.answer.trim() || typeof prepared.title !== 'string' ||
+      typeof prepared.complete !== 'boolean' ||
       !Number.isSafeInteger(prepared.expires) || prepared.expires <= Date.now() ||
       typeof prepared.signature !== 'string' || !/^[a-f\d]{64}$/u.test(prepared.signature)) return null;
   const opening = sharedOpening(question);
@@ -212,9 +222,10 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
     where t.id = $1 and t.user_id = $2`, [id, userId])).rows[0];
   if (!thread || thread.mode !== mode) return missing;
   const firstQuestion = thread.firstQuestion ?? content;
-  const readingLanguage = ['국어', '영어'].includes(uploadedStudyMaterial(firstQuestion)?.subject);
+  const material = uploadedStudyMaterial(firstQuestion);
+  const readingLanguage = ['국어', '영어'].includes(material?.subject);
   const tutorMode = usesMathTutor(mode, firstQuestion);
-  const literature = uploadedStudyMaterial(firstQuestion)?.genre === '문학';
+  const literature = material?.genre === '문학';
   const deepLiterature = mode === 'think' && literature;
   const previousResult = async () => (await db.query(`select position, question, answer from public.study_turns
     where thread_id = $1 and user_id = $2 and request_id = $3`, [id, userId, requestId])).rows[0];
@@ -235,7 +246,7 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
   const messages = history.flatMap(row => [
     {role: 'user', content: row.question},
     {role: 'assistant', content: deepLiterature ? literatureModelHistory(row.answer) :
-      (literature && readLiteratureTurn(row.answer)?.reply) || row.answer}
+      (literature && readLiteratureTurn(row.answer)?.reply) || readingReply(row.answer).answer}
   ]);
   messages.push({ role: 'user', content });
   let length = messages.reduce((sum, message) => sum + message.content.length, 0);
@@ -251,7 +262,7 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
     if (preferences.length) input.instructions += '\n\n학생이 저장한 국어·영어 학습 방식 선호를 이번 응답에 반영한다. 선호 내용: ' +
       preferences.map(value => `「${value}」`).join(' / ') + ' 학생의 현재 요청과 충돌하면 현재 요청을 우선한다. 선호는 해당 학습 스킬의 필수 형식과 양립하는 범위에서 반영한다.';
   }
-  let answer, title;
+  let answer, title, complete;
   if (tutorMode) {
     const previous = history.at(-1)?.state ?? null;
     const turn = await askTutor(input, previous, fetcher);
@@ -264,8 +275,15 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
       turn = {reply: previousCheck.hint, title: '', complete: false, check: previousCheck};
     } else {
       if (choice) input.instructions += '\n학생은 직전 이해 확인에서 정답을 선택했다. 앱이 정답 근거를 먼저 보여 준다. reply는 그 다음 대목 원문과 해설부터 시작한다. 소설과 수필은 직전 원문에서 바로 이어지는 짧은 대목들에 다음 번호를 붙인다. 같은 사건이나 일화가 계속되면 그 안에서 이어 읽는다. 마지막 대목이었다면 선택한 학습 방식에 따라 문항 해설을 시작하거나 지문 읽기를 마친다. 완료한 부분을 반복하거나 진행 여부를 다시 묻지 않는다.';
-      const response = await askGPT({...input, text: {format: literatureResponseFormat}}, fetcher);
-      turn = parseLiteratureResponse(response);
+      const sources = [JSON.parse(firstQuestion.slice(studyOpeningPrefix(firstQuestion).length)).context,
+        ...messages.slice(2).filter(message => message.role === 'user').map(message => message.content)];
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const response = await askGPT({...input, text: {format: literatureResponseFormat}}, fetcher);
+        turn = parseLiteratureResponse(response);
+        if (turn && literatureQuotesMatch(turn.reply, sources)) break;
+        turn = null;
+        input.instructions += '\n초안의 문학 원문 인용을 확인할 수 없었다. 번호와 구분선 사이에는 context에 실제 있는 문장만 글자와 문장부호를 바꾸지 않고 연속으로 복사한다. 원문에 “그는”이라고 있으면 인물의 이름이나 호칭으로 고치지 않는다. 호칭 설명과 줄거리 풀이는 구분선 아래에만 쓴다.';
+      }
       if (!turn) return {status: 422, body: {error: '문학 해설을 표시하지 못했어요. 다시 보내 주세요.'}};
       if (choice) {
         const next = turn.reply.trim().replace(/^(?:\*\*)?(?:맞아요|정답이에요|정답입니다|잘 골랐어요)[.!](?:\*\*)?[^\n]*(?:\n[ \t]*)*/u, '');
@@ -285,14 +303,16 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
     const ready = turnCount === 0 && mode === 'think' && readPreparedOpening(userId, content, prepared);
     if (ready) {
       ({answer, title} = ready);
+      complete = material.intent === 'both' ? false : ready.complete;
     } else {
       if (prepared) return {status: 422, body: {code: 'OPENING_EXPIRED', error: '첫 해설을 다시 작성합니다.'}};
       if (turnCount === 0) input.instructions += titleInstruction;
       const publish = onDelta && (turnCount ? onDelta : withoutStudyTitle(onDelta));
-      const response = await askStudyReply(input, mode, fetcher, publish);
+      const response = await askStudyReply(input, mode, fetcher, publish, value => { complete = value; });
       ({answer, title} = turnCount === 0 ? firstStudyAnswer(response) : {answer: response});
     }
   }
+  if (typeof complete === 'boolean') answer = (complete ? readingComplete : readingInProgress) + answer;
   const saved = await db.query(`with advanced as (
     update public.study_threads set turn_count = turn_count + 1, updated_at = now(),
       title = case when turn_count = 0 then coalesce($7, title) else title end

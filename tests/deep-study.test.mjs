@@ -248,8 +248,7 @@ test('a prepared nonfiction opening can be saved for either reading choice with 
   const answer = '첫 문단의 지문 해설이에요.';
   const {body: {prepared}} = await prepareStudyOpening('student', question('passage'), async (_, options) => {
     assert.match(JSON.parse(options.body).instructions, /첫 문단의 원문과 해설에 집중/);
-    return Response.json({status: 'completed', output: [{type: 'message',
-      content: [{type: 'output_text', text: answer + '\n[학습 제목] 도시의 나무'}]}]});
+    return modelOutput({reply: answer, title: '도시의 나무', complete: true});
   });
   const blockedModel = () => assert.fail('The prepared passage should not trigger another model call.');
   const id = '10000000-0000-4000-8000-000000000061';
@@ -266,10 +265,12 @@ test('a prepared nonfiction opening can be saved for either reading choice with 
   assert.equal(turns.length, 0);
   const saved = await studyChat(db, 'student', request, blockedModel);
   assert.equal(saved.body.answer, answer);
+  assert.equal(saved.body.readingComplete, false);
   assert.equal(turns[0].question, question('both'));
   assert.equal(turns[0].title, '도시의 나무');
   const passageOnly = await studyChat(studyDatabase(id, []), 'student', {...request, question: question('passage')}, blockedModel);
   assert.equal(passageOnly.body.answer, answer);
+  assert.equal(passageOnly.body.readingComplete, true);
   const cut = await prepareStudyOpening('student', question('passage', context + '\n[지문 뒷부분 미첨부]'), blockedModel);
   assert.equal(cut.body.prepared, null);
 });
@@ -284,18 +285,18 @@ test('nonfiction deep study keeps its reading task and answers without the math 
   const first = {id, mode: 'think', turnCount: 0, question: opening, requestId: '20000000-0000-4000-8000-000000000011'};
   const followup = {...first, turnCount: 1, question: '문제 선지', requestId: '20000000-0000-4000-8000-000000000012'};
   const reply = '보내 주신 문제를 지문과 함께 살펴볼게요.';
-  for (const [request, answer] of [[first, '문제도 올려 주세요.\n[학습 제목] 비문학 지문'], [followup, reply]]) {
+  for (const [request, answer] of [[first, '문제도 올려 주세요.'], [followup, reply]]) {
     const result = await studyChat(db, 'student', request, async (_, {body}) => {
       const payload = JSON.parse(body);
       assert.match(payload.instructions, /지문을 처음부터 함께 읽는 해설을 진행한 뒤 문제를 해설/);
       assert.match(payload.instructions, /읽는 도중 학생이 질문하면 먼저 질문에 직접 답한다/);
       assert.equal(payload.input[0].content, opening);
       assert.equal(payload.input.at(-1).content, request.question);
-      assert.equal(payload.text, undefined);
-      return Response.json({status: 'completed', output: [{type: 'message',
-        content: [{type: 'output_text', text: answer}]}]});
+      assert.equal(payload.text.format.name, 'korean_nonfiction_reading_turn');
+      return modelOutput({reply: answer, title: '비문학 지문', complete: request === followup});
     });
     assert.equal(result.status, 200);
+    assert.equal(result.body.readingComplete, request === followup);
   }
   assert.equal((await studyThread(db, 'student', id)).body.turns[1].answer, reply);
 });
@@ -330,14 +331,17 @@ test('literature checks hide the answer, retry locally on a wrong choice, and co
   assert.equal(wrong.body.answer, check.hint);
   assert.deepEqual(wrong.body.readingCheck, publicCheck);
 
+  let attempts = 0;
   const next = await studyChat(db, 'student', request(2, '2번'), async (_, options) => {
     const payload = JSON.parse(options.body);
     assert.match(payload.instructions, /정답을 선택했다.*그 다음 대목 원문과 해설부터/);
     assert.equal(payload.input[0].content, opening);
-    return modelOutput({reply: '정답이에요. 같은 근거를 반복합니다.\n\n다음 문단 해설', title: '', complete: false,
+    const quote = ++attempts === 1 ? '아이 는 밖으로 나갔다.' : '그는 밖으로 나갔다.';
+    return modelOutput({reply: '정답이에요. 같은 근거를 반복합니다.\n\n② ' + quote + '\n\n---\n\n다음 문단 해설', title: '', complete: false,
       check: {question: '그는 어디로 갔나요?', choices: ['집', '밖', '바다'], correct: 2, feedback: '밖으로 나갔어요.', hint: '나갔다는 말 앞을 보세요.'}});
   });
-  assert.equal(next.body.answer, '맞아요. ' + check.feedback + '\n\n다음 문단 해설');
+  assert.equal(attempts, 2);
+  assert.equal(next.body.answer, '맞아요. ' + check.feedback + '\n\n② 그는 밖으로 나갔다.\n\n---\n\n다음 문단 해설');
   assert.equal(next.body.readingCheck.question, '그는 어디로 갔나요?');
   assert.deepEqual(next.body.readingCheck.choices, ['집', '바다', '밖']);
   assert.equal(readLiteratureTurn(turns[2].answer).check.correct, 3);

@@ -280,7 +280,7 @@ async function askEnglishSentenceReply(input, material, question, fetcher) {
   return formatEnglishReadingResponse(draft, read ? sentences : [], problem);
 }
 
-export async function askStudyReply(input, mode, fetcher = fetch, onDelta) {
+export async function askStudyReply(input, mode, fetcher = fetch, onDelta, onReadingComplete) {
   const material = uploadedStudyMaterial(input.input[0].content);
   const openingContent = input.input[0].content;
   const englishReading = material?.subject === '영어' && material.genre !== '문학' && material.genre !== '문법·어휘';
@@ -288,10 +288,26 @@ export async function askStudyReply(input, mode, fetcher = fetch, onDelta) {
   const context = englishReading ? JSON.parse(openingContent.slice(studyOpeningPrefix(openingContent).length)).context : '';
   const paragraphReading = mode === 'think' && material?.readingDepth !== 'simple' &&
     /[A-Za-z][^\r\n]*[.!?][”"')]*\r?\n[ \t]*\r?\n[ \t]*[A-Za-z]/u.test(context);
+  if (mode === 'think' && material?.subject === '국어' && material.genre === '비문학' &&
+      ['passage', 'both'].includes(material.intent) && onReadingComplete) {
+    const request = {...input, instructions: input.instructions +
+      '\nreply에는 실제 화면에 표시할 해설만 기존 형식대로 쓴다. 학습 제목은 별도 title에 쓰고 reply에 제목용 표시는 쓰지 않는다. complete는 선택한 해설을 모두 마쳤을 때만 true다. 뒤에 읽을 문단이나 요청한 문항 해설이 남아 있거나 추가 자료를 기다리면 false다.',
+      text: {format: {type: 'json_schema', name: 'korean_nonfiction_reading_turn', strict: true, schema: {
+        type: 'object', additionalProperties: false, required: ['reply', 'title', 'complete'],
+        properties: {reply: {type: 'string'}, title: {type: 'string'}, complete: {type: 'boolean'}}
+      }}}};
+    const {reply, title, complete} = JSON.parse(await askGPT(request, fetcher));
+    if (!reply?.trim() || typeof complete !== 'boolean') throw new Error('Korean reading response incomplete');
+    onReadingComplete(complete);
+    const titled = Boolean(title && input.instructions.includes('[학습 제목]'));
+    onDelta?.(reply + (titled ? '\n[학습 제목]' : ''));
+    return titled ? reply + '\n[학습 제목] ' + title : reply;
+  }
   if (first && englishReading && !paragraphReading && ['passage', 'both', 'questions'].includes(material.intent)) {
     const sentenceQuestion = !material.allowPartial && material.readingDepth !== 'simple' && englishSentenceQuestion(context);
     if (sentenceQuestion) {
       const {answer, title} = await askEnglishSentenceReply(input, material, sentenceQuestion, fetcher);
+      onReadingComplete?.(true);
       const titled = Boolean(title && input.instructions.includes('[학습 제목]'));
       onDelta?.(answer + (titled ? '\n[학습 제목]' : ''));
       return titled ? answer + '\n[학습 제목] ' + title : answer;
@@ -299,6 +315,7 @@ export async function askStudyReply(input, mode, fetcher = fetch, onDelta) {
   }
   if (englishReading) {
     const fullReading = first && !paragraphReading && ['passage', 'both'].includes(material.intent);
+    const startsPartialReading = first && paragraphReading && ['passage', 'both'].includes(material.intent);
     const blank = completeEnglishBlank(context);
     const complete = fullReading && blank && !material.allowPartial;
     const requireSections = fullReading && !material.allowPartial &&
@@ -308,7 +325,7 @@ export async function askStudyReply(input, mode, fetcher = fetch, onDelta) {
     const scope = [
       !first && '최신 질문이 가리키는 항목에 먼저 답한다. 이어 읽기를 요청하면 직전 번호 다음부터 새 원문과 해설만 쓴다. 이미 읽은 대목을 반복하지 않는다. 표현의 뜻·문장 구조·특정 선지만 물었다면 지문 전체를 반복하지 말고 해당 부분만 직접 해설한다.',
       paragraphReading && '지문 읽기 요청이면 이번에 읽을 한 문단만 여러 대목으로 나눈다. 처음에는 첫 문단만, 후속 읽기는 직전 원문 다음 문단만 보여 준다. 지문과 문항을 함께 요청받았어도 마지막 문단을 읽기 전에는 problem을 비운다. 특정 문항을 직접 물으면 그 문항에 답한다.',
-      !fullReading && '직접 질문에 대한 해설이 원문·문항 블록보다 먼저 나와야 하면 lead에 답을 적는다. 순수 지문 읽기와 문항 번호만 직접 물은 경우 lead를 비워도 된다. startAt은 이어 읽을 때 이전에 마지막으로 표시한 대목 번호의 다음 숫자이고, 새 읽기나 대목을 보여 주지 않을 때는 1이다.'
+      !fullReading && '특정 표현이나 개념에 직접 답할 때만 lead에 답을 적는다. 지문을 읽거나 이어 읽을 때에는 인사, 예고, 서론 없이 원문부터 제시하고 lead를 비운다. startAt은 이어 읽을 때 이전에 마지막으로 표시한 대목 번호의 다음 숫자이고, 새 읽기나 대목을 보여 주지 않을 때는 1이다.'
     ].filter(Boolean).join('\n');
     const request = {...input, instructions: input.instructions + '\n\n' + englishReadingResponseInstructions +
       (scope ? '\n' + scope : '') +
@@ -327,7 +344,9 @@ export async function askStudyReply(input, mode, fetcher = fetch, onDelta) {
         '\n답변을 처음부터 다시 작성한다. 본문을 두 대목 이상으로 나눠 끝까지 해설한다. 요청에 문제 해설이 있으면 선지 판단까지 같은 응답에 담는다.'}, fetcher));
       if (incomplete(reply)) throw new Error('English reading response incomplete');
     }
-    const {answer, title} = reply;
+    const {answer, title, complete: finished} = reply;
+    if (startsPartialReading) onReadingComplete?.(false);
+    else if (typeof finished === 'boolean') onReadingComplete?.(finished);
     const titled = Boolean(title && input.instructions.includes('[학습 제목]'));
     onDelta?.(answer + (titled ? '\n[학습 제목]' : ''));
     return titled ? answer + '\n[학습 제목] ' + title : answer;

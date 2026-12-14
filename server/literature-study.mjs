@@ -64,6 +64,17 @@ export function parseLiteratureResponse(response) {
   catch { return null; }
 }
 
+export function literatureQuotesMatch(reply, sources) {
+  const normalize = value => value.replace(/[㉠-㉻]/gu, '').replace(/\s+/gu, ' ').trim();
+  const sourceText = sources.map(normalize);
+  const quotes = [...reply.matchAll(/(?:^|\n)[ \t]*(?:\*\*)?[①-⑳](?:\*\*)?[ \t]+([^\n][\s\S]*?)\r?\n[ \t]*\r?\n[ \t]*---(?=\r?\n|$)/gu)];
+  return quotes.every(([, quote]) => {
+    const original = normalize(quote);
+    const unquoted = original.replace(/^(?:“|")([\s\S]+)(?:”|")$/u, '$1');
+    return Boolean(original) && sourceText.some(source => source.includes(original) || source.includes(unquoted));
+  });
+}
+
 export function storeLiteratureTurn(turn) {
   return prefix + JSON.stringify(turn);
 }
