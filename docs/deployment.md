@@ -98,6 +98,8 @@ Variables:
 
 ## 이후 수정 방법
 
+국어·영어 학습 기준은 `server/study-skills/<스킬>/SKILL.md`에서 관리합니다. 운영 서버는 과목·갈래·모드에 맞는 파일을 첫 해설과 후속 질문에 적용합니다. 기준을 수정하면 등록된 로컬 Codex 스킬의 같은 파일에 복사하고, 동일한 자료로 두 차례의 응답을 확인합니다. 이 파일들은 Vercel 서버 함수에 포함됩니다.
+
 ```sh
 node scripts/check.cjs
 node --test tests/deployment.test.cjs

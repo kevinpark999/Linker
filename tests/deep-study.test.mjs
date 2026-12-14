@@ -60,6 +60,9 @@ test('saved language-learning preferences are added to later language responses 
       const instructions = JSON.parse(options.body).instructions;
       assert.equal(instructions.includes('예문을 먼저 보여 주세요.'), expected);
       assert.equal(instructions.includes('차분하게 설명'), expected);
+      if (subject === '영어') {
+        return modelOutput({title: '자료 해설', lead: '해설', startAt: 1, passages: [], summary: '', problem: '', note: ''});
+      }
       return Response.json({status: 'completed', output: [{type: 'message',
         content: [{type: 'output_text', text: '해설\n[학습 제목] 자료 해설'}]}]});
     });
@@ -363,7 +366,7 @@ test('quick literature uses plain responses and retires checks from older quick 
     const payload = JSON.parse(options.body);
     assert.equal(payload.text, undefined);
     assert.equal(payload.input[1].content, previous.reply);
-    assert.match(payload.instructions, /문학 간단해설/);
+    assert.match(payload.instructions, /간단해설 · 문학/);
     return Response.json({status: 'completed', output: [{type: 'message',
       content: [{type: 'output_text', text: '창문 너머로 보이는 풍경을 묘사한 장면이에요.'}]}]});
   });

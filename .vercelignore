@@ -4,4 +4,4 @@
 docs
 supabase
 AGENTS.md
-*.md
+/*.md

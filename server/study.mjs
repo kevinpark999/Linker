@@ -168,7 +168,7 @@ function sharedOpening(question) {
 
 function preparedSignature(userId, opening, {answer, title, expires}) {
   return createHmac('sha256', process.env.BETTER_AUTH_SECRET)
-    .update(JSON.stringify(['linker:korean-opening:v1', userId, opening, answer, title, expires])).digest();
+    .update(JSON.stringify(['linker:korean-opening:v2', userId, opening, answer, title, expires])).digest();
 }
 
 export async function prepareStudyOpening(userId, question, fetcher = fetch, onDelta) {
@@ -249,7 +249,7 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
     const preferences = [thread.profile?.learningStyle, thread.profile?.learningStyleFeedback]
       .filter(value => typeof value === 'string' && value.trim()).map(value => value.trim());
     if (preferences.length) input.instructions += '\n\n학생이 저장한 국어·영어 학습 방식 선호를 이번 응답에 반영한다. 선호 내용: ' +
-      preferences.map(value => `「${value}」`).join(' / ') + ' 학생의 현재 요청과 충돌하면 현재 요청을 우선한다.';
+      preferences.map(value => `「${value}」`).join(' / ') + ' 학생의 현재 요청과 충돌하면 현재 요청을 우선한다. 선호는 해당 학습 스킬의 필수 형식과 양립하는 범위에서 반영한다.';
   }
   let answer, title;
   if (tutorMode) {

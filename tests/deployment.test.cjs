@@ -10,7 +10,8 @@ test('Vercel upload rules retain every input needed by the build command', () =>
   const required = [
     'package.json', 'vercel.json', 'tests/deployment.test.cjs',
     'scripts/check.cjs', 'scripts/build.cjs', 'scripts/render.cjs',
-    'output/preview-shell.html', 'output/study-app.fragment.html', ...assets.map(name => `output/${name}`)
+    'output/preview-shell.html', 'output/study-app.fragment.html', ...assets.map(name => `output/${name}`),
+    ...fs.readdirSync(path.join(root, 'server/study-skills')).map(name => `server/study-skills/${name}/SKILL.md`)
   ];
   for (const file of required) {
     assert.ok(fs.existsSync(path.join(root, file)), `Missing build input: ${file}`);
@@ -19,10 +20,15 @@ test('Vercel upload rules retain every input needed by the build command', () =>
     for (const rule of rules) {
       const pattern = rule.replace(/^\//, '').replace(/\/$/, '');
       assert.ok(!candidates.some(candidate => path.matchesGlob(candidate, pattern) ||
-        (!pattern.includes('/') && path.matchesGlob(path.posix.basename(candidate), pattern))),
+        (!rule.startsWith('/') && !pattern.includes('/') && path.matchesGlob(path.posix.basename(candidate), pattern))),
       `Vercel upload rule ${rule} excludes required build input ${file}`);
     }
   }
+});
+
+test('the API function includes language skills without publishing them as static assets', () => {
+  const {functions} = require('../vercel.json');
+  assert.equal(functions['api/*.mjs'].includeFiles, 'server/study-skills/**/SKILL.md');
 });
 test('deployment contains the assembled app and only public allowlisted assets', () => {
   build();

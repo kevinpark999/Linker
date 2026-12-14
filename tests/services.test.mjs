@@ -72,7 +72,7 @@ test('inquiry reuses the first attachment and distinguishes evidence, concepts, 
 });
 
 test('quick Korean gives a complete answer for each intent using the corresponding genre', () => {
-  for (const [genre, expectedGenre] of [['비문학', /정의·조건·대조·인과/], ['문학', /화자와 대상의 관계/]]) {
+  for (const [genre, expectedGenre] of [['비문학', /정의·조건·대조·인과/], ['문학', /화자의 상황과 태도/]]) {
     for (const [intent, expected] of [
       ['passage', /지문의 핵심과 전개를 같은 응답에서/],
       ['both', /같은 응답에서 문항 정답과 근거/],
@@ -114,6 +114,59 @@ test('English reading reuses the reading guides and grammar uses immediate expla
     assert.doesNotMatch(instructions, /check에 이해 확인 질문/);
     assert.doesNotMatch(instructions, /\[핵심\]/);
   }
+});
+
+test('language requests include the versioned skill for the first explanation and follow-ups', () => {
+  for (const [subject, genre, mode, skill] of [
+    ['국어', '비문학', 'think', '# 수능 국어 비문학 심층해석'],
+    ['국어', '비문학', 'solve', '# 간단해설 · 비문학'],
+    ['국어', '문학', 'think', '# 수능 국어 문학 풀이'],
+    ['국어', '문학', 'solve', '# 간단해설 · 문학'],
+    ['영어', '비문학', 'think', '# 수능 영어 학습'],
+    ['영어', '문학', 'solve', '# 수능 영어 학습'],
+    ['영어', '문법·어휘', 'think', '# 토익식 영어 문제 풀이']
+  ]) {
+    const opening = {role: 'user', content: '[첨부 문제]\n' + JSON.stringify({
+      fileName: '독해.txt', context: '원문', subject, genre, intent: 'passage'
+    })};
+    for (const messages of [[opening], [opening, {role: 'assistant', content: '첫 해설'},
+      {role: 'user', content: '이 표현의 의미가 뭐예요?'}]]) {
+      assert.ok(chatInput({mode, messages}).instructions.includes(skill));
+    }
+  }
+});
+
+test('English deep reading keeps the structured layout when the student continues or asks about a phrase', async () => {
+  const first = 'Trees help prevent puddles by slowing rainwater.';
+  const second = 'In paved streets, the same amount of rain can reach drains all at once.';
+  const opening = {role: 'user', content: '[사고 모드 시작]\n' + JSON.stringify({
+    fileName: '독해.txt', context: first + '\n\n' + second, subject: '영어', genre: '비문학',
+    intent: 'both', readingDepth: 'structured'
+  })};
+  const turn = async (history, {lead = '', original, startAt = 1}) => {
+    const input = chatInput({mode: 'think', messages: [opening, ...history]});
+    return askStudyReply(input, 'think', async (_, options) => {
+      const request = JSON.parse(options.body);
+      assert.equal(request.text.format.name, 'english_reading_explanation');
+      assert.match(request.instructions, /이번에 읽을 한 문단만/);
+      assert.match(request.instructions, /마지막 문단을 읽기 전에는 problem을 비운다/);
+      if (history.length) assert.match(request.instructions, /최신 질문이 가리키는 항목에 먼저 답한다/);
+      const data = {title: '빗물', lead, startAt, summary: '', problem: '', note: '',
+        passages: original ? [{original, key: [], terms: [], explanation: '빗물이 흐르는 모습을 설명해요.', connection: ''}] : []};
+      return Response.json({status: 'completed', output: [{type: 'message',
+        content: [{type: 'output_text', text: JSON.stringify(data)}]}]});
+    });
+  };
+  const initial = await turn([], {original: first});
+  assert.ok(initial.includes('① ' + first));
+  assert.ok(!initial.includes(second));
+  const prior = {role: 'assistant', content: initial};
+  const continued = await turn([prior, {role: 'user', content: '다음 문단 읽어줘'}], {original: second, startAt: 2});
+  assert.ok(continued.includes('② ' + second));
+  assert.ok(!continued.includes(first));
+  const direct = await turn([prior, {role: 'user', content: 'slowing이 여기서 무슨 뜻이야?'}],
+    {lead: '빗물이 느리게 흐르도록 한다는 뜻이에요.'});
+  assert.equal(direct, '빗물이 느리게 흐르도록 한다는 뜻이에요.');
 });
 
 test('English opening renders source highlights separately from Korean commentary', async () => {
