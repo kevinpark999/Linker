@@ -434,7 +434,7 @@ test('persistent vision failures get a specific error without publishing an unch
   for (const [failure, expectedStatus, expectedCode, expectedAttempts] of [
     [503, 503, 'MATERIAL_READ_TEMPORARY', 2],
     [200, 502, 'MATERIAL_READ_INCOMPLETE', 2],
-    [401, undefined, undefined, 1]
+    [401, 502, 'MATERIAL_PROVIDER_ERROR', 1]
   ]) {
     let attempts = 0;
     await assert.rejects(readMaterial(image, (url, options) => {
@@ -447,10 +447,40 @@ test('persistent vision failures get a specific error without publishing an unch
       const result = materialReadFailure(error);
       assert.equal(result?.status, expectedStatus);
       assert.equal(result?.body.code, expectedCode);
+      assert.equal(result.body.stage, '독립 판독');
       return true;
     });
     assert.equal(attempts, expectedAttempts);
   }
+});
+
+test('attachment diagnostics separate provider failures without disclosing upstream text or input', async () => {
+  const secret = 'student-secret';
+  for (const [status, detail, reason] of [
+    [401, {code: 'invalid_api_key'}, 'OPENAI_401_INVALID_API_KEY'],
+    [429, {type: 'insufficient_quota'}, 'OPENAI_429_INSUFFICIENT_QUOTA'],
+    [404, {code: 'model_not_found'}, 'OPENAI_404_MODEL_NOT_FOUND'],
+    [403, {code: 'insufficient_permissions'}, 'OPENAI_403_INSUFFICIENT_PERMISSIONS'],
+    [400, {code: 'unsupported_value', param: 'reasoning.effort'}, 'OPENAI_400_UNSUPPORTED_VALUE · reasoning.effort'],
+    [400, {code: secret, param: secret, type: secret}, 'OPENAI_400']
+  ]) {
+    let calls = 0;
+    await assert.rejects(readMaterial('data:application/pdf;base64,example', async () => {
+      calls++;
+      return Response.json({error: {message: secret, ...detail}}, {status});
+    }, {inspect: true}), error => {
+      const {body} = materialReadFailure(error);
+      assert.equal(body.stage, '원문 판독');
+      assert.equal(body.reason, reason);
+      assert.ok(body.error.includes(reason));
+      assert.ok(!JSON.stringify(body).includes(secret));
+      return true;
+    });
+    assert.equal(calls, 1);
+  }
+  const internal = materialReadFailure(Object.assign(new Error(secret), {code: secret}), '학습 프로필 조회');
+  assert.equal(internal.body.stage, '학습 프로필 조회');
+  assert.ok(!JSON.stringify(internal).includes(secret));
 });
 
 test('inspection can recover a subject without a transcript when the vision response is incomplete', async () => {

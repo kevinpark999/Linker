@@ -43,6 +43,7 @@ export default async function handler(req, res) {
   url.searchParams.delete('__linker_route');
   const route = url.pathname === '/api/gateway' && forwardedRoute
     ? '/api/' + forwardedRoute : url.pathname.replace(/\/$/, '');
+  let materialStage = '로그인 확인';
   res.setHeader('Cache-Control', 'no-store');
   try {
     if (route === '/api/status' && req.method === 'GET') {
@@ -139,10 +140,13 @@ export default async function handler(req, res) {
       return json(res, 200, { profile, gptEnabled: gptConfigured });
     }
     if (!gptConfigured) return json(res, 503, { error: 'GPT 연결을 준비 중입니다.' });
+    materialStage = '학습 프로필 조회';
     const profile = await db.query('select 1 from public.learning_profiles where user_id = $1', [userId]);
     if (!profile.rowCount) return json(res, 403, { error: '학습 프로필을 먼저 설정해 주세요.' });
     if (route === '/api/material') {
+      materialStage = '자료 판독';
       if (body.action === 'join-pages' || body.action === 'group-pages') {
+        materialStage = '자료 묶기';
         const pages = body.pages;
         if (!Array.isArray(pages) || pages.length < 2 || pages.length > 50 || pages.some(page =>
           typeof page?.name !== 'string' || page.name.length > 160 || typeof page.text !== 'string' ||
@@ -151,15 +155,19 @@ export default async function handler(req, res) {
         return json(res, 200, await joinMaterialPages(pages.map(({name, text}) => ({name, text})), materialFocus(body.focus)));
       }
       if (body.action === 'check-opening') {
+        materialStage = '필요한 자료 확인';
         const text = typeof body.text === 'string' ? body.text.trim() : '';
         const focus = materialFocus(body.focus);
         if (!text || text.length > 4000 || !focus) return json(res, 400, {error: '첫 해설에 사용할 자료를 확인해 주세요.'});
         return json(res, 200, await checkOpeningMaterial(text, focus));
       }
       if (Object.hasOwn(body, 'action')) {
+        if (body.action === 'classify-pdf') materialStage = '과목 분류';
+        else if (body.action !== 'read-pdf') materialStage = 'PDF 업로드';
         const result = await uploadPDF(body, userId);
         return json(res, result.status, result.body);
       }
+      if (body.headerOnly === true || body.classifyOnly === true) materialStage = '과목 분류';
       if (Object.hasOwn(body, 'text')) {
         const text = typeof body.text === 'string' ? body.text.trim() : '';
         if (!text || text.length > 3000) return json(res, 400, {error: '내용이 있는 3000자 이하의 텍스트를 보내 주세요.'});
@@ -222,11 +230,12 @@ export default async function handler(req, res) {
     }
     // Log only a machine-readable code, never connection strings or raw errors.
     const code = typeof error?.code === 'string' && /^[A-Z0-9_]{1,60}$/.test(error.code) ? error.code : '';
-    console.error('Linker API failure', route.startsWith('/api/auth/') ? 'auth' : route, error?.name, code);
     if (route === '/api/material' && !res.headersSent) {
-      const failure = materialReadFailure(error);
-      if (failure) return json(res, failure.status, failure.body);
+      const failure = materialReadFailure(error, materialStage);
+      console.error('Linker API failure', route, failure.body.stage, failure.body.reason, error?.name, code);
+      return json(res, failure.status, failure.body);
     }
+    console.error('Linker API failure', route.startsWith('/api/auth/') ? 'auth' : route, error?.name, code);
     if (!res.headersSent) return json(res, 503, {
       error: '서비스 연결에 문제가 있습니다. 잠시 뒤 다시 시도해 주세요.',
       ...(route === '/api/chat' && !code.startsWith('OPENAI_') && {code: 'CHAT_INTERRUPTED'})

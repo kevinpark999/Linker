@@ -1,4 +1,4 @@
-import { askGPTResponse, configuredGPTModel, isTemporaryModelFailure, scienceModelOptions } from './services.mjs';
+import { askGPTResponse, configuredGPTModel, isTemporaryModelFailure, OpenAIRequestError, scienceModelOptions } from './services.mjs';
 import { checkedStudyProblem } from './study-math.mjs';
 import { completeEnglishBlank, completeEnglishReadingQuestion, englishReadingDepth, scienceDisciplines, studyGenre, studySubjects } from './study-subjects.mjs';
 
@@ -280,27 +280,52 @@ function isIncompleteMaterialRead(error) {
   return ['INVALID_MATERIAL_READ', 'OUTPUT_LIMIT', 'INCOMPLETE_RESPONSE'].includes(error.code);
 }
 
-export function materialReadFailure(error) {
-  if (isIncompleteMaterialRead(error)) {
-    return {status: 502, body: {code: 'MATERIAL_READ_INCOMPLETE',
-      error: '첨부 자료의 판독 응답이 완성되지 않았어요. 해설 다시 요청을 눌러 주세요.'}};
-  }
-  if (isTemporaryModelFailure(error) || error.code === 'MATERIAL_READ_TIMEOUT') {
-    return {status: 503, body: {code: 'MATERIAL_READ_TEMPORARY',
-      error: '첨부 자료를 읽는 응답이 지연되거나 중단됐어요. 해설 다시 요청을 눌러 주세요.'}};
-  }
-  return null;
+function providerMessage(error) {
+  if (/_(INSUFFICIENT_QUOTA|BILLING_HARD_LIMIT_REACHED)$/.test(error.code)) return 'AI 서비스의 사용 한도가 소진됐어요. 운영자 확인이 필요해요.';
+  if (error.status === 401) return '서버의 AI 인증에 실패했어요. 운영자 확인이 필요해요.';
+  if (error.status === 403) return 'AI 서비스가 서버의 접근을 거부했어요. 운영자 확인이 필요해요.';
+  if (error.code.endsWith('_MODEL_NOT_FOUND')) return '설정된 AI 모델을 사용할 수 없어요. 운영자 확인이 필요해요.';
+  if (error.status === 429) return 'AI 요청이 제한됐어요. 잠시 후 다시 시도해 주세요.';
+  if (error.status === 400) return 'AI 서비스가 판독 요청을 유효하지 않은 형식으로 판단했어요.';
+  return 'AI 서비스가 첨부 요청을 처리하지 못했어요.';
 }
 
-async function retryMaterialRead(read, remainingTime, limit, allowIncomplete = true) {
+export function materialReadFailure(error, stage = '자료 처리') {
+  stage = error.materialStage ?? stage;
+  const failure = (status, code, message, reason = code) => ({
+    status, body: {code, stage, reason, error: stage + ' 중 ' + message + ' (' + reason + ')'}
+  });
+  if (error instanceof OpenAIRequestError) {
+    const reason = error.code + (error.param ? ' · ' + error.param : '');
+    const temporary = isTemporaryModelFailure(error);
+    return failure(temporary ? 503 : 502, temporary ? 'MATERIAL_READ_TEMPORARY' : 'MATERIAL_PROVIDER_ERROR',
+      providerMessage(error), reason);
+  }
+  if (isIncompleteMaterialRead(error)) {
+    return failure(502, 'MATERIAL_READ_INCOMPLETE', '응답이 완성되지 않았어요. 해설 다시 요청을 눌러 주세요.', error.code);
+  }
+  if (isTemporaryModelFailure(error) || error.code === 'MATERIAL_READ_TIMEOUT') {
+    const timeout = error.name === 'TimeoutError' || error.code === 'MATERIAL_READ_TIMEOUT';
+    return failure(503, 'MATERIAL_READ_TEMPORARY', '응답이 지연되거나 중단됐어요. 해설 다시 요청을 눌러 주세요.',
+      timeout ? 'TIMEOUT' : 'CONNECTION_FAILED');
+  }
+  if (error instanceof SyntaxError) return failure(502, 'MATERIAL_INVALID_JSON', '응답 형식을 읽지 못했어요.');
+  return failure(503, 'MATERIAL_SERVER_ERROR', '서버에서 오류가 발생했어요. 운영자 확인이 필요해요.');
+}
+
+async function retryMaterialRead(stage, read, remainingTime, limit, allowIncomplete = true) {
+  const attempt = async time => {
+    try { return await read(time); }
+    catch (error) { error.materialStage = stage; throw error; }
+  };
   try {
-    return await read(Math.min(remainingTime(), limit));
+    return await attempt(Math.min(remainingTime(), limit));
   } catch (error) {
     const recoverable = isTemporaryModelFailure(error) || (allowIncomplete && isIncompleteMaterialRead(error));
     if (!recoverable) throw error;
     const time = Math.min(remainingTime(), 15000);
     if (time < 1500) throw error;
-    return read(time);
+    return attempt(time);
   }
 }
 
@@ -357,13 +382,14 @@ async function recognizeMaterial(attachment, fetcher, classify, timeout, section
   if (visual) input.instructions += ' 모든 과목에서 풀이에 쓰이는 도형, 그래프, 표는 기호, 좌표, 축·눈금·범례와 위치 관계를 옮긴다. 주관식과 서술형도 부호, 지수, 부등호, 구간 끝점, 조건의 대상과 부정 표현을 보존한다. 과학 자료이면 다음 기준도 적용한다. ' + scienceSourceCheck;
   let result;
   try {
-    result = await retryMaterialRead(time => readWithLowerEffort(input, fetcher, time,
+    result = await retryMaterialRead('원문 판독', time => readWithLowerEffort(input, fetcher, time,
       'low', answer => materialTranscript(answer, includeSubject, inspect)),
     remainingTime, inspect ? 34000 : 42000, !inspect);
   } catch (error) {
     const remaining = budget - (Date.now() - started);
     if (!inspect || remaining < 1000 || /^OPENAI_4\d\d/u.test(error.code ?? '')) throw error;
-    result = await classifyContent([attachment], fetcher, remaining);
+    try { result = await classifyContent([attachment], fetcher, remaining); }
+    catch (failure) { failure.materialStage = '과목 재분류'; throw failure; }
   }
   if (result.sections && areLinkedSections(result.sections)) {
     return recognizeMaterial(attachment, fetcher, true, remainingTime(), section, false, focus);
@@ -376,12 +402,12 @@ async function recognizeMaterial(attachment, fetcher, classify, timeout, section
   const secondRequest = {...input, ...scienceModelOptions(),
     instructions: input.instructions + ' 원본만 보고 독립적으로 전사한다. 특히 서로 비슷한 글자와 수식의 지수·첨자, 조건마다 가리키는 대상을 한 글자씩 읽는다.'
   };
-  const second = await retryMaterialRead(async time => {
+  const second = await retryMaterialRead('독립 판독', async time => {
     const {answer} = await askGPTResponse(secondRequest, fetcher, time);
     return materialTranscript(answer, includeSubject, inspect);
   }, remainingTime, 42000);
   if (!second.text) return second;
-  const verified = await retryMaterialRead(time => reconcileReadings(input, result, second, fetcher, time), remainingTime, 42000);
+  const verified = await retryMaterialRead('원본 대조', time => reconcileReadings(input, result, second, fetcher, time), remainingTime, 42000);
   if ((includeSubject || inspect) && verified.subject === '기타') {
     return publicResult({...verified, ...materialClassification(verified, verified.text)});
   }

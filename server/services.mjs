@@ -148,6 +148,38 @@ export function scienceModelOptions() {
     ...(/^gpt-6(?:\.|-)/u.test(model) && {reasoning: {effort: 'low'}})};
 }
 
+// Never expose provider messages: they can contain credentials or parts of the input.
+const providerCodes = new Set([
+  'model_not_found', 'insufficient_quota', 'invalid_api_key', 'rate_limit_exceeded',
+  'billing_hard_limit_reached', 'organization_deactivated', 'account_deactivated',
+  'unsupported_country_region_territory', 'insufficient_permissions', 'permission_denied',
+  'unsupported_parameter', 'unsupported_value', 'invalid_value', 'invalid_type',
+  'context_length_exceeded', 'invalid_image', 'invalid_image_format', 'image_too_large',
+  'invalid_file', 'file_not_found', 'invalid_json_schema', 'content_policy_violation',
+  'invalid_request_error', 'authentication_error', 'server_error'
+]);
+
+export class OpenAIRequestError extends Error {
+  constructor(status, detail) {
+    super('OpenAI request failed');
+    this.status = status;
+    const reason = [detail?.code, detail?.type].find(value => providerCodes.has(value));
+    this.code = 'OPENAI_' + status + (reason ? '_' + reason.toUpperCase() : '');
+    if (['model', 'reasoning.effort', 'max_output_tokens', 'input', 'text.format', 'text.format.schema',
+      'input[0].content[1].file_data', 'input[0].content[1].image_url'].includes(detail?.param)) {
+      this.param = detail.param;
+    }
+  }
+}
+
+export async function checkOpenAIResponse(response) {
+  if (!response.ok) {
+    const upstream = await response.json().catch(() => null);
+    throw new OpenAIRequestError(response.status, upstream?.error);
+  }
+  return response;
+}
+
 async function requestGPT(input, fetcher, timeout) {
   const response = await fetcher('https://api.openai.com/v1/responses', {
     method: 'POST',
@@ -155,14 +187,7 @@ async function requestGPT(input, fetcher, timeout) {
     body: JSON.stringify({ model: configuredGPTModel(), max_output_tokens: 6000, ...input, store: false }),
     redirect: 'error', signal: AbortSignal.timeout(timeout)
   });
-  if (!response.ok) {
-    const upstream = await response.json().catch(() => null);
-    const code = upstream?.error?.code;
-    const safeCode = ['model_not_found', 'insufficient_quota', 'invalid_api_key', 'rate_limit_exceeded'].includes(code)
-      ? '_' + code.toUpperCase() : '';
-    throw Object.assign(new Error('OpenAI request failed'), { code: `OPENAI_${response.status}${safeCode}` });
-  }
-  return response;
+  return checkOpenAIResponse(response);
 }
 
 function completedGPTResponse(data) {

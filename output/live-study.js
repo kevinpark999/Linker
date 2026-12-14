@@ -741,6 +741,7 @@
       item.recognition = null;
       retryAnswer.hidden = false;
       update(error?.message || '첨부한 자료에서 문제를 읽지 못했어요. 다른 자료를 선택해 주세요.');
+      scrollToLatest();
     }
     function prepareFirstPassage(item, context, signal) {
       if (mode !== 'think' || batch || item.request && !['passage', 'both'].includes(item.request.intent) ||
@@ -1246,7 +1247,12 @@
       });
       choices.append(control);
     });
-    retryAnswer.addEventListener('click', () => { if (problem) void showOpening(problem); });
+    retryAnswer.addEventListener('click', () => {
+      if (!problem || pending || preparing || !enabled) return;
+      if (writing && problem.request) return sendOpening(problem.request.response, problem.request.intent);
+      update('첨부 자료를 다시 확인하고 있어요.');
+      return showOpening(problem);
+    });
     send.addEventListener('click', () => submit(input.value));
     input.addEventListener('keydown', event => {
       if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && !send.disabled) {

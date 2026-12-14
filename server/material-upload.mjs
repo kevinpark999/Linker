@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { checkOpenAIResponse } from './services.mjs';
 import { classifyUploadedPDF, classifyUploadedPDFHeader, materialFocus, materialSection, pdfPartBytes, readUploadedPDF } from './materials.mjs';
 
 const partSize = 2000000;
@@ -38,7 +39,7 @@ export async function uploadPDF(body, userId, fetcher = fetch) {
       },
       body: form ? data : data && JSON.stringify(data)
     });
-    if (!response.ok) throw new Error('PDF upload request failed');
+    await checkOpenAIResponse(response);
     return response.json();
   }
 

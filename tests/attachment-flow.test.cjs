@@ -493,14 +493,46 @@ test('a math photo with an inconclusive header shows math choices once the probl
   assert.ok(math.children.some(node => node.textContent === '처음부터 모르겠어요'));
 });
 
-test('an unreadable attachment with no confirmed subject offers a retry instead of generic choices', async () => {
-  const {material, nodes} = setupAttachmentChat();
+test('an unreadable attachment shows the diagnostic before choices and can retry the same upload', async () => {
+  const {material, nodes, fields} = setupAttachmentChat();
+  let attempts = 0;
+  const diagnostic = '원문 판독 중 서버의 AI 인증에 실패했어요. (OPENAI_401_INVALID_API_KEY)';
   material.stage({file: {name: '22.png'}, image: 'image-data',
     classify: async () => ({subject: '기타'}),
-    read: async () => { throw new Error('인식 응답 시간이 초과됐어요.'); }});
+    read: async () => {
+      if (!attempts++) throw new Error(diagnostic);
+      return {text: 'x+1=2', subject: '수학'};
+    }});
   await new Promise(setImmediate);
   assert.equal(nodes.find(node => node.className === 'reading-choices').hidden, true);
-  assert.equal(nodes.find(node => node.textContent === '해설 다시 요청').hidden, false);
+  const retry = nodes.find(node => node.textContent === '해설 다시 요청');
+  assert.equal(retry.hidden, false);
+  assert.equal(fields.get('.input-note').textContent, diagnostic);
+  await retry.handlers.click();
+  assert.equal(attempts, 2);
+  assert.equal(retry.hidden, true);
+  assert.equal(nodes.find(node => node.className === 'reading-choices math-start-choices').hidden, false);
+});
+
+test('retry after typing an opening request resends it even while the composer is open', async () => {
+  const sent = [];
+  const {material, nodes, fields} = setupAttachmentChat(async (_, request) => {
+    sent.push(request);
+    if (sent.length === 1) throw new Error('일시 오류');
+    return {position: 1, answer: '해설'};
+  });
+  material.stage({file: {name: '수학.jpg'}, image: 'image-data', read: async () => ({text: 'x+1=2'})});
+  await new Promise(setImmediate);
+  nodes.find(node => node.textContent === '말로 설명하기').handlers.click();
+  fields.get('.message').value = '양변에서 1을 빼나요?';
+  await fields.get('.send').handlers.click();
+  const retry = nodes.find(node => node.textContent === '해설 다시 요청');
+  assert.equal(retry.hidden, false);
+  await retry.handlers.click();
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].requestId, sent[0].requestId);
+  assert.match(sent[1].question, /양변에서 1을 빼나요/);
+  assert.equal(retry.hidden, true);
 });
 
 test('an incomplete transcript is focused on the request when the selected part was omitted', async () => {
