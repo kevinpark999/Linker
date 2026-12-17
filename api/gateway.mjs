@@ -141,7 +141,11 @@ export default async function handler(req, res) {
     }
     if (!gptConfigured) return json(res, 503, { error: 'GPT 연결을 준비 중입니다.' });
     materialStage = '학습 프로필 조회';
-    const profile = await db.query('select 1 from public.learning_profiles where user_id = $1', [userId]);
+    const preparingOpening = route === '/api/chat' && body.action === 'prepare-opening';
+    const profile = await db.query(
+      preparingOpening ? 'select data from public.learning_profiles where user_id = $1' :
+        'select 1 from public.learning_profiles where user_id = $1',
+      [userId]);
     if (!profile.rowCount) return json(res, 403, { error: '학습 프로필을 먼저 설정해 주세요.' });
     if (route === '/api/material') {
       materialStage = '자료 판독';
@@ -205,7 +209,7 @@ export default async function handler(req, res) {
         const fetchWhileConnected = (url, options) => fetch(url, {
           ...options, signal: AbortSignal.any([disconnect.signal, options.signal])
         });
-        result = await prepareStudyOpening(userId, body.question, fetchWhileConnected, onDelta);
+        result = await prepareStudyOpening(userId, body.question, fetchWhileConnected, onDelta, profile.rows[0].data);
       } else {
         result = await studyChat(db, userId, body, fetch, onDelta);
       }

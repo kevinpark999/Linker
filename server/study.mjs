@@ -174,30 +174,42 @@ function sharedOpening(question) {
   return prefix + JSON.stringify({fileName, context, subject: '국어', genre: '비문학', intent: 'passage', response: '지문 해설'});
 }
 
-function preparedSignature(userId, opening, {answer, title, complete, expires}) {
-  return createHmac('sha256', process.env.BETTER_AUTH_SECRET)
-    .update(JSON.stringify(['linker:korean-opening:v3', userId, opening, answer, title, complete, expires])).digest();
+function readingPreferences(profile) {
+  return [profile?.learningStyle, profile?.learningStyleFeedback]
+    .filter(value => typeof value === 'string' && value.trim()).map(value => value.trim());
 }
 
-export async function prepareStudyOpening(userId, question, fetcher = fetch, onDelta) {
+function applyReadingPreferences(input, preferences) {
+  if (preferences.length) input.instructions += '\n\n학생이 저장한 국어·영어 학습 방식 선호를 이번 응답에 반영한다. 선호 내용: ' +
+    preferences.map(value => `「${value}」`).join(' / ') + ' 학생의 현재 요청과 충돌하면 현재 요청을 우선한다. 선호는 해당 학습 스킬의 필수 형식과 양립하는 범위에서 반영한다.';
+}
+
+function preparedSignature(userId, opening, {answer, title, complete, expires}, preferences) {
+  return createHmac('sha256', process.env.BETTER_AUTH_SECRET)
+    .update(JSON.stringify(['linker:korean-opening:v4', userId, opening, answer, title, complete, expires, preferences])).digest();
+}
+
+export async function prepareStudyOpening(userId, question, fetcher = fetch, onDelta, profile) {
   const opening = sharedOpening(question);
   if (!opening) return {status: 200, body: {prepared: null}};
   const input = chatInput({mode: 'think', messages: [{role: 'user', content: opening}]});
   if (!input) return {status: 200, body: {prepared: null}};
+  const preferences = readingPreferences(profile);
+  applyReadingPreferences(input, preferences);
   input.instructions += ' 첫 문단의 원문과 해설에 집중하고, 뒤에서 문항을 해설할지에 관한 안내는 생략한다.' + titleInstruction;
   let complete;
   const response = await askStudyReply(input, 'think', fetcher, onDelta && withoutStudyTitle(onDelta), value => { complete = value; });
   const prepared = {...firstStudyAnswer(response), complete, expires: Date.now() + preparedLifetime};
-  return {status: 200, body: {prepared: {...prepared, signature: preparedSignature(userId, opening, prepared).toString('hex')}}};
+  return {status: 200, body: {prepared: {...prepared, signature: preparedSignature(userId, opening, prepared, preferences).toString('hex')}}};
 }
 
-function readPreparedOpening(userId, question, prepared) {
+function readPreparedOpening(userId, question, prepared, preferences) {
   if (!prepared || typeof prepared.answer !== 'string' || !prepared.answer.trim() || typeof prepared.title !== 'string' ||
       typeof prepared.complete !== 'boolean' ||
       !Number.isSafeInteger(prepared.expires) || prepared.expires <= Date.now() ||
       typeof prepared.signature !== 'string' || !/^[a-f\d]{64}$/u.test(prepared.signature)) return null;
   const opening = sharedOpening(question);
-  if (!opening || !timingSafeEqual(Buffer.from(prepared.signature, 'hex'), preparedSignature(userId, opening, prepared))) return null;
+  if (!opening || !timingSafeEqual(Buffer.from(prepared.signature, 'hex'), preparedSignature(userId, opening, prepared, preferences))) return null;
   return prepared;
 }
 
@@ -256,12 +268,8 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
   }
   const input = chatInput({ mode, messages });
   if (!input) return bad('대화 입력을 확인해 주세요.');
-  if (readingLanguage) {
-    const preferences = [thread.profile?.learningStyle, thread.profile?.learningStyleFeedback]
-      .filter(value => typeof value === 'string' && value.trim()).map(value => value.trim());
-    if (preferences.length) input.instructions += '\n\n학생이 저장한 국어·영어 학습 방식 선호를 이번 응답에 반영한다. 선호 내용: ' +
-      preferences.map(value => `「${value}」`).join(' / ') + ' 학생의 현재 요청과 충돌하면 현재 요청을 우선한다. 선호는 해당 학습 스킬의 필수 형식과 양립하는 범위에서 반영한다.';
-  }
+  const preferences = readingLanguage ? readingPreferences(thread.profile) : [];
+  applyReadingPreferences(input, preferences);
   let answer, title, complete;
   if (tutorMode) {
     const previous = history.at(-1)?.state ?? null;
@@ -300,7 +308,7 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
     answer = storeLiteratureTurn(turn);
     title = Array.from(turn.title.trim()).slice(0, 28).join('');
   } else {
-    const ready = turnCount === 0 && mode === 'think' && readPreparedOpening(userId, content, prepared);
+    const ready = turnCount === 0 && mode === 'think' && readPreparedOpening(userId, content, prepared, preferences);
     if (ready) {
       ({answer, title} = ready);
       complete = material.intent === 'both' ? false : ready.complete;

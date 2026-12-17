@@ -255,6 +255,36 @@ export async function askGPT(input, fetcher = fetch) {
   return (await askGPTResponse(input, fetcher)).answer;
 }
 
+async function streamReadingReply(request, fetcher, onDelta) {
+  let buffer = '';
+  let inReply = false;
+  let endOfReply = false;
+  let emitted = '';
+  const response = await streamGPT(request, fetcher, delta => {
+    if (endOfReply) return;
+    buffer += delta;
+    if (!inReply) {
+      // The schema puts reply first. If the provider uses another order, publish the parsed reply at completion.
+      const start = /^\s*\{\s*"reply"\s*:\s*"/u.exec(buffer);
+      if (!start) return;
+      buffer = buffer.slice(start[0].length);
+      inReply = true;
+    }
+    // Decode complete JSON string characters only. Escapes may span several provider deltas.
+    const visible = /^(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))*/u.exec(buffer)[0];
+    if (!visible) {
+      endOfReply = buffer.startsWith('"');
+      return;
+    }
+    const text = JSON.parse('"' + visible + '"');
+    buffer = buffer.slice(visible.length);
+    endOfReply = buffer.startsWith('"');
+    emitted += text;
+    onDelta(text);
+  });
+  return {response, emitted};
+}
+
 async function askEnglishSentenceReply(input, material, question, fetcher) {
   const {sentences, filled, context, type} = question;
   const read = material.intent !== 'questions';
@@ -296,11 +326,14 @@ export async function askStudyReply(input, mode, fetcher = fetch, onDelta, onRea
         type: 'object', additionalProperties: false, required: ['reply', 'title', 'complete'],
         properties: {reply: {type: 'string'}, title: {type: 'string'}, complete: {type: 'boolean'}}
       }}}};
-    const {reply, title, complete} = JSON.parse(await askGPT(request, fetcher));
+    const {response, emitted} = onDelta ? await streamReadingReply(request, fetcher, onDelta) :
+      {response: await askGPT(request, fetcher), emitted: ''};
+    const {reply, title, complete} = JSON.parse(response);
     if (!reply?.trim() || typeof complete !== 'boolean') throw new Error('Korean reading response incomplete');
     onReadingComplete(complete);
     const titled = Boolean(title && input.instructions.includes('[학습 제목]'));
-    onDelta?.(reply + (titled ? '\n[학습 제목]' : ''));
+    const remaining = reply.startsWith(emitted) ? reply.slice(emitted.length) : '';
+    if (remaining || titled) onDelta?.(remaining + (titled ? '\n[학습 제목]' : ''));
     return titled ? reply + '\n[학습 제목] ' + title : reply;
   }
   if (first && englishReading && !paragraphReading && ['passage', 'both', 'questions'].includes(material.intent)) {

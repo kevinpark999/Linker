@@ -246,14 +246,19 @@ test('a prepared nonfiction opening can be saved for either reading choice with 
     response: intent === 'both' ? '지문 해설과 문제 해설' : '지문 해설'
   });
   const answer = '첫 문단의 지문 해설이에요.';
+  const profile = {learningStyle: '짧은 문장으로 설명해 주세요.',
+    learningStyleFeedback: '문단의 중심 문장을 먼저 짚어 주세요.'};
   const {body: {prepared}} = await prepareStudyOpening('student', question('passage'), async (_, options) => {
-    assert.match(JSON.parse(options.body).instructions, /첫 문단의 원문과 해설에 집중/);
+    const {instructions} = JSON.parse(options.body);
+    assert.match(instructions, /첫 문단의 원문과 해설에 집중/);
+    assert.ok(instructions.includes(profile.learningStyle));
+    assert.ok(instructions.includes(profile.learningStyleFeedback));
     return modelOutput({reply: answer, title: '도시의 나무', complete: true});
-  });
+  }, undefined, profile);
   const blockedModel = () => assert.fail('The prepared passage should not trigger another model call.');
   const id = '10000000-0000-4000-8000-000000000061';
   const turns = [];
-  const db = studyDatabase(id, turns);
+  const db = studyDatabase(id, turns, 'think', profile);
   const request = {id, mode: 'think', turnCount: 0, question: question('both'), prepared,
     requestId: '20000000-0000-4000-8000-000000000061'};
   for (const [student, input] of [['other', request],
@@ -263,16 +268,62 @@ test('a prepared nonfiction opening can be saved for either reading choice with 
     assert.equal(rejected.body.code, 'OPENING_EXPIRED');
   }
   assert.equal(turns.length, 0);
+  const updated = studyDatabase(id, [], 'think', {...profile, learningStyleFeedback: '예시를 들어 주세요.'});
+  assert.equal((await studyChat(updated, 'student', request, blockedModel)).body.code, 'OPENING_EXPIRED');
+  const regenerated = await studyChat(updated, 'student', {...request, prepared: undefined}, async (_, {body}) => {
+    const {instructions} = JSON.parse(body);
+    assert.ok(instructions.includes('예시를 들어 주세요.'));
+    assert.ok(!instructions.includes(profile.learningStyleFeedback));
+    return modelOutput({reply: answer, title: '도시의 나무', complete: true});
+  });
+  assert.equal(regenerated.status, 200);
   const saved = await studyChat(db, 'student', request, blockedModel);
   assert.equal(saved.body.answer, answer);
   assert.equal(saved.body.readingComplete, false);
   assert.equal(turns[0].question, question('both'));
   assert.equal(turns[0].title, '도시의 나무');
-  const passageOnly = await studyChat(studyDatabase(id, []), 'student', {...request, question: question('passage')}, blockedModel);
+  const passageOnly = await studyChat(studyDatabase(id, [], 'think', profile), 'student',
+    {...request, question: question('passage')}, blockedModel);
   assert.equal(passageOnly.body.answer, answer);
   assert.equal(passageOnly.body.readingComplete, true);
   const cut = await prepareStudyOpening('student', question('passage', context + '\n[지문 뒷부분 미첨부]'), blockedModel);
   assert.equal(cut.body.prepared, null);
+});
+
+test('Korean nonfiction displays reply text before completion and keeps structured metadata private', async () => {
+  const id = crypto.randomUUID();
+  const db = studyDatabase(id, []);
+  const request = {id, requestId: crypto.randomUUID(), mode: 'think', turnCount: 0,
+    question: '[사고 모드 시작]\n' + JSON.stringify({
+      fileName: '비문학.txt', context: '첫 문단이에요.', subject: '국어', genre: '비문학', intent: 'passage'
+    })};
+  const chunks = ['{"re', 'ply":"첫 \\u', 'bb38단\\n', '두 번째 \\"예시\\"입니다."',
+    ',"title":"제목","complete":false}'];
+  const text = '첫 문단\n두 번째 "예시"입니다.';
+  const completed = {status: 'completed', output: [{type: 'message',
+    content: [{type: 'output_text', text: chunks.join('')}]}]};
+  let reader, output = '';
+  const visible = Promise.withResolvers();
+  const event = value => new TextEncoder().encode('data: ' + JSON.stringify(value) + '\n\n');
+  const pending = studyChat(db, 'student', request, async (_, {body}) => {
+    assert.equal(JSON.parse(body).stream, true);
+    const stream = new ReadableStream({start(controller) {
+      reader = controller;
+      for (const delta of chunks) controller.enqueue(event({type: 'response.output_text.delta', delta}));
+    }});
+    return new Response(stream, {headers: {'Content-Type': 'text/event-stream'}});
+  }, delta => {
+    output += delta;
+    visible.resolve();
+  });
+  await Promise.race([visible.promise, pending]);
+  assert.ok(output.startsWith('첫 문단'));
+  reader.enqueue(event({type: 'response.completed', response: completed}));
+  reader.close();
+  const result = await pending;
+  assert.equal(output, text + '\n');
+  assert.equal(result.body.answer, text);
+  assert.equal(result.body.readingComplete, false);
 });
 
 test('nonfiction deep study keeps its reading task and answers without the math tutor', async () => {
