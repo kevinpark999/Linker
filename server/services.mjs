@@ -408,7 +408,11 @@ export async function askStudyReply(input, mode, fetcher = fetch, onDelta, onRea
     }
   });
   if (verified !== null) return verified;
-  input = {...input, instructions: input.instructions + '\n이번에는 현재 질문에만 답한다. 최종 정답, 선택지 번호나 전체 해설을 공개하지 않는다.'};
+  const answered = input.input.some(message => message.role === 'assistant' && /^(?:맞아요\. )?\*\*정답\*\* /u.test(message.content));
+  const scope = answered
+    ? '이미 검증한 정답을 바탕으로 현재 질문에만 답한다. 더 구할 것이 있는지 물으면 풀이가 끝났음을 알린다. 학생이 원하지 않으면 정답을 반복하지 않는다.'
+    : '이번에는 현재 질문에만 답한다. 최종 정답, 선택지 번호나 전체 해설을 공개하지 않는다.';
+  input = {...input, instructions: input.instructions + '\n' + scope};
   const opening = mode === 'think' && input.input.length === 1 && ['questions', 'evidence', 'concept'].includes(material.intent);
   if (opening) {
     // A preset selects the topic of the lesson. Its label is not a request to reveal the answer.

@@ -233,6 +233,104 @@ test('inquiry quantities with the same units must agree before review, and conve
   assert.equal(answer, '**정답** 3 m/s');
 });
 
+function inquiryDialogue(subject, context, prior, question) {
+  const opening = '[사고 모드 시작]\n' + JSON.stringify({
+    fileName: '자료.txt', subject, context, intent: 'questions', response: '문제 해설'
+  });
+  const messages = [{role: 'user', content: opening}, {role: 'assistant', content: prior}, {role: 'user', content: question}];
+  return chatInput({mode: 'think', messages});
+}
+
+test('inquiry checks student answers without seeding either solver or exposing drafts', async () => {
+  for (const [subject, context, text, answer, finalAnswer, verdict, feedback] of [
+    ['사회', '옳은 것만 고르시오. ③ ㄱ, ㄴ ⑤ ㄱ, ㄴ, ㄷ', '140/300이라 ㄷ은 틀려서 ③이네. 정답 맞아?', '③', '③',
+      'correct', 'ㄱ과 ㄴ만 옳아요.'],
+    ['사회', '옳은 것을 고르시오.', '3번', '3번', '③', 'correct', '두 진술 모두 옳아요.'],
+    ['사회', '가입률에 대한 옳은 설명은?', '단순 평균이 50%니까 ⑤ 아냐?', '⑤', '③',
+      'incorrect', '두 지역의 인구가 달라서 가입자 수와 인구를 각각 합쳐야 해요.'],
+    ['과학', '평균 속도는?', '+100 cm/s도 맞아?', '+100 cm/s', '+1 m/s', 'correct', '단위를 바꿔도 같은 속도예요.'],
+    ['과학', '평균 속도는?', '-1 m/s', '-1 m/s', '+1 m/s', 'incorrect', '동쪽이 양의 방향이에요.']
+  ]) {
+    const input = inquiryDialogue(subject, context, '최종 답은 무엇인가요?', text);
+    const calls = [];
+    const result = await askStudyReply(input, 'think', async (_, {body}) => {
+      const payload = JSON.parse(body);
+      const name = payload.text.format.name;
+      const data = JSON.parse(payload.input[0].content);
+      assert.equal(payload.stream, undefined);
+      if (name === 'inquiry_solution_intent') {
+        assert.equal(data.student.at(-1), text);
+        return modelOutput({solve: false, submittedAnswer: answer, corrections: [], answerOnly: false});
+      }
+      if (name === 'inquiry_solution_comparison') {
+        assert.deepEqual(data.submission, {answer, text});
+        return modelOutput({consistent: true, verdict, feedback});
+      }
+      calls.push(name);
+      assert.deepEqual(data, {source: context});
+      return modelOutput({finalAnswer, explanation: '비공개 풀이'});
+    }, () => assert.fail('unreviewed stream'));
+    assert.deepEqual(calls, ['inquiry_solution', 'inquiry_independent_solution']);
+    assert.equal(result, verdict === 'correct'
+      ? '맞아요. **정답** ' + finalAnswer + '\n\n' + feedback
+      : '제시한 답은 맞지 않아요. ' + feedback);
+  }
+});
+
+test('inquiry rejects false confirmation and never publishes a conflicting verdict', async () => {
+  const input = inquiryDialogue('사회', '옳은 것은?', '답을 골라 보세요.', '⑤ 맞죠?');
+  let reviews = 0;
+  const result = await askStudyReply(input, 'think', async (_, {body}) => {
+    const name = JSON.parse(body).text.format.name;
+    if (name === 'inquiry_solution_intent') return modelOutput({solve: false, submittedAnswer: '⑤'});
+    if (name === 'inquiry_solution_comparison') {
+      reviews++;
+      return modelOutput({consistent: true, verdict: 'correct', feedback: '잘못된 확인'});
+    }
+    return modelOutput({finalAnswer: '③', explanation: '비공개 풀이'});
+  });
+  assert.equal(reviews, 2);
+  assert.match(result, /정답을 확정할 수 없/);
+  assert.doesNotMatch(result, /잘못된 확인|③|⑤/);
+});
+
+test('inquiry withholds leaked choices and strips unusable feedback without reopening a solved question', async () => {
+  for (const [answer, feedback] of [['⑤', '정답은 ③입니다.'], ['③', '두 풀이가 일치합니다.'], ['③', '\u0005(140/300)'], ['③', '다음은요?']]) {
+    const input = inquiryDialogue('사회', '옳은 것은?', '답을 골라 보세요.', answer);
+    let reviews = 0;
+    const reply = await askStudyReply(input, 'think', async (_, {body}) => {
+      const name = JSON.parse(body).text.format.name;
+      if (name === 'inquiry_solution_intent') return modelOutput({solve: false, submittedAnswer: answer});
+      if (name === 'inquiry_solution_comparison') {
+        return modelOutput({consistent: true, verdict: answer === '③' ? 'correct' : 'incorrect',
+          feedback: ++reviews === 1 ? feedback : '두 집단의 인구가 달라요.'});
+      }
+      return modelOutput({finalAnswer: '③', explanation: '비공개 풀이'});
+    });
+    assert.equal(reply, answer === '③' ? '맞아요. **정답** ③\n\n풀이가 끝났어요.' : '제시한 답은 맞지 않아요. 두 집단의 인구가 달라요.');
+  }
+});
+
+test('inquiry keeps intermediate steps private and answers follow-ups after confirmation', async () => {
+  for (const [prior, question, submittedAnswer, completed] of [
+    ['갑의 비율은?', '40%', null, false],
+    ['ㄷ이 맞나요?', '정답은 말하지 말고 힌트만 줘', '③', false],
+    ['맞아요. **정답** ③\n\nㄱ, ㄴ만 옳아요.', '왜 단순 평균하면 안 돼?', null, true],
+    ['**정답** ③\n\n설명', '더 구할 게 있어?', null, true]
+  ]) {
+    const input = inquiryDialogue('사회', '옳은 것은?', prior, question);
+    const reply = await askStudyReply(input, 'think', async (_, {body}) => {
+      const payload = JSON.parse(body);
+      if (payload.text?.format.name === 'inquiry_solution_intent') return modelOutput({solve: false, submittedAnswer});
+      assert.equal(payload.text?.format, undefined);
+      assert.equal(payload.instructions.includes('이미 검증한 정답'), completed);
+      assert.equal(payload.instructions.includes('최종 정답, 선택지 번호나 전체 해설을 공개하지 않는다'), !completed);
+      return Response.json({status: 'completed', output: [{type: 'message', content: [{type: 'output_text', text: '현재 질문 설명'}]}]});
+    });
+    assert.equal(reply, '현재 질문 설명');
+  }
+});
+
 test('a prepared nonfiction opening can be saved for either reading choice with its original context', async t => {
   const previousSecret = process.env.BETTER_AUTH_SECRET;
   process.env.BETTER_AUTH_SECRET = 'test-secret-used-only-to-sign-the-test-opening';
