@@ -246,6 +246,13 @@ test('English reading depth is preserved for individual passages and grouped att
     {classify: true}), {subject: '영어', genre: '문법·어휘', text: source});
 });
 
+test('a single advertisement with a local inference is simple even when OCR labels it structured', async () => {
+  const text = 'PART 7\nQuestions 147–148 refer to the following advertisement.\nUsed Bicycle for Sale. New tires fitted last week. Relocating in May.\n147. What is suggested about the bicycle?\n148. According to the advertisement, why is the owner selling it?';
+  const model = mock(JSON.stringify({text, subject: '영어', genre: '비문학', readingDepth: 'structured', sections: []}));
+  assert.deepEqual(await readMaterial('data:image/png;base64,example', model, {inspect: true}),
+    {text, subject: '영어', genre: '비문학', readingDepth: 'simple'});
+});
+
 test('the instruction range on an English insertion problem does not enlarge the requested material', async () => {
   const source = '[38～39] 글의 흐름으로 보아, 주어진 문장이 들어가기에 가장 적절한 곳을 고르시오.\n39. The sentence above belongs here.';
   const focus = {intent: 'both', response: '지문 해설과 문제 해설', subject: '영어'};

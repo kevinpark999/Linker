@@ -7,6 +7,12 @@ export const studyGenre = (subject, genre) =>
 export const englishReadingDepth = (subject, genre, value) =>
   subject === '영어' && genre === '비문학' && (value === 'simple' || value === 'structured') ? value : undefined;
 
+export function isDirectEnglishAdvertisement(source) {
+  // The directions can mention several formats. Use the lead-in that attaches the questions to this text.
+  return /\bQuestions?\s+\d{1,3}(?:\s*[-–—~]\s*\d{1,3})?\s+refer(?:s)?\s+to\s+the\s+following\s+advertisement\s*[.:]/iu.test(source) &&
+    /\b(?:according to the advertisement|what is (?:suggested|stated|indicated) about)\b/iu.test(source);
+}
+
 export const studyOpeningPrefix = question => ['[사고 모드 시작]\n', '[첨부 문제]\n']
   .find(value => question.startsWith(value));
 
@@ -75,7 +81,7 @@ export function uploadedStudyMaterial(question) {
     const {subject, fileName, context, intent, genre, readingDepth, allowPartial, checkedOriginal} = JSON.parse(question.slice(prefix.length));
     if (typeof fileName === 'string' && fileName.trim() &&
         typeof context === 'string' && context.trim() && studySubjects.includes(subject)) {
-      const depth = englishReadingDepth(subject, genre, readingDepth);
+      const depth = englishReadingDepth(subject, genre, isDirectEnglishAdvertisement(context) ? 'simple' : readingDepth);
       return {subject, intent, genre: studyGenre(subject, genre), ...(depth && {readingDepth: depth}),
         ...(allowPartial === true && {allowPartial}), ...(checkedOriginal === true && {checkedOriginal})};
     }

@@ -60,7 +60,7 @@
     const batchChoices = element('div', 'reading-choices batch-choices');
     const missingChoices = element('div', 'reading-choices question-entrance');
     const missingNote = element('p', 'reading-question');
-    const continueWithMaterial = button('이대로 최대한 진행');
+    const continueWithMaterial = button('이대로 진행');
     const addFiles = button('추가 파일 업로드');
     missingChoices.append(missingNote, continueWithMaterial, addFiles);
     missingChoices.setAttribute('role', 'group');
@@ -267,6 +267,9 @@
     }
     function renderAnswer(node, text) {
       node.replaceChildren();
+      // Plain headings remain readable in tabs opened before the reading cards were deployed.
+      text = text.replace(/^### (영어 원문|한국어 해설)[ \t]*\r?\n([\s\S]*?)(?=^#{1,6}[ \t]+|(?![\s\S]))/gmu,
+        (_, label, content) => `[${label}]\n${content.trim()}\n[/${label}]\n\n`);
       const readingBlocks = /^\[(영어 원문|한국어 해설)\][ \t]*\r?\n([\s\S]*?)\r?\n\[\/\1\][ \t]*$/gmu;
       let cursor = 0;
       for (const match of text.matchAll(readingBlocks)) {

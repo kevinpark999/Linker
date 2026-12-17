@@ -215,7 +215,7 @@ test('a missing opening attachment offers both choices before any explanation is
     const gate = nodes.find(node => node.className === 'reading-choices question-entrance');
     assert.equal(gate.hidden, false);
     assert.match(gate.children[0].textContent, /13번 문제와 선택지/);
-    assert.deepEqual(gate.children.slice(1).map(node => node.textContent), ['이대로 최대한 진행', '추가 파일 업로드']);
+    assert.deepEqual(gate.children.slice(1).map(node => node.textContent), ['이대로 진행', '추가 파일 업로드']);
     assert.equal(sent.length, 0);
     assert.equal(reviews[0].focus.intent, 'both');
     if (addMore) {
@@ -682,7 +682,7 @@ test('English reading answers render red text, underlines and bold links between
   const {material, nodes} = setupAttachmentChat(async (_path, request) => {
     requests.push(request);
     return {position: 1, answer:
-      '[영어 원문]\n① [핵심]All children[/핵심] must [어구]be accompanied[/어구] by a [핵심어구]guardian[/핵심어구].\n[/영어 원문]\n\n[한국어 해설]\n**보호자 동반이 참가 조건이다.**\n[/한국어 해설]'};
+      '### 영어 원문\n[핵심]All children[/핵심] must [어구]be accompanied[/어구] by a [핵심어구]guardian[/핵심어구].\n\n### 한국어 해설\n**보호자 동반이 참가 조건이다.**'};
   });
   material.stage({file: {name: '영어.jpg'}, image: 'image-data',
     classify: async () => ({subject: '영어', genre: '비문학'}),

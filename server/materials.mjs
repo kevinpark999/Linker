@@ -1,6 +1,6 @@
 import { askGPTResponse, configuredGPTModel, isTemporaryModelFailure, OpenAIRequestError, scienceModelOptions } from './services.mjs';
 import { checkedStudyProblem } from './study-math.mjs';
-import { completeEnglishBlank, completeEnglishReadingQuestion, englishReadingDepth, scienceDisciplines, studyGenre, studySubjects } from './study-subjects.mjs';
+import { completeEnglishBlank, completeEnglishReadingQuestion, englishReadingDepth, isDirectEnglishAdvertisement, scienceDisciplines, studyGenre, studySubjects } from './study-subjects.mjs';
 
 const subjectRule = '자료가 학생에게 묻는 능력을 기준으로 과목을 ' + studySubjects.join(', ') +
   ' 중 하나로 판별한다. 예를 들어 과학 소재라도 영어 독해 문항은 영어, 국어 독서 문항은 국어다. ' +
@@ -11,7 +11,7 @@ const subjectRule = '자료가 학생에게 묻는 능력을 기준으로 과목
 const scienceClassificationRule = '과학은 subject를 과학으로 두고, genre에는 ' + scienceDisciplines.join(', ') +
   ' 중 문항이 묻는 핵심 개념에 맞는 한 과목만 적는다. 과목명에 붙은 Ⅰ·Ⅱ는 생략한다. 소재나 그래프 형식만으로 정하지 않는다. 여러 분야가 함께 필요하거나 판별 근거가 부족하면 null로 둔다.';
 const genreRule = '국어는 genre를 문학 또는 비문학으로 분류한다. 영어는 소설·시 등 문학 작품 읽기는 문학, 설명문·논설문 등 독해는 비문학, 어법·문장 구조·단어 뜻이나 쓰임 자체가 목표인 자료나 문항은 문법·어휘로 분류한다. 독해에 단어 설명이나 어법 메모가 붙어 있어도 글 이해가 목표라면 독해로 분류한다. 한국어 발문이 붙은 영어 지문·문법 문항도 과목은 영어다. 갈래가 불명확하면 genre는 null이다. ' + scienceClassificationRule;
-const readingDepthRule = '영어 비문학 지문과 각 영어 비문학 sections 항목에는 readingDepth를 적는다. 안내문·약력·도표처럼 사실이나 수치를 바로 대조하거나 편지에서 명시적인 부탁의 목적을 찾으면 simple, 주제·요지·빈칸·순서·문장 삽입처럼 주장과 근거 또는 대목 간 연결을 파악해야 하면 structured다. 지문 길이나 어휘 난도만으로 정하지 않는다. 다른 갈래이거나 판단하기 어려우면 null이다.';
+const readingDepthRule = '영어 비문학 지문과 각 영어 비문학 sections 항목에는 readingDepth를 적는다. 광고·안내문·약력·도표처럼 사실이나 수치를 바로 대조하거나 편지에서 명시적인 부탁의 목적을 찾으면 simple, 주제·요지·빈칸·순서·문장 삽입처럼 주장과 근거 또는 대목 간 연결을 파악해야 하면 structured다. 단일 광고에서 교체 내역이나 판매 이유처럼 한두 구절로 답할 수 있으면 발문이 What is suggested라고 시작해도 simple이다. 시험의 공통 Directions에서 여러 자료 유형을 나열해도 실제 첨부된 지문과 문항을 기준으로 판단한다. 지문 길이나 어휘 난도만으로 정하지 않는다. 다른 갈래이거나 판단하기 어려우면 null이다.';
 const groupingRule = '첨부의 모든 페이지와 단을 살펴 독립적으로 해설할 자료를 원문 순서대로 구분한다. 지문과 딸린 문항은 한 묶음이다. 같은 과목이나 갈래라도 새 문항 범위 안내, 자료 제목이나 별개의 지문으로 시작하면 다른 묶음이다. 지문을 공유하지 않는 독립 문항은 각각 한 묶음이다. 국어 시험에서 연속된 (가)·(나)·(다)는 서로 다른 작품이거나 문항이 첨부되지 않았어도 한 묶음이다. 독립 자료가 둘 이상이면 각 묶음의 짧은 제목 또는 문항 범위 label과 subject, genre를 sections 배열에 적는다.';
 const annotatedTextRule = '화면에 보이는 영역의 글과 문항만 먼저 옮긴다. PDF 내부 텍스트가 페이지 이미지의 잘린 범위 밖을 포함하면 이미지에서 보이는 부분만 사용한다. 학생이 덧붙인 필기가 있으면 원문 뒤에 [학생 필기]를 한 번 적고 그 아래에 따로 옮긴다. 학생 필기만 보이면 원문이 있는 것처럼 추정하지 않는다. 사회·과학 탐구 자료에서 표는 행·열 제목과 대응하는 값·단위, 그래프는 축·눈금·범례와 읽을 수 있는 값이나 증감 방향, 지도·모식도는 표시된 위치나 연결 관계를 원문 기호와 함께 옮긴다. 관찰할 수 있는 내용만 쓰고 불분명한 수치는 [판독 불가]로 남긴다. 그 밖의 자료에서는 그림이 있는 위치만 [그림]으로 표시한다.';
 const missingPassageEnd = '[지문 뒷부분 미첨부]';
@@ -480,7 +480,8 @@ function explicitlyGroupedSections(text, classification) {
 function materialClassification({subject, genre, readingDepth}, text = '') {
   const source = text.split('[학생 필기]', 1)[0];
   const letterPurpose = /글의\s*목적/u.test(source) && /\bDear\s+[A-Z]/u.test(source);
-  if ((!subject || subject === '기타' || subject === '영어') && letterPurpose) {
+  if ((!subject || subject === '기타' || subject === '영어') &&
+      (letterPurpose || isDirectEnglishAdvertisement(source))) {
     subject = '영어';
     genre = '비문학';
     readingDepth = 'simple';

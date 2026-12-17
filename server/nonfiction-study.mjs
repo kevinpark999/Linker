@@ -11,14 +11,14 @@ const text = {type: 'string'};
 const object = properties => ({type: 'object', properties, required: Object.keys(properties), additionalProperties: false});
 const list = items => ({type: 'array', items});
 
-export const englishReadingResponseFormat = (requireSections, directAnswer) => ({
+export const englishReadingResponseFormat = (requireSections, directAnswer, simple) => ({
   type: 'json_schema', name: 'english_reading_explanation', strict: true, schema: object({
     title: text,
     ...(directAnswer && {lead: text, startAt: {type: 'integer', minimum: 1}}),
     passages: {...list(object({
       original: text, key: list(text), terms: list(object({expression: text, meaning: text})),
       explanation: text, connection: text
-    })), ...(requireSections && {minItems: 2})},
+    })), ...(requireSections && {minItems: 2}), ...(simple && {maxItems: 1})},
     summary: text,
     problem: text,
     note: text,
@@ -108,7 +108,7 @@ function annotatePassage(original, key, terms) {
   }).join('');
 }
 
-export function formatEnglishReadingResponse(raw, sourceSentences, checkedProblem) {
+export function formatEnglishReadingResponse(raw, {sourceSentences, checkedProblem, simple = false} = {}) {
   const {title, lead = '', startAt = 1, passages, highlights = [], summary, problem = '', note = '', complete} = JSON.parse(raw);
   if (sourceSentences && passages.length !== sourceSentences.length) {
     throw new Error('English sentence reading incomplete');
@@ -120,17 +120,23 @@ export function formatEnglishReadingResponse(raw, sourceSentences, checkedProble
     const annotated = annotatePassage(original, sourceSentences ? keyBySentence.get(index + 1) ?? [] : key, terms);
     const section = startAt + index;
     const label = sourceSentences ? `**대목 ${section}**` : (Array.from('①②③④⑤⑥⑦⑧⑨⑩')[section - 1] ?? `${section}.`);
-    const commentary = [terms.filter(({expression}) => expression && original.includes(expression))
+    const explanationText = [terms.filter(({expression}) => expression && original.includes(expression))
       .map(({expression, meaning}) => `${expression}: ${meaning}`).join('\n'),
-    explanation.trim(), connection.trim() && `**${connection.trim().replace(/\s*\n\s*/gu, ' ')}**`
+    explanation.trim(), !simple && connection.trim() && `**${connection.trim().replace(/\s*\n\s*/gu, ' ')}**`
     ].filter(Boolean).join('\n\n');
-    return [`[영어 원문]\n${label} ${annotated}\n[/영어 원문]`,
-      commentary && `[한국어 해설]\n${commentary}\n[/한국어 해설]`].filter(Boolean).join('\n\n');
+    return {original: simple ? annotated : label + ' ' + annotated, explanation: explanationText};
   });
+  const readingBlocks = ({original, explanation}) => [`### 영어 원문\n${original}`,
+    explanation && `### 한국어 해설\n${explanation}`].filter(Boolean);
+  const reading = simple && sections.length ? readingBlocks({
+    original: sections.map(section => section.original).join('\n\n'),
+    explanation: sections.map(section => section.explanation).filter(Boolean).join('\n\n')
+  }) : sections.flatMap(readingBlocks);
   const solution = checkedProblem ?? problem.trim();
   const answer = [
-    lead.trim(), sections.length && '### 지문 해설', ...sections, summary.trim() && `**문단 요약.** ${summary.trim()}`,
-    solution && `### 문제 해설\n${solution}`, note.trim()
+    lead.trim(), !simple && sections.length && '### 지문 해설', ...reading,
+    !simple && summary.trim() && `### 문단 요약\n${summary.trim()}`,
+    solution && `### 문제 해설\n${solution}`, note.trim() && (sections.length ? `### 필요한 자료\n${note.trim()}` : note.trim())
   ].filter(Boolean).join('\n\n');
   if (!answer) throw new Error('English reading response incomplete');
   const explainedChoices = [...problem.matchAll(/[①②③④⑤]|^\s*[-*]?\s*([1-5])[.)번]/gmu)]

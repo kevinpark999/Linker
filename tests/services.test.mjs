@@ -198,10 +198,33 @@ test('English opening renders source highlights separately from Korean commentar
       output: [{type: 'message', content: [{type: 'output_text', text: JSON.stringify(response)}]}]});
   });
   assert.match(output, /① Historical interpretation questions \[핵심\]previous \[\/핵심\]\[핵심어구\]certainty\[\/핵심어구\]/);
-  assert.match(output, /\[영어 원문\]\n① [^\n]+\n\[\/영어 원문\]\n\n\[한국어 해설\]\ncertainty: 확실성/);
+  assert.match(output, /### 영어 원문\n① [^\n]+\n\n### 한국어 해설\ncertainty: 확실성/);
   assert.match(output, /certainty: 확실성\n\n기존 결론을 다시 물어요\.\n\n\*\*앞에서 본 과학과 대비돼요\.\*\*/);
   assert.match(output, /### 문제 해설\n정답은 ②/);
   assert.doesNotMatch(output, /\[3점\]|evaluation criteria/);
+});
+
+test('a short advertisement has one original and one explanation without structural commentary', async () => {
+  const original = 'Used Bicycle for Sale. New tires fitted last week. Relocating in May.';
+  const context = 'Questions 147–148 refer to the following advertisement.\n' + original +
+    '\n147. What is suggested about the bicycle?\n148. According to the advertisement, why is the owner selling it?';
+  const opening = {role: 'user', content: '[사고 모드 시작]\n' + JSON.stringify({
+    fileName: '광고.png', context, subject: '영어', genre: '비문학', intent: 'passage', readingDepth: 'structured'
+  })};
+  const input = chatInput({mode: 'think', messages: [opening]});
+  const answer = await askStudyReply(input, 'think', async (_url, {body}) => {
+    const request = JSON.parse(body);
+    assert.match(request.instructions, /선택한 자료의 독해 유형은 간단한 지문이다/);
+    assert.equal(request.text.format.schema.properties.passages.maxItems, 1);
+    const response = {title: '중고 자전거', note: '', problem: '', summary: '불필요한 요약.',
+      passages: [{original, key: ['last week'], terms: [], explanation: '- 타이어는 지난주에 교체했다.\n- 5월에 이사한다.',
+        connection: '불필요한 연결 설명.'}]};
+    return Response.json({status: 'completed',
+      output: [{type: 'message', content: [{type: 'output_text', text: JSON.stringify(response)}]}]});
+  });
+  assert.match(answer, /^### 영어 원문\nUsed Bicycle for Sale\./);
+  assert.match(answer, /### 한국어 해설\n- 타이어는 지난주에 교체했다\.\n- 5월에 이사한다\.$/);
+  assert.doesNotMatch(answer, /①|불필요한|문단 요약|Questions/);
 });
 
 test('a complete English blank is regenerated when the first draft stops after the opening sentence', async () => {
