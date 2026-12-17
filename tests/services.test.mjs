@@ -127,11 +127,17 @@ test('language requests include the versioned skill for the first explanation an
     ['영어', '문법·어휘', 'think', '# 토익식 영어 문제 풀이']
   ]) {
     const opening = {role: 'user', content: '[첨부 문제]\n' + JSON.stringify({
-      fileName: '독해.txt', context: '원문', subject, genre, intent: 'passage'
+      fileName: '독해.txt', context: '자료를 대출할 수 있다. 다만 희귀본은 열람실에서만 볼 수 있다.',
+      subject, genre, intent: 'passage'
     })};
     for (const messages of [[opening], [opening, {role: 'assistant', content: '첫 해설'},
       {role: 'user', content: '이 표현의 의미가 뭐예요?'}]]) {
-      assert.ok(chatInput({mode, messages}).instructions.includes(skill));
+      const {instructions} = chatInput({mode, messages});
+      assert.ok(instructions.includes(skill));
+      if (subject === '국어' && genre === '비문학') {
+        assert.match(instructions, /판단의 근거가 되는 원문 표현/);
+        assert.match(instructions, /앞 진술의 .*범위.*제한/);
+      }
     }
   }
 });
