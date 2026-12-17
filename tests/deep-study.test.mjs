@@ -606,6 +606,29 @@ test('the primitive difference is one intermediate quantity and the verified fin
   assert.doesNotMatch(final.answer, /[?？]/);
 });
 
+test('change hints start fresh after root selection and concept questions keep the lesson complete', async () => {
+  const send = conversation(cubicProblem);
+  await send('여기서 막혀요', {step: 3, hintLevel: 3, reply: '이제 어떤 값을 구할까요?'});
+  const wrong = await send('f(5)-f(1)=103? f′의 원시함수 F를 쓰면 F(5)-F(1)과 같아?', {
+    calculation: {kind: 'check', target: 'function-change', values: ['103']}
+  });
+  assert.ok(wrong.answer.includes('f(x)=F(x)+C'));
+  assert.ok(wrong.answer.includes('f(5)-f(1)=F(5)-F(1)'));
+  const hint = await send('7');
+  assert.notEqual(hint.answer, wrong.answer);
+  assert.ok(hint.answer.includes('f(5)=10+C'));
+  assert.ok((await send('6')).answer.includes('(10+C)-(2+C)'));
+  await send('8');
+  const final = await send('9');
+  const reply = '두 함수의 도함수가 같으므로 적분상수만큼 차이가 날 수 있어요.';
+  for (const status of ['complete', 'guide', 'aside']) {
+    const explanation = await send('F와 f가 같은 함수야?', {status, reply},
+      payload => assert.match(payload.instructions, /이미 풀이를 마쳤다/), review => review.completed);
+    assert.deepEqual(explanation.state, final.state);
+    assert.equal(explanation.answer, reply);
+  }
+});
+
 test('an earlier number is recovered when the student clarifies equivalent function differences', async () => {
   for (const notation of ['F5-F1', 'f5-f1']) {
     const send = conversation(cubicProblem);
