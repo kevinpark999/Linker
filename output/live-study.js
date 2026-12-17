@@ -79,6 +79,7 @@
     const attachmentURLs = new Set();
     const uploads = new Set();
     let id, problem, reading, pending, retry, materialRequest, batch, checkButtons = [];
+    let literaturePreparation;
     let currentSubject = '', currentGenre = '', finished = false, completionActions = null;
     let turns = 0, revision = 0, enabled = false, preparing = false, writing = false;
 
@@ -144,6 +145,25 @@
     function clearCheck() {
       for (const control of checkButtons) control.disabled = true;
       checkButtons = [];
+    }
+    function stopLiteraturePreparation() {
+      literaturePreparation?.controller.abort();
+      literaturePreparation = null;
+    }
+    function prepareLiterature(turn) {
+      if (literaturePreparation?.checkId === turn.readingCheckId || !turn.readingCheckId) return;
+      stopLiteraturePreparation();
+      const controller = new AbortController();
+      const next = {checkId: turn.readingCheckId, controller, pending: true, token: null};
+      literaturePreparation = next;
+      next.result = post('/api/chat', {action: 'prepare-literature', id, mode, turnCount: turns}, {signal: controller.signal})
+        .then(value => value.literatureContinuation ?? null)
+        .catch(() => null)
+        .then(token => {
+          next.token = token;
+          next.pending = false;
+          return token;
+        });
     }
     function removeCompletionActions() {
       if (!completionActions) return;
@@ -285,6 +305,7 @@
     function assistantTurn(turn, active = true, draft) {
       clearCheck();
       removeCompletionActions();
+      if (active && !turn.readingCheck) stopLiteraturePreparation();
       if (draft) {
         draft.removeAttribute('aria-hidden');
         renderAnswer(draft, turn.answer);
@@ -309,6 +330,7 @@
       });
       transcript.append(group);
       updateCheck();
+      if (active && enabled && mode === 'think') prepareLiterature(turn);
       return;
       }
       const readingComplete = turn.literatureComplete ?? turn.readingComplete ?? (currentGenre !== '문학');
@@ -641,6 +663,7 @@
     function open(thread) {
       revision++;
       pending = null;
+      stopLiteraturePreparation();
       materialRequest?.abort();
       materialRequest = null;
       clearProblem();
@@ -1014,6 +1037,8 @@
       const wasReadingChoice = !readingChoices.hidden;
       const attempt = retry?.question === question ? retry :
         {id, mode, turnCount: turns, question, requestId: crypto.randomUUID()};
+      const nextLiterature = /^[1-3]\s*번$/u.test(question) ? literaturePreparation : null;
+      if (!nextLiterature) stopLiteraturePreparation();
       finished = false;
       if (completionActions) completionActions.hidden = true;
       retry = pending = attempt;
@@ -1092,7 +1117,14 @@
         }
         if (!turn) {
           try {
-            turn = await post('/api/chat', attempt, {onDelta: showDelta});
+            const nextRequest = nextLiterature?.token ? {...attempt, literatureContinuation: nextLiterature.token}
+              : nextLiterature?.pending ? {...attempt, waitForLiterature: true} : attempt;
+            turn = await post('/api/chat', nextRequest, {onDelta: showDelta});
+            if (turn.awaitingLiterature) {
+              const token = await nextLiterature?.result;
+              if (pending !== attempt) return;
+              turn = await post('/api/chat', {...attempt, ...(token && {literatureContinuation: token})}, {onDelta: showDelta});
+            }
           } catch (failure) {
             const canRetry = failure.code === 'CHAT_INTERRUPTED' ||
               (currentSubject === '영어' && [502, 503, 504].includes(failure.status));
@@ -1202,7 +1234,12 @@
     });
     view.querySelector('.new-question').addEventListener('click', () => { open(); onNew(); });
     update();
-    return {open, enable(value) { enabled = value; material.enable(value); update(); }};
+    return {open, enable(value) {
+      enabled = value;
+      if (!value) stopLiteraturePreparation();
+      material.enable(value);
+      update();
+    }};
   }
 
   function setupProgress(root) {

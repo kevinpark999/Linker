@@ -203,13 +203,15 @@ export default async function handler(req, res) {
         res.write(JSON.stringify({delta}) + '\n');
       } : undefined;
       let result;
-      if (body.action === 'prepare-opening') {
+      if (body.action === 'prepare-opening' || body.action === 'prepare-literature') {
         const disconnect = new AbortController();
         res.once('close', () => disconnect.abort());
         const fetchWhileConnected = (url, options) => fetch(url, {
           ...options, signal: AbortSignal.any([disconnect.signal, options.signal])
         });
-        result = await prepareStudyOpening(userId, body.question, fetchWhileConnected, onDelta, profile.rows[0].data);
+        result = body.action === 'prepare-opening'
+          ? await prepareStudyOpening(userId, body.question, fetchWhileConnected, onDelta, profile.rows[0].data)
+          : await studyChat(db, userId, body, fetchWhileConnected);
       } else {
         result = await studyChat(db, userId, body, fetch, onDelta);
       }

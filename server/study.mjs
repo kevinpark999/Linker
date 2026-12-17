@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { askGPT, askStudyReply, askTutor, chatInput } from './services.mjs';
 import { readTutorAnswer } from './deep-study.mjs';
 import { displayStudyTitle, studyTitle } from './study-title.mjs';
@@ -6,7 +6,7 @@ import { lockedTransaction } from './study-profile.mjs';
 import { studyOpeningPrefix, uploadedStudyMaterial, usesMathTutor } from './study-subjects.mjs';
 import { canPrepareOpeningPassage } from './materials.mjs';
 import { literatureChoice, literatureModelHistory, literatureResponseFormat, literatureQuotesMatch, parseLiteratureResponse,
-  readLiteratureTurn, storeLiteratureTurn } from './literature-study.mjs';
+  readLiteratureContinuation, readLiteratureTurn, sealLiteratureContinuation, storeLiteratureTurn } from './literature-study.mjs';
 
 const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 export const isStudyId = value => typeof value === 'string' && uuid.test(value);
@@ -72,7 +72,7 @@ function readingReply(answer) {
   return {answer};
 }
 
-function publicTurn(turn, tutorMode, literature, mode) {
+function publicTurn(turn, tutorMode, literature, mode, position = turn.position) {
   if (mode === 'think' && turn.answer.startsWith(legacyPracticePrefix)) {
     try {
       const {reply} = JSON.parse(turn.answer.slice(legacyPracticePrefix.length));
@@ -86,7 +86,8 @@ function publicTurn(turn, tutorMode, literature, mode) {
   const {reply, check, complete} = reading;
   if (mode !== 'think') return {...turn, answer: reply};
   return {...turn, answer: reply, literatureComplete: complete,
-    ...(check && {readingCheck: {question: check.question, choices: check.choices}})};
+    ...(check && {readingCheck: {question: check.question, choices: check.choices},
+      readingCheckId: reading.checkId ?? `legacy:${position}`})};
 }
 
 export async function studyThread(db, userId, id) {
@@ -99,7 +100,8 @@ export async function studyThread(db, userId, id) {
   if (!thread) return missing;
   const tutorMode = usesMathTutor(thread.mode, thread.turns[0]?.question ?? '');
   const literature = uploadedStudyMaterial(thread.turns[0]?.question ?? '')?.genre === '문학';
-  return {status: 200, body: {...thread, turns: thread.turns.map(turn => publicTurn(turn, tutorMode, literature, thread.mode))}};
+  return {status: 200, body: {...thread,
+    turns: thread.turns.map((turn, index) => publicTurn(turn, tutorMode, literature, thread.mode, index + 1))}};
 }
 
 export async function updateStudy(db, userId, { action, id, ids, name, folderId }) {
@@ -213,10 +215,13 @@ function readPreparedOpening(userId, question, prepared, preferences) {
   return prepared;
 }
 
-export async function studyChat(db, userId, { id, requestId, mode, question, turnCount, folderId = null, prepared, practice }, fetcher = fetch, onDelta) {
-  const content = typeof question === 'string' ? question.trim() : '';
-  if (!isStudyId(id) || !isStudyId(requestId) || !['think', 'solve'].includes(mode) ||
-      !Number.isSafeInteger(turnCount) || turnCount < 0 || turnCount > 2147483646 || !content || content.length > 4000) {
+export async function studyChat(db, userId, { id, requestId, mode, question, turnCount, folderId = null, prepared, practice,
+  action, literatureContinuation, waitForLiterature }, fetcher = fetch, onDelta) {
+  const preparingLiterature = action === 'prepare-literature';
+  let content = typeof question === 'string' ? question.trim() : '';
+  if (!isStudyId(id) || !['think', 'solve'].includes(mode) ||
+      !Number.isSafeInteger(turnCount) || turnCount < 0 || turnCount > 2147483646 ||
+      (preparingLiterature ? mode !== 'think' || turnCount === 0 : !isStudyId(requestId) || !content || content.length > 4000)) {
     return bad('질문 입력을 확인해 주세요.');
   }
   if (practice !== undefined) return bad('지원이 종료된 기능이에요. 새로고침 후 기존 학습을 이어가 주세요.');
@@ -243,7 +248,7 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
     where thread_id = $1 and user_id = $2 and request_id = $3`, [id, userId, requestId])).rows[0];
   const matchingTurn = turn => turn && turn.question === content && turn.position === turnCount + 1
     ? {status: 200, body: publicTurn(turn, tutorMode, literature, mode)} : changed;
-  const repeated = await previousResult();
+  const repeated = !preparingLiterature && await previousResult();
   if (repeated) return matchingTurn(repeated);
   if (thread.turn_count !== turnCount) return changed;
   // Skip legacy exercises so the tutor resumes the original lesson.
@@ -254,6 +259,14 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
           and answer not like $4 order by position desc limit 7
       )) order by position`, [userId, id, turnCount, legacyPracticePrefix + '%']);
   const rows = recent.filter(row => !row.answer.startsWith(legacyPracticePrefix));
+  const previousReading = deepLiterature && rows.length ? readLiteratureTurn(rows.at(-1).answer) : null;
+  const previousCheck = previousReading?.check;
+  const checkId = previousReading?.checkId ?? `legacy:${turnCount}`;
+  const continuationSecret = process.env.BETTER_AUTH_SECRET;
+  if (preparingLiterature) {
+    if (!previousCheck || !continuationSecret) return {status: 200, body: {literatureContinuation: null}};
+    content = previousCheck.correct + '번';
+  }
   const history = tutorMode ? rows.map(row => ({...row, ...readTutorAnswer(row.answer)})) : rows;
   const messages = history.flatMap(row => [
     {role: 'user', content: row.question},
@@ -276,25 +289,31 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
     const turn = await askTutor(input, previous, fetcher);
     ({stored: answer, title} = turn);
   } else if (deepLiterature) {
-    const previousCheck = rows.length ? readLiteratureTurn(rows.at(-1).answer)?.check : null;
     const choice = literatureChoice(content, previousCheck);
     let turn;
     if (choice && choice !== previousCheck.correct) {
-      turn = {reply: previousCheck.hint, title: '', complete: false, check: previousCheck};
+      turn = {reply: previousCheck.hint, title: '', complete: false, check: previousCheck, checkId};
     } else {
+      const continuationContext = choice && Buffer.from(JSON.stringify([userId, id, checkId, preferences]));
+      if (choice && !preparingLiterature) {
+        turn = readLiteratureContinuation(literatureContinuation, continuationContext, continuationSecret);
+        if (!turn && waitForLiterature === true) return {status: 202, body: {awaitingLiterature: true}};
+      }
       if (material.subject === '국어') {
         input.instructions += '\nreply에서 번호가 붙은 원문 대목을 해설할 때, 첫 대목의 해설 뒤에 빈 줄을 두고 **읽을 때 할 생각**으로 시작하는 별도 줄을 반드시 넣는다. 뒤 대목에서 앞 읽기 질문의 답이 드러나면 새 원문 표현을 짚어 그 답부터 연결한다. 원문 대목을 제시하지 않는 문항 답변이나 자료 요청에는 이 줄을 붙이지 않는다.';
       }
       if (choice) input.instructions += '\n학생은 직전 이해 확인에서 정답을 선택했다. 앱이 정답 근거를 먼저 보여 준다. reply는 그 다음 대목 원문과 해설부터 시작한다. 소설과 수필은 직전 원문에서 바로 이어지는 짧은 대목들에 다음 번호를 붙인다. 같은 사건이나 일화가 계속되면 그 안에서 이어 읽는다. 마지막 대목이었다면 선택한 학습 방식에 따라 문항 해설을 시작하거나 지문 읽기를 마친다. 완료한 부분을 반복하거나 진행 여부를 다시 묻지 않는다.';
       const sources = [JSON.parse(firstQuestion.slice(studyOpeningPrefix(firstQuestion).length)).context,
         ...messages.slice(2).filter(message => message.role === 'user').map(message => message.content)];
-      for (let attempt = 0; attempt < 2; attempt++) {
+      for (let attempt = 0; !turn && attempt < 2; attempt++) {
         const response = await askGPT({...input, text: {format: literatureResponseFormat}}, fetcher);
         turn = parseLiteratureResponse(response);
         if (turn && literatureQuotesMatch(turn.reply, sources)) break;
         turn = null;
         input.instructions += '\n초안의 문학 원문 인용을 확인할 수 없었다. 번호와 구분선 사이에는 context에 실제 있는 문장만 글자와 문장부호를 바꾸지 않고 연속으로 복사한다. 원문에 “그는”이라고 있으면 인물의 이름이나 호칭으로 고치지 않는다. 호칭 설명과 줄거리 풀이는 구분선 아래에만 쓴다.';
       }
+      if (preparingLiterature) return {status: 200, body: {literatureContinuation: turn
+        ? sealLiteratureContinuation(turn, continuationContext, continuationSecret) : null}};
       if (!turn) return {status: 422, body: {error: '문학 해설을 표시하지 못했어요. 다시 보내 주세요.'}};
       if (choice) {
         const next = turn.reply.trim().replace(/^(?:\*\*)?(?:맞아요|정답이에요|정답입니다|잘 골랐어요)[.!](?:\*\*)?[^\n]*(?:\n[ \t]*)*/u, '');
@@ -307,6 +326,7 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
           turn.check.correct = nextIndex + 1;
         }
       }
+      if (turn.check) turn.checkId = randomUUID();
     }
     answer = storeLiteratureTurn(turn);
     title = Array.from(turn.title.trim()).slice(0, 28).join('');
