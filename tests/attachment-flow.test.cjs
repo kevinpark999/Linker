@@ -677,12 +677,15 @@ test('an unreadable condition blocks the first chat turn and can be replaced wit
   assert.equal(JSON.parse(sent[0].question.split('\n')[1]).context, '(나)와 (다)가 중성');
 });
 
-test('English reading answers render red text, underlines and bold links between passages', async () => {
+test('English reading answers separate original and explanation without labels', async () => {
   const requests = [];
+  const passage = '[핵심]All children[/핵심] must [어구]be accompanied[/어구] by a [핵심어구]guardian[/핵심어구].';
+  const commentary = '**보호자 동반이 참가 조건이다.**';
+  // This saved reply uses legacy section markers and already contains a divider.
+  const answer = '[영어 원문]\n' + passage + '\n[/영어 원문]\n\n---\n\n[한국어 해설]\n' + commentary + '\n[/한국어 해설]';
   const {material, nodes} = setupAttachmentChat(async (_path, request) => {
     requests.push(request);
-    return {position: 1, answer:
-      '### 영어 원문\n[핵심]All children[/핵심] must [어구]be accompanied[/어구] by a [핵심어구]guardian[/핵심어구].\n\n### 한국어 해설\n**보호자 동반이 참가 조건이다.**'};
+    return {position: 1, answer};
   });
   material.stage({file: {name: '영어.jpg'}, image: 'image-data',
     classify: async () => ({subject: '영어', genre: '비문학'}),
@@ -694,17 +697,17 @@ test('English reading answers render red text, underlines and bold links between
   assert.equal(requests.length, 0);
   await choices.children[1].handlers.click();
   assert.equal(JSON.parse(requests[0].question.split('\n')[1]).readingDepth, 'simple');
-  const [original, explanation] = nodes.find(node => node.className === 'live-message assistant').children;
-  assert.equal(original.className, 'answer-english-original');
-  assert.equal(explanation.className, 'answer-korean-explanation');
-  assert.equal(original.children[0].textContent, '영어 원문');
-  assert.equal(explanation.children[0].textContent, '한국어 해설');
-  assert.deepEqual(original.children[1].children[0].children.map(node => [node.tag, node.className, node.textContent]), [
+  const transcript = nodes.find(node => node.className === 'live-message assistant');
+  assert.equal(transcript.children.length, 3);
+  const [original, divider, explanation] = transcript.children;
+  assert.equal(divider.tag, 'hr');
+  assert.doesNotMatch(transcript.children.map(node => node.textContent).join('\n'), /영어 원문|한국어 해설/);
+  assert.deepEqual(original.children.map(node => [node.tag, node.className, node.textContent]), [
     ['mark', 'answer-key-text', 'All children'], ['u', 'answer-difficult-text', 'be accompanied'],
     ['mark', 'answer-key-text answer-difficult-text', 'guardian']
   ]);
-  assert.equal(explanation.children[1].children[0].children[0].tag, 'strong');
-  assert.equal(explanation.children[1].children[0].children[0].textContent, '보호자 동반이 참가 조건이다.');
+  assert.equal(explanation.children[0].tag, 'strong');
+  assert.equal(explanation.children[0].textContent, '보호자 동반이 참가 조건이다.');
 });
 
 test('English reading retries a temporary gateway error with the same study turn', async () => {

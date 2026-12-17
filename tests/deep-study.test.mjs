@@ -252,6 +252,7 @@ test('a prepared nonfiction opening can be saved for either reading choice with 
     const {instructions} = JSON.parse(options.body);
     assert.match(instructions, /첫 문단의 원문과 해설에 집중/);
     assert.match(instructions, /인과의 중간 단계가 지문에 있으면 함께 짚는다/);
+    assert.match(instructions, /읽을 때 할 생각/);
     assert.ok(instructions.includes(profile.learningStyle));
     assert.ok(instructions.includes(profile.learningStyleFeedback));
     return modelOutput({reply: answer, title: '도시의 나무', complete: true});
@@ -373,6 +374,10 @@ test('literature checks hide the answer, retry locally on a wrong choice, and co
     assert.match(payload.instructions, /원문과 해설 사이에 빈 줄로 둘러싼 단독 줄 ---/);
     assert.match(payload.instructions, /번호 하나당 보통 2~3문장/);
     assert.match(payload.instructions, /고전소설에서 같은 인물이.*두 호칭을 직접 연결/);
+    assert.match(payload.instructions, /시와 고전시가는 화자가 지금 무엇을 하는지/);
+    assert.match(payload.instructions, /소설은 장면의 사건·인물의 행동·관계에서/);
+    assert.match(payload.instructions, /짧은 원문 표현을 그대로 인용/);
+    assert.match(payload.instructions, /읽을 때 할 생각/);
     return modelOutput({reply: '첫 문단 해설', summary: '창문 너머로 바다가 보여요.', title: '창문 너머의 바다', complete: false, check});
   });
   const publicCheck = {question: check.question, choices: check.choices};
@@ -387,13 +392,15 @@ test('literature checks hide the answer, retry locally on a wrong choice, and co
   const next = await studyChat(db, 'student', request(2, '2번'), async (_, options) => {
     const payload = JSON.parse(options.body);
     assert.match(payload.instructions, /정답을 선택했다.*그 다음 대목 원문과 해설부터/);
+    assert.match(payload.instructions, /새 표현을 짚고, 앞서 남긴 질문에 먼저 답한다/);
     assert.equal(payload.input[0].content, opening);
     const quote = ++attempts === 1 ? '아이 는 밖으로 나갔다.' : '그는 밖으로 나갔다.';
-    return modelOutput({reply: '정답이에요. 같은 근거를 반복합니다.\n\n② ' + quote + '\n\n---\n\n다음 문단 해설', title: '', complete: false,
+    return modelOutput({reply: '정답이에요. 같은 근거를 반복합니다.\n\n② ' + quote + '\n\n---\n\n다음 문단 해설\n\n**정리** 인물이 밖으로 나갔다.',
+      summary: '인물이 밖으로 나갔다.', title: '', complete: false,
       check: {question: '그는 어디로 갔나요?', choices: ['집', '밖', '바다'], correct: 2, feedback: '밖으로 나갔어요.', hint: '나갔다는 말 앞을 보세요.'}});
   });
   assert.equal(attempts, 2);
-  assert.equal(next.body.answer, '맞아요. ' + check.feedback + '\n\n② 그는 밖으로 나갔다.\n\n---\n\n다음 문단 해설');
+  assert.equal(next.body.answer, '맞아요. ' + check.feedback + '\n\n② 그는 밖으로 나갔다.\n\n---\n\n다음 문단 해설\n\n**정리** 인물이 밖으로 나갔다.');
   assert.equal(next.body.readingCheck.question, '그는 어디로 갔나요?');
   assert.deepEqual(next.body.readingCheck.choices, ['집', '바다', '밖']);
   assert.equal(readLiteratureTurn(turns[2].answer).check.correct, 3);
@@ -423,6 +430,8 @@ test('quick literature uses plain responses and retires checks from older quick 
     assert.equal(payload.text, undefined);
     assert.equal(payload.input[1].content, previous.reply);
     assert.match(payload.instructions, /간단해설 · 문학/);
+    assert.match(payload.instructions, /시와 고전시가의 지문 해설은 화자가 처한 상황과 하는 행동을 먼저 밝힌다/);
+    assert.match(payload.instructions, /그 새 표현을 인용하고 앞 질문에 답한다/);
     return Response.json({status: 'completed', output: [{type: 'message',
       content: [{type: 'output_text', text: '창문 너머로 보이는 풍경을 묘사한 장면이에요.'}]}]});
   });

@@ -26,12 +26,13 @@ export const literatureStudyInstructions = [
   '시는 한 연이나 의미가 이어지는 여러 행씩 읽는다. 번호 옆에 원문을 두고 한 문장이 여러 행에 걸리면 줄바꿈을 살려 끝까지 보여 준다. 단독 줄 --- 로 구분한 뒤 판단에 필요한 표현과 그 의미를 짚는다. 모든 갈래에서 ㉠·㉡ 같은 문항용 표시는 지문 읽기에서 빼고 해당 문항 해설에서 활용한다. 원문이 잘렸거나 판독되지 않으면 필요한 부분을 요청한다. 비교는 각 작품의 화자와 상황을 구분해서 읽은 뒤 진행한다. 설명은 간결한 설명문으로, 확인 질문은 짧은 존댓말로 쓴다.',
   '이해 확인의 정답과 오답 선지 모두 방금 읽은 부분에서 나와야 한다. 아직 읽지 않은 대목에만 등장하는 사건, 시어, 장소, 인물은 오답 예시에도 쓰지 않는다.',
   '확인 질문과 정답 선지는 해설에서 짚은 같은 판단을 직접 묻고 답해야 한다. 숨은 동기를 물었다면 정답 선지에 겉으로 내세운 말과 실제 목적의 관계를 담는다. 사건의 표면적인 이유만 적은 선지를 정답으로 삼지 않는다. 보내기 전에 correct가 가리키는 선지만으로 발문에 답할 수 있는지, feedback이 그 선지의 근거를 설명하는지 확인한다.',
-  '읽기를 진행했다면 이번에 읽은 대목들을 연결해 summary에 한두 문장으로 정리하고 check에 이해 확인 질문 하나를 넣는다. reply에는 원문과 해설을 쓰고 마지막 정리는 summary에 따로 쓴다. 지문을 근거로 인물·사물의 관계나 감정, 행동의 의미를 연결했는지 묻는 세 가지 선지(text만, 번호 제외)를 choices에 넣는다. correct는 정답의 1부터 시작하는 번호다. feedback에는 정답 근거를, hint에는 정답을 바로 드러내지 않고 다시 볼 표현을 각각 한두 문장으로 쓴다. reply에 질문, 선지, 정답표를 중복해서 넣지 않는다. 자료 요청이나 문항 해설만 하는 응답에서는 summary를 빈 문자열로 둔다.',
+  '읽기를 진행했다면 이번에 읽은 대목들을 연결해 summary에 한두 문장으로 정리하고 check에 이해 확인 질문 하나를 넣는다. reply에는 원문과 대목별 해설만 쓴다. 마지막 정리는 summary에만 쓴다. 지문을 근거로 인물·사물의 관계나 감정, 행동의 의미를 연결했는지 묻는 세 가지 선지(text만, 번호 제외)를 choices에 넣는다. correct는 정답의 1부터 시작하는 번호다. feedback에는 정답 근거를, hint에는 정답을 바로 드러내지 않고 다시 볼 표현을 각각 한두 문장으로 쓴다. reply에 이해 확인 질문, 선지, 정답표를 중복해서 넣지 않는다. 자료 요청이나 문항 해설만 하는 응답에서는 summary를 빈 문자열로 둔다.',
   '읽다가 학생이 질문하면 먼저 그 지점까지의 근거로 답한다. 아직 답하지 않은 이해 확인 질문이 있고 다른 곳으로 넘어가라는 요청이 없으면 같은 check를 유지한다. 마지막 대목의 질문에 답하면 지문 읽기를 마친다.',
   '지문 해설과 문제 해설을 선택하면 지문 읽기가 끝난 뒤 문제로 넘어간다. 문제 해설만 선택했거나 특정 문항·선지를 물으면 그 문제에 바로 답한다. 발문이 무엇을 묻는지 확인하고 선지의 핵심 표현, 지문 근거, 판단 과정 순서로 설명한다. 문항 해설과 자료 요청에는 새 이해 확인 질문을 만들지 않는다. 선택한 해설이 모두 끝났으면 complete=true로 표시한다. 자료나 답을 기다릴 때에는 complete=false다. 첫 답변의 title에는 학습 제목을 28자 이내로 쓴다.'
 ].join('\n');
 
 const validText = (value, max) => typeof value === 'string' && Boolean(value.trim()) && value.length <= max;
+const summaryLabel = /(?:^|\n)[ \t]*(?:\*\*정리[.:：]?\*\*|#{1,6}[ \t]+정리(?=\s|[.:：]|$)|정리[.:：])/u;
 
 function validateTurn(turn) {
   if (!turn || !validText(turn.reply, 10000) || typeof turn.title !== 'string' ||
@@ -56,7 +57,7 @@ export function parseLiteratureResponse(response) {
     const turn = validateTurn(JSON.parse(response));
     if (!turn || turn.reply.length > 9500) return null;
     const {summary, ...content} = turn;
-    if (content.check && validText(summary, 400) && !/(?:^|\n)\s*(?:\*\*)?정리[.:：]/u.test(content.reply)) {
+    if (content.check && validText(summary, 400) && !summaryLabel.test(content.reply)) {
       content.reply += '\n\n**정리.** ' + summary.trim();
     }
     return content;

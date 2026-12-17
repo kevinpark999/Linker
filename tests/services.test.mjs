@@ -135,6 +135,7 @@ test('language requests include the versioned skill for the first explanation an
       const {instructions} = chatInput({mode, messages});
       assert.ok(instructions.includes(skill));
       assert.match(instructions, /기본 종결은 ‘~다’, ‘~이다’/);
+      if (subject === '국어') assert.match(instructions, /읽을 때 할 생각/);
       if (subject === '국어' && genre === '비문학') {
         assert.match(instructions, /판단의 근거가 되는 원문 표현/);
         assert.match(instructions, /앞 진술의 .*범위.*제한/);
@@ -198,7 +199,7 @@ test('English opening renders source highlights separately from Korean commentar
       output: [{type: 'message', content: [{type: 'output_text', text: JSON.stringify(response)}]}]});
   });
   assert.match(output, /① Historical interpretation questions \[핵심\]previous \[\/핵심\]\[핵심어구\]certainty\[\/핵심어구\]/);
-  assert.match(output, /### 영어 원문\n① [^\n]+\n\n### 한국어 해설\ncertainty: 확실성/);
+  assert.match(output, /① [^\n]+\n\n---\n\ncertainty: 확실성/);
   assert.match(output, /certainty: 확실성\n\n기존 결론을 다시 물어요\.\n\n\*\*앞에서 본 과학과 대비돼요\.\*\*/);
   assert.match(output, /### 문제 해설\n정답은 ②/);
   assert.doesNotMatch(output, /\[3점\]|evaluation criteria/);
@@ -222,9 +223,9 @@ test('a short advertisement has one original and one explanation without structu
     return Response.json({status: 'completed',
       output: [{type: 'message', content: [{type: 'output_text', text: JSON.stringify(response)}]}]});
   });
-  assert.match(answer, /^### 영어 원문\nUsed Bicycle for Sale\./);
-  assert.match(answer, /### 한국어 해설\n- 타이어는 지난주에 교체했다\.\n- 5월에 이사한다\.$/);
-  assert.doesNotMatch(answer, /①|불필요한|문단 요약|Questions/);
+  assert.match(answer, /^Used Bicycle for Sale\./);
+  assert.match(answer, /---\n\n- 타이어는 지난주에 교체했다\.\n- 5월에 이사한다\.$/);
+  assert.doesNotMatch(answer, /①|불필요한|문단 요약|Questions|영어 원문|한국어 해설/);
 });
 
 test('a complete English blank is regenerated when the first draft stops after the opening sentence', async () => {

@@ -126,8 +126,8 @@ export function formatEnglishReadingResponse(raw, {sourceSentences, checkedProbl
     ].filter(Boolean).join('\n\n');
     return {original: simple ? annotated : label + ' ' + annotated, explanation: explanationText};
   });
-  const readingBlocks = ({original, explanation}) => [`### 영어 원문\n${original}`,
-    explanation && `### 한국어 해설\n${explanation}`].filter(Boolean);
+  const readingBlocks = ({original, explanation}) => [original,
+    explanation && `---\n\n${explanation}`].filter(Boolean);
   const reading = simple && sections.length ? readingBlocks({
     original: sections.map(section => section.original).join('\n\n'),
     explanation: sections.map(section => section.explanation).filter(Boolean).join('\n\n')
