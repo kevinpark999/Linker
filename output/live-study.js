@@ -248,8 +248,7 @@
       }
       flush();
     }
-    function renderAnswer(node, text) {
-      node.replaceChildren();
+    function renderAnswerBlocks(node, text) {
       const blocks = text.trim().replace(/(?:^|\n)[ \t]*---[ \t]*(?=\n|$)/gu, '\n\n---\n\n').trim();
       for (const block of blocks.split(/\n[ \t]*\n+/u)) {
         if (block === '---') {
@@ -265,6 +264,26 @@
         const content = heading ? block.slice(heading[0].length) : block;
         if (content) answerContent(node, content);
       }
+    }
+    function renderAnswer(node, text) {
+      node.replaceChildren();
+      const readingBlocks = /^\[(영어 원문|한국어 해설)\][ \t]*\r?\n([\s\S]*?)\r?\n\[\/\1\][ \t]*$/gmu;
+      let cursor = 0;
+      for (const match of text.matchAll(readingBlocks)) {
+        renderAnswerBlocks(node, text.slice(cursor, match.index));
+        const original = match[1] === '영어 원문';
+        const section = element('div', original ? 'answer-english-original' : 'answer-korean-explanation');
+        const label = element('div', 'answer-reading-label');
+        label.textContent = match[1];
+        section.append(label);
+        const content = element('div', 'answer-reading-content');
+        if (original) content.setAttribute('lang', 'en');
+        renderAnswerBlocks(content, match[2]);
+        section.append(content);
+        node.append(section);
+        cursor = match.index + match[0].length;
+      }
+      renderAnswerBlocks(node, text.slice(cursor));
     }
     function message(role, text) {
       const node = element(role === 'assistant' ? 'div' : 'p', 'live-message ' + role);
@@ -1044,9 +1063,9 @@
           draft.append(draftText);
         }
         const combined = draftTail + text;
-        draftTail = combined.match(/(?:\n-{0,3}|\[\/?(?:핵(?:심(?:어(?:구)?)?)?|어(?:구)?)?)$/u)?.[0] ?? '';
+        draftTail = combined.match(/(?:\n-{0,3}|\[[^\]\n]{0,8})$/u)?.[0] ?? '';
         const visible = (draftTail ? combined.slice(0, -draftTail.length) : combined)
-          .replace(/\[\/?(?:핵심(?:어구)?|어구)\]/gu, '');
+          .replace(/\[\/?(?:핵심(?:어구)?|어구|영어 원문|한국어 해설)\]/gu, '');
         const parts = visible.split(/\n---(?=\n|$)\n?/u);
         parts.forEach((part, index) => {
           if (index) {

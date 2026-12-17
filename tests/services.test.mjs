@@ -134,6 +134,7 @@ test('language requests include the versioned skill for the first explanation an
       {role: 'user', content: '이 표현의 의미가 뭐예요?'}]]) {
       const {instructions} = chatInput({mode, messages});
       assert.ok(instructions.includes(skill));
+      assert.match(instructions, /기본 종결은 ‘~다’, ‘~이다’/);
       if (subject === '국어' && genre === '비문학') {
         assert.match(instructions, /판단의 근거가 되는 원문 표현/);
         assert.match(instructions, /앞 진술의 .*범위.*제한/);
@@ -197,6 +198,7 @@ test('English opening renders source highlights separately from Korean commentar
       output: [{type: 'message', content: [{type: 'output_text', text: JSON.stringify(response)}]}]});
   });
   assert.match(output, /① Historical interpretation questions \[핵심\]previous \[\/핵심\]\[핵심어구\]certainty\[\/핵심어구\]/);
+  assert.match(output, /\[영어 원문\]\n① [^\n]+\n\[\/영어 원문\]\n\n\[한국어 해설\]\ncertainty: 확실성/);
   assert.match(output, /certainty: 확실성\n\n기존 결론을 다시 물어요\.\n\n\*\*앞에서 본 과학과 대비돼요\.\*\*/);
   assert.match(output, /### 문제 해설\n정답은 ②/);
   assert.doesNotMatch(output, /\[3점\]|evaluation criteria/);
@@ -267,7 +269,7 @@ test('structured English blank and coherence questions preserve each original se
       type: 'unrelated',
       context: '35. 다음 글에서 전체 흐름과 관계없는 문장은?\nWe want to make more time for daily exercise and healthy habits. Work can often displace those plans.\n① Some meetings come up unexpectedly. ② That happens even when people plan well. ③ In the short term, a deadline can come first.\n④ Earlier deadlines are printed in larger type on our calendar. ⑤ But in the long term, neglecting those habits comes at a cost.',
       answer: 4, count: 7, sourceLine: /\*\*대목 6\*\* ④ Earlier deadlines are printed in larger type on our calendar\./,
-      proof: /정답은 ④이에요/
+      proof: /\*\*정답 ④\*\*/
     }
   ]) {
     const input = chatInput({mode: 'think', messages: [{role: 'user', content: '[사고 모드 시작]\n' +

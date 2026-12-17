@@ -1,5 +1,6 @@
 import { studyOpeningPrefix } from './study-subjects.mjs';
 import { equal, readNumber } from './polynomial.mjs';
+import { studyExplanationStyle } from './study-explanation-style.mjs';
 
 const subjectGuides = {
   사회: '사회탐구에서는 발문에 맞는 판단 기준을 먼저 정한다. 사상가를 비교할 때는 핵심 주장과 두 입장이 갈리는 쟁점을, 역사 자료는 사건의 시기와 전후 단서를, 지리 자료는 위치·범례·공간 분포를 짚는다. 법·정치 사례에는 주어진 제도의 요건을 적용하고, 경제·사회문화 도표에서는 기준 집단, 비율의 분모, 변화량을 확인한다. 단순한 상관이나 같은 시기에 일어난 일을 인과관계로 단정하지 않는다.',
@@ -59,6 +60,7 @@ function solutionRequest(material, problem, independent, retry) {
       : '원문의 관찰 사실부터 조건을 정리하고, 적용할 개념과 계산 과정을 학생이 따라갈 수 있도록 단계별로 설명한다.',
     retry && '원문을 처음부터 다시 읽는다. 기호와 대상, 표의 행과 열, 단위, 부정 표현을 다시 짚고 다른 접근으로 새로 푼다.',
     'explanation에 한국어로 근거와 풀이를 쓴다. 각 진술을 따로 판단한 뒤 조합과 실제 선택지 번호를 대조한다. 표는 마크다운, 수식은 \\( ... \\) 또는 \\[ ... \\]로 쓴다.',
+    !independent && studyExplanationStyle,
     'finalAnswer에는 답만 쓴다. 단일 객관식이면 ①~⑤ 중 해당 번호 하나, 주관식은 단위를 포함한 정확한 값이나 결론을 쓴다. 필수 자료가 부족하면 finalAnswer는 null, explanation에는 필요한 부분을 묻는 질문만 쓴다.'
   ].filter(Boolean).join('\n'), problem, {explanation: string, finalAnswer: {type: ['string', 'null']}});
 }

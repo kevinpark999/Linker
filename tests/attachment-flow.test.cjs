@@ -682,7 +682,7 @@ test('English reading answers render red text, underlines and bold links between
   const {material, nodes} = setupAttachmentChat(async (_path, request) => {
     requests.push(request);
     return {position: 1, answer:
-      '① [핵심]All children[/핵심] must [어구]be accompanied[/어구] by a [핵심어구]guardian[/핵심어구].\n\n**보호자와 함께 참가해야 해요.**'};
+      '[영어 원문]\n① [핵심]All children[/핵심] must [어구]be accompanied[/어구] by a [핵심어구]guardian[/핵심어구].\n[/영어 원문]\n\n[한국어 해설]\n**보호자 동반이 참가 조건이다.**\n[/한국어 해설]'};
   });
   material.stage({file: {name: '영어.jpg'}, image: 'image-data',
     classify: async () => ({subject: '영어', genre: '비문학'}),
@@ -695,12 +695,16 @@ test('English reading answers render red text, underlines and bold links between
   await choices.children[1].handlers.click();
   assert.equal(JSON.parse(requests[0].question.split('\n')[1]).readingDepth, 'simple');
   const [original, explanation] = nodes.find(node => node.className === 'live-message assistant').children;
-  assert.deepEqual(original.children.map(node => [node.tag, node.className, node.textContent]), [
+  assert.equal(original.className, 'answer-english-original');
+  assert.equal(explanation.className, 'answer-korean-explanation');
+  assert.equal(original.children[0].textContent, '영어 원문');
+  assert.equal(explanation.children[0].textContent, '한국어 해설');
+  assert.deepEqual(original.children[1].children[0].children.map(node => [node.tag, node.className, node.textContent]), [
     ['mark', 'answer-key-text', 'All children'], ['u', 'answer-difficult-text', 'be accompanied'],
     ['mark', 'answer-key-text answer-difficult-text', 'guardian']
   ]);
-  assert.equal(explanation.children[0].tag, 'strong');
-  assert.equal(explanation.children[0].textContent, '보호자와 함께 참가해야 해요.');
+  assert.equal(explanation.children[1].children[0].children[0].tag, 'strong');
+  assert.equal(explanation.children[1].children[0].children[0].textContent, '보호자 동반이 참가 조건이다.');
 });
 
 test('English reading retries a temporary gateway error with the same study turn', async () => {

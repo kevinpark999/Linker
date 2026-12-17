@@ -13,6 +13,7 @@ import { englishNonfictionFormat, englishReadingResponseFormat, englishReadingRe
 import { literatureStudyInstructions } from './literature-study.mjs';
 import { quickKoreanInstructions, quickKoreanTasks } from './quick-korean-study.mjs';
 import { languageSkill } from './study-skills.mjs';
+import { studyExplanationStyle } from './study-explanation-style.mjs';
 
 const schoolTypes = new Set(['중학교', '고등학교', '졸업 / N수', '기타']);
 const grades = new Set(['1학년', '2학년', '3학년']);
@@ -131,10 +132,14 @@ export function chatInput(body) {
       ' 첫 사용자 메시지가 [첨부 문제]로 시작하면 context의 조건으로 곧바로 정답과 풀이를 제시한다. response에 학생이 직접 쓴 요청이 있으면 그 요청에 먼저 답한다. 핵심 조건이 판독되지 않았으면 필요한 부분만 확인하고 빈 조건을 추측하지 않는다. 첨부 내용을 그대로 반복하지 않는다.'))) +
       (readingGuide ? '\n\n' + (english ? readingGuide.replace('수능 국어', '수능 영어') : readingGuide) : '') +
       (skillInstructions ? skillInstructions + '\n\n' : '') +
+      '\n\n' + studyExplanationStyle + '\n\n' +
       (english && reading && readingGenre === '비문학' ? '\n\n' + englishNonfictionFormat +
         (material.readingDepth ? '\n선택한 자료의 독해 유형은 ' +
           (material.readingDepth === 'simple' ? '간단한 지문' : '글의 구조를 파악해야 하는 지문') + '이다.' : '') : '') +
       (english ? ' 원문과 선지를 인용할 때 영어 표기와 어순을 유지하고 해설은 한국어로 쓴다. 독해에서 해석이 필요한 표현은 뜻을 짧게 짚고 읽는 흐름을 이어 간다.' : '') +
+      (english && readingGenre === '문학'
+        ? '\n영어 작품을 대목별로 읽을 때 각 번호와 원문을 [영어 원문]과 [/영어 원문] 사이에, 해당 한국어 해설을 [한국어 해설]과 [/한국어 해설] 사이에 넣는다. 태그는 각각 단독 줄에 쓴다. 구분선 --- 이 필요한 경우 두 영역 사이에 둔다. 단어 뜻이나 문항에만 바로 답할 때는 짝을 억지로 만들지 않는다.'
+        : '') +
       (material?.allowPartial && input.length === 1
         ? ' 학생은 부족한 자료를 안내받고 현재 첨부로 가능한 부분을 진행하기로 선택했다. 확인할 수 있는 부분부터 실질적으로 설명한다. 자료 선택이나 제출을 다시 요구하지 않는다. 확인할 수 없는 대목은 그 범위만 짧게 알리고, 원문이나 정답을 추측하지 않는다.' : '') +
       (material?.checkedOriginal && input.length === 1
@@ -301,7 +306,7 @@ async function askEnglishSentenceReply(input, material, question, fetcher) {
     model, max_output_tokens: 2400,
     ...(/^gpt-6(?:\.|-)/u.test(model) && {reasoning: {effort: 'low'}}),
     input: [{role: 'user', content: JSON.stringify({context, filled})}],
-    instructions: englishSentenceSolutionInstructions(type),
+    instructions: englishSentenceSolutionInstructions(type) + '\n\n' + studyExplanationStyle,
     text: {format: englishSentenceSolutionFormat}
   }, fetcher, 40000);
   const [readingResult, solutionResult] = await Promise.all([reading, solving]);
