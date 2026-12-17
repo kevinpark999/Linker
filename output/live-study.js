@@ -109,7 +109,6 @@
       if (request) void sendOpening(request, 'direct');
     });
     directLabel.append(element('span', '', '직접 입력'), directInput);
-    readingChoices.append(directLabel);
     empty.before(reader);
     reader.append(empty, transcript, batchChoices, choices, readingChoices, missingChoices, retryAnswer);
     note.setAttribute('role', 'status');
@@ -771,6 +770,8 @@
     function showInitialQuestion({subject, genre, readingDepth}) {
       choices.hidden = subject !== '수학';
       readingChoices.hidden = !choices.hidden;
+      const group = choices.hidden ? readingChoices : choices;
+      if (directLabel.parentElement !== group) group.append(directLabel);
       const depthLabel = subject === '영어' && genre === '비문학' &&
         (readingDepth === 'simple' ? '간단한 지문' : readingDepth === 'structured' ? '글의 구조를 파악해야 하는 지문' : '');
       readingQuestion.textContent = (depthLabel ? depthLabel + '\n' : '') + '어떤 도움을 원하세요?';
@@ -892,16 +893,7 @@
           await sendOpening(item.selection);
           return;
         }
-        showMathEntry(item.selection, item.draft);
-        return;
-      }
-      if (item.classification.subject === '수학' && directInput.value.trim() && !item.request) {
-        input.value = directInput.value;
-        directInput.value = '';
-        writing = true;
-        readingChoices.hidden = true;
-        update();
-        input.focus();
+        showMathReview(item.draft);
         return;
       }
       if (item.request) {
@@ -971,7 +963,7 @@
       if (question.length > 4000) {
         preparing = false;
         if (!writing && intent === 'direct') {
-          readingChoices.hidden = false;
+          showInitialQuestion(item.classification);
           directInput.focus();
         }
         update('문제와 설명을 합쳐 4000자 이내로 보내 주세요.');
@@ -1183,12 +1175,12 @@
         else showBatchChoices(false);
       }
     }
-    function showMathEntry(label, draft = '') {
+    function showMathReview(draft = '') {
       writing = true;
       choices.hidden = readingChoices.hidden = true;
       input.value = draft;
-      input.placeholder = label === '풀이 확인해주세요'
-        ? '풀이를 적거나 자료를 첨부해 주세요.' : '어디까지 풀었는지 또는 궁금한 점을 적어 주세요.';
+      directInput.value = '';
+      input.placeholder = '풀이를 적거나 자료를 첨부해 주세요.';
       update();
       scrollToLatest();
       input.focus();
@@ -1206,20 +1198,17 @@
       if (problem) await sendOpening(question);
       else await sendTurn(question, question);
     }
-    choices.append(element('p', 'reading-question', '어떤 도움을 원하세요?'));
-    const mathLabels = ['어디서 막혔는지 모르겠어요', '처음부터 모르겠어요', '풀이 확인해주세요', '말로 설명하기'];
-    mathLabels.forEach((label, index) => {
-      const control = button(label);
-      control.addEventListener('click', () => {
-        if (pending || preparing || !problem) return;
-        if (index < 2) return void sendOpening(label);
-        problem.selection = label;
-        if (index === 2 && problem.attachedWork) return void sendOpening(label);
-        message('user', label);
-        showMathEntry(label);
-      });
-      choices.append(control);
+    const startMath = button('처음부터 모르겠어요');
+    const reviewMath = button('풀이 확인해주세요');
+    startMath.addEventListener('click', () => sendOpening(startMath.textContent));
+    reviewMath.addEventListener('click', () => {
+      if (!enabled || pending || preparing || !problem) return;
+      problem.selection = reviewMath.textContent;
+      if (problem.attachedWork) return sendOpening(problem.selection);
+      message('user', problem.selection);
+      showMathReview(directInput.value);
     });
+    choices.append(element('p', 'reading-question', '어떤 도움을 원하세요?'), startMath, reviewMath);
     retryAnswer.addEventListener('click', () => {
       if (!problem || pending || preparing || !enabled) return;
       if (writing && problem.request) return sendOpening(problem.request.response, problem.request.intent);

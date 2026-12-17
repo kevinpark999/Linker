@@ -18,7 +18,18 @@
 <main id="thinking-view"><div class="toolbar"><button type="button" id="new-question">새 질문</button><h2>사고 모드</h2><span class="small muted">화면 시안 · 예시 문제</span></div>
 <div class="chat"><details class="problem"><summary>함께 보는 문제 · 30번 역함수와 정적분</summary><div class="problem-content"><p>실수 전체에서 증가하고 미분 가능한 함수 f(x)가 다음 조건을 만족한다.</p><div class="conditions"><div class="formula">f(1) = 1, <span class="int"><b>∫</b><sup>2</sup><sub>1</sub></span>f(x) dx = 5/4</div><p>f의 역함수를 g라 할 때 x ≥ 1에서</p><div class="formula">g(2x) = 2f(x)</div></div><p><span class="int"><b>∫</b><sup>8</sup><sub>1</sub></span>xf′(x) dx = q/p 일 때 p + q를 구하시오.</p><p class="small muted">p, q는 서로소인 자연수</p></div></details>
 <div id="history"></div>
-<section id="entry"><h2>어디서부터 함께 볼까요?</h2><p class="muted">정확히 어디를 모르는지 몰라도 괜찮아요.</p><div class="choices"><button class="choice" type="button" data-entry="unsure">어디서 막혔는지 모르겠어요<span>함께 살펴보며 막힌 지점 찾기</span></button><button class="choice" type="button" data-entry="start">처음부터 모르겠어요<span>문제의 조건부터 함께 풀기</span></button><button class="choice" type="button" data-entry="review">풀이 확인해주세요<span>내 풀이를 글로 쓰거나 사진·파일로 첨부하기</span></button><button class="choice" type="button" data-entry="explain">말로 설명하기<span>내 생각이나 막힌 부분을 글로 적기</span></button></div><div id="entry-input" class="entry-input" hidden><label for="entry-text" id="entry-label"></label><textarea id="entry-text"></textarea><div id="entry-upload" hidden><label for="entry-file">풀이 사진·파일</label><input type="file" id="entry-file" multiple></div><div class="row"><button type="button" class="primary" id="entry-submit">입력 완료</button></div><p id="entry-feedback" class="small muted" role="status"></p></div></section>
+<section id="entry"><h2>어떤 도움을 원하세요?</h2>
+<div class="choices">
+<button class="choice" type="button" data-entry="start">처음부터 모르겠어요<span>문제의 조건부터 함께 풀기</span></button>
+<button class="choice" type="button" data-entry="review">풀이 확인해주세요<span>내 풀이를 글로 쓰거나 사진·파일로 첨부하기</span></button>
+<div id="entry-input" class="entry-input" hidden>
+<label for="entry-text">풀이를 적거나 사진·파일을 선택해 주세요.</label>
+<textarea id="entry-text" placeholder="예: 부분적분까지 했는데, 다음 적분을 모르겠어요."></textarea>
+<div><label for="entry-file">풀이 사진·파일</label><input type="file" id="entry-file" multiple></div>
+<div class="row"><button type="button" class="primary" id="entry-submit">입력 완료</button></div>
+<p id="entry-feedback" class="small muted" role="status"></p></div>
+<label class="entry-input">직접 입력<textarea id="entry-direct" rows="2" maxlength="4000" placeholder="원하는 도움을 적고 Enter를 누르세요."></textarea></label>
+</div></section>
 <section id="lesson" hidden></section>
 <section id="completed" hidden><h2>이 문제의 학습을 마쳤어요.</h2><p class="muted">핵심 생각은 언제든 다시 확인할 수 있어요.</p><div class="actions"><button type="button" id="reopen-complete">핵심 생각 · 획득 점수 보기</button></div></section>
 </div>

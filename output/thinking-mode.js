@@ -17,9 +17,8 @@ const steps = [
   {title:'새롭게 알게 된 구간에서 같은 연결 반복하기',goal:'[2,4]의 f 적분을 출발점으로 [4,8]까지 이어 가요.',question:'방금 얻은 정보를 출발점으로, 같은 연결을 다시 쓸 수 있을까?',concept:'조건의 반복 적용',why:'x가 [2,4]를 움직이면 2x는 [4,8]을 움직여요. 따라서 ∫₄⁸g=4×7=28이에요. 또 x=4에서 g(8)=2f(4)=8이므로 f(8)=8이에요. 끝점이 확인되어 역함수의 넓이 관계를 다시 쓸 수 있어요.',formula:`${F(4,8)} = (8² − 4²) − 28 = 20`,check:'앞 구간의 f → 다음 구간의 g → 다음 구간의 f라는 반복 구조가 보이나요?',recap:[0,1,2],detail:'반복한 것은 두 개의 연결이에요. ① 2x 조건으로 다음 구간의 g를 구하고 ② 역함수 넓이 관계로 그 구간의 f를 구해요.'},
   {title:'처음 목표로 돌아와 답 구하기',goal:'세 구간의 적분을 합쳐 원래 구하려던 적분에 넣어요.',question:'구간별로 얻은 정보를 처음의 부분적분 식에 어떻게 넣을까?',concept:'정적분의 구간 가법성',why:'[1,2], [2,4], [4,8]은 [1,8] 전체를 채워요. f(1)=1, f(8)=8이므로 부분적분의 경계항은 64−1=63이에요.',formula:`${F(1,8)} = 5/4 + 7 + 20 = 113/4<br>${integral(1,8,'xf′(x) dx')} = 63 − 113/4 = 139/4<br>p + q = 143`,check:'위의 핵심 생각과 서로 이어지는 흐름을 이해했나요?',recap:[0,1,2],detail:'부분적분으로 식을 연결하고, 2x 조건으로 구간을 옮기고, 역함수 관계로 f 적분을 구했어요. 두 번째와 세 번째 생각을 반복한 뒤 처음 목표로 돌아왔어요.'}
 ];
-let step=-1, entryMode='', completed=false, awarded=false, score=0, support=false, toastTimer;
+let step=-1, completed=false, awarded=false, score=0, support=false, toastTimer;
 let runningSince=null, elapsed=0, timer=null;
-const drafts={review:'',explain:''};
 const thoughtHTML = () => thoughts.map(t=>`<div class="thought"><h3>${t.title}</h3><p>${t.reason}</p><div class="formula">${t.formula}</div></div>`).join('');
 const pathHTML='<p class="small muted">[1,2]의 f → [2,4]의 g → [2,4]의 f → [4,8]의 g → [4,8]의 f</p>';
 function notify(message){$('toast').textContent=message;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,4000);}
@@ -33,7 +32,7 @@ function render(){
   const summary=step===5?`<div class="recap"><h3>핵심 생각의 전체 연결</h3>${thoughtHTML()}${pathHTML}</div>`:'';
   $('lesson').innerHTML=`${recap}<div class="step-count">${step+1} / ${steps.length} 단계</div><h2>${s.title}</h2><p class="muted">${s.goal}</p><div class="question">${s.question}</div><div class="section-label">필요한 개념 · ${s.concept}</div><p>${s.why}</p><div class="section-label">조건을 적용하면</div><div class="formula">${s.formula}</div>${summary}<div class="support" ${support?'':'hidden'}><h3>조금 더 구체적으로</h3><p>${s.detail}</p></div><p>${s.check}</p><div class="actions"><button type="button" class="primary" data-action="understood">${step===5?'이해했어':'이해했어요'}</button><button type="button" data-action="help">${step===5?'핵심 생각 다시 설명':'이 개념부터 설명'}</button>${step<5?'<button type="button" data-action="known">이 단계는 알아요</button>':''}</div>`;
 }
-function start(mode){entryMode=mode;student(mode==='unsure'?'어디서 막혔는지 모르겠어요':'처음부터 모르겠어요');step=0;support=mode==='unsure';render();}
+function start(text,preview=false){student(text);if(preview)previewNote();step=0;support=false;render();}
 function advance(){
   if(step<0||completed)return;
   if(step===steps.length-1){complete();return;}
@@ -44,20 +43,20 @@ function explain(){support=true;render();}
 function complete(){if(completed)return;completed=true;if(!awarded){awarded=true;score+=12;}render();openCompletion();}
 function openCompletion(){if(!$('complete-dialog').open)$('complete-dialog').showModal();}
 $('completion-thoughts').innerHTML=thoughtHTML()+pathHTML+'<p class="section-label">최종 답 · p + q = 143</p>';
-document.querySelectorAll('[data-entry]').forEach(button=>button.addEventListener('click',()=>{
-  const mode=button.dataset.entry;
-  if(mode==='start'||mode==='unsure'){start(mode);return;}
-  if(entryMode==='review'||entryMode==='explain')drafts[entryMode]=$('entry-text').value;
-  entryMode=mode;$('entry-input').hidden=false;$('entry-upload').hidden=mode!=='review';
-  $('entry-label').textContent=mode==='review'?'풀이를 적거나 사진·파일을 선택해 주세요.':'생각한 내용이나 막힌 상황을 글로 적어 주세요.';
-  $('entry-text').placeholder=mode==='review'?'예: 부분적분까지 했는데, 다음 적분을 모르겠어요.':'예: 역함수 조건을 어디에 써야 하는지 모르겠어요.';
-  $('entry-text').value=drafts[mode];$('entry-feedback').textContent='';$('entry-text').focus();
-}));
+document.querySelector('[data-entry="start"]').addEventListener('click',()=>start('처음부터 모르겠어요'));
+document.querySelector('[data-entry="review"]').addEventListener('click',()=>{
+  $('entry-input').hidden=false;$('entry-feedback').textContent='';$('entry-text').focus();
+});
+$('entry-direct').addEventListener('keydown',event=>{
+  if(event.key!=='Enter'||event.shiftKey||event.isComposing)return;
+  event.preventDefault();
+  const text=$('entry-direct').value.trim();
+  if(text)start(text,true);
+});
 $('entry-submit').addEventListener('click',()=>{
-  const text=$('entry-text').value.trim();const files=entryMode==='review'?Array.from($('entry-file').files):[];
-  if(!text&&!files.length){$('entry-feedback').textContent=entryMode==='review'?'글을 적거나 풀이 사진·파일을 선택해 주세요.':'생각한 내용을 글로 적어 주세요.';return;}
-  student((entryMode==='review'?'풀이 확인해주세요':'말로 설명하기')+'\n'+text+(files.length?'\n선택한 파일: '+files.map(f=>f.name).join(', '):''));
-  previewNote();step=0;support=false;render();
+  const text=$('entry-text').value.trim();const files=Array.from($('entry-file').files);
+  if(!text&&!files.length){$('entry-feedback').textContent='글을 적거나 풀이 사진·파일을 선택해 주세요.';return;}
+  start('풀이 확인해주세요\n'+text+(files.length?'\n선택한 파일: '+files.map(f=>f.name).join(', '):''),true);
 });
 $('lesson').addEventListener('click',event=>{const action=event.target.closest('[data-action]')?.dataset.action;if(action==='understood'||action==='known')advance();if(action==='help')explain();});
 $('chat-form').addEventListener('submit',event=>{
@@ -89,7 +88,7 @@ function updateTimer(){const el=$('timer-value');if(!el)return;const sec=Math.fl
 function toggleTimer(){if(runningSince===null){runningSince=Date.now();timer=setInterval(updateTimer,1000);}else{elapsed+=Date.now()-runningSince;runningSince=null;clearInterval(timer);}navigate('progress');}
 document.querySelectorAll('[data-nav]').forEach(b=>b.addEventListener('click',()=>navigate(b.dataset.nav)));
 function newQuestion(){
-  step=-1;completed=false;support=false;entryMode='';$('history').replaceChildren();$('entry-input').hidden=true;$('entry-text').value='';drafts.review='';drafts.explain='';$('entry-file').value='';$('chat-text').value='';$('photo-input').value='';$('file-input').value='';$('selected-files').textContent='';
+  step=-1;completed=false;support=false;$('history').replaceChildren();$('entry-input').hidden=true;$('entry-text').value='';$('entry-direct').value='';$('entry-file').value='';$('chat-text').value='';$('photo-input').value='';$('file-input').value='';$('selected-files').textContent='';
   if($('complete-dialog').open)$('complete-dialog').close();navigate('thinking');render();notify('같은 예시 문제로 새 대화를 시작해요.');
 }
 $('new-question').addEventListener('click',newQuestion);

@@ -100,7 +100,16 @@ function setupAttachmentChat(post = () => assert.fail('Nothing should be submitt
   checkOpening = () => ({missing: ''}), mode = 'solve') {
   class Element {
     constructor() { this.children = []; this.dataset = {}; this.value = ''; this.handlers = {}; this.classList = {add() {}, toggle() {}}; }
-    append(...nodes) { this.children.push(...nodes); }
+    append(...nodes) {
+      for (const node of nodes) {
+        if (typeof node === 'object') {
+          const parent = node.parentElement;
+          if (parent) parent.children.splice(parent.children.indexOf(node), 1);
+          node.parentElement = this;
+        }
+        this.children.push(node);
+      }
+    }
     replaceChildren(...nodes) { this.children = nodes; }
     before() {}
     focus() {}
@@ -519,7 +528,38 @@ test('a math photo with an inconclusive header shows math choices once the probl
   await new Promise(setImmediate);
   assert.equal(generic.hidden, true);
   assert.equal(math.hidden, false);
-  assert.ok(math.children.some(node => node.textContent === '처음부터 모르겠어요'));
+  assert.deepEqual(math.children.slice(1, -1).map(node => node.textContent), ['처음부터 모르겠어요', '풀이 확인해주세요']);
+  assert.equal(math.children.at(-1).children[0].textContent, '직접 입력');
+});
+
+test('math and Korean share the inline direct request field and submit only on plain Enter', async () => {
+  const sent = [];
+  const {chat, material, nodes} = setupAttachmentChat(async (_, request) => {
+    sent.push(JSON.parse(request.question.split('\n')[1]));
+    return {position: 1, answer: '설명'};
+  }, undefined, undefined, 'think');
+  const direct = nodes.find(node => node.className === 'reading-direct');
+  const field = direct.children[1];
+  for (const subject of ['수학', '국어', '수학']) {
+    chat.open();
+    material.stage({file: {name: subject + '.jpg'}, image: 'image-data',
+      classify: async () => ({subject}), read: async () => ({subject, text: '문제 원문'})});
+    await new Promise(setImmediate);
+    assert.equal(direct.parentElement.hidden, false);
+    assert.equal(direct.parentElement.children.at(-1), direct);
+    assert.equal(field.value, '');
+    field.value = '  이 조건은 왜 필요한가요?  ';
+    const count = sent.length;
+    for (const options of [{shiftKey: true}, {isComposing: true}]) {
+      field.handlers.keydown({key: 'Enter', ...options, preventDefault: () => assert.fail('Unexpected submission')});
+    }
+    field.handlers.keydown({key: 'Enter', preventDefault() {}});
+    await new Promise(setImmediate);
+    assert.equal(sent.length, count + 1);
+    assert.equal(sent.at(-1).subject, subject);
+    assert.equal(sent.at(-1).intent, 'direct');
+    assert.equal(sent.at(-1).response, '이 조건은 왜 필요한가요?');
+  }
 });
 
 test('an unreadable attachment shows the diagnostic before choices and can retry the same upload', async () => {
@@ -543,18 +583,37 @@ test('an unreadable attachment shows the diagnostic before choices and can retry
   assert.equal(nodes.find(node => node.className === 'reading-choices math-start-choices').hidden, false);
 });
 
-test('retry after typing an opening request resends it even while the composer is open', async () => {
+test('a long math request stays editable in the math group and can be moved to solution review', async () => {
+  const {material, nodes, fields} = setupAttachmentChat();
+  material.stage({file: {name: '수학.jpg'}, image: 'image-data', read: async () => ({text: 'x+1=2'})});
+  await new Promise(setImmediate);
+  const math = nodes.find(node => node.className === 'reading-choices math-start-choices');
+  const direct = math.children.at(-1).children[1];
+  direct.value = '가'.repeat(4000);
+  direct.handlers.keydown({key: 'Enter', preventDefault() {}});
+  await new Promise(setImmediate);
+  assert.equal(math.hidden, false);
+  assert.equal(nodes.find(node => node.className === 'reading-choices').hidden, true);
+  assert.equal(direct.value.length, 4000);
+  direct.value = '양변에서 1을 빼서 x=1';
+  nodes.find(node => node.textContent === '풀이 확인해주세요').handlers.click();
+  assert.equal(math.hidden, true);
+  assert.equal(fields.get('.message').value, '양변에서 1을 빼서 x=1');
+});
+
+test('retry after typing a direct math request resends the same question', async () => {
   const sent = [];
-  const {material, nodes, fields} = setupAttachmentChat(async (_, request) => {
+  const {material, nodes} = setupAttachmentChat(async (_, request) => {
     sent.push(request);
     if (sent.length === 1) throw new Error('일시 오류');
     return {position: 1, answer: '해설'};
   });
   material.stage({file: {name: '수학.jpg'}, image: 'image-data', read: async () => ({text: 'x+1=2'})});
   await new Promise(setImmediate);
-  nodes.find(node => node.textContent === '말로 설명하기').handlers.click();
-  fields.get('.message').value = '양변에서 1을 빼나요?';
-  await fields.get('.send').handlers.click();
+  const direct = nodes.find(node => node.className === 'reading-direct').children[1];
+  direct.value = '양변에서 1을 빼나요?';
+  direct.handlers.keydown({key: 'Enter', preventDefault() {}});
+  await new Promise(setImmediate);
   const retry = nodes.find(node => node.textContent === '해설 다시 요청');
   assert.equal(retry.hidden, false);
   await retry.handlers.click();
