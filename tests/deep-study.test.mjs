@@ -567,7 +567,70 @@ test('candidate counts and the selected root are verified separately before movi
   assert.equal(next.state.step, 5);
   assert.match(next.answer, /⑤ 최종 함숫값 계산하기/);
   assert.match(next.answer, /\\int_\{1\}\^\{5\}/);
+  assert.ok(next.answer.includes('도함수를 적분하면 두 함숫값의 차'));
+  assert.ok(next.answer.includes(String.raw`f\prime(x)\,dx=f(5)-f(1)`));
   assert.doesNotMatch(next.answer, /한 줄|보여 줄래요|④|=9/);
+});
+
+test('a derivative hint that switches notation is revised using the original function', async () => {
+  const corrected = String.raw`\(f\)를 미분하면 \(f'\)이므로 \(\int_1^5 f'(x)\,dx=f(5)-f(1)\)이에요. \(f(1)=1\)을 넣으면 어떤 식이 될까요?`;
+  const send = conversation(cubicProblem, () => ({step: 3, hintLevel: 2, reply: corrected}));
+  const draft = String.raw`\(F(5)-F(1)\)을 계산해 볼까요?`;
+  const result = await send('식으로 쓰기 복잡해요', {step: 3, reply: draft},
+    payload => assert.match(payload.instructions, /f\(x\)=F\(x\)\+C/));
+  assert.equal(result.answer, corrected);
+  assert.equal(result.state.step, 3);
+});
+
+test('the primitive difference is one intermediate quantity and the verified final value ends the lesson', async () => {
+  const send = conversation(cubicProblem);
+  await send('F가 아니라 f 아닌가?', {step: 3, reply:
+    '원시함수는 적분상수만큼 차이가 나요. f(5)-f(1)=F(5)-F(1)이에요. 앞서 구한 식을 써서 F(5)-F(1)을 계산해 볼까요?'});
+  const unexpected = () => assert.fail('The question identifies the quantity already');
+  const wrong = await send('103', {}, unexpected);
+  assert.match(wrong.answer, /맞지 않아요/);
+  const hint = await send('7', {}, unexpected);
+  assert.ok(hint.answer.includes('f(5)=10+C'));
+  assert.ok(hint.answer.includes('f(1)=2+C'));
+  const difference = await send('8', {}, unexpected);
+  assert.equal(difference.state.status, 'guide');
+  assert.ok(difference.answer.includes('f(5)-f(1)=8'));
+  assert.doesNotMatch(difference.answer, /어느|=9/);
+  const retry = await send('8', {}, unexpected);
+  assert.equal(retry.state.askedValue, 'final');
+  assert.doesNotMatch(retry.answer, /정답|=9/);
+  const final = await send('9', {}, unexpected);
+  assert.equal(final.state.status, 'complete');
+  assert.equal(final.state.hintLevel, 0);
+  assert.match(final.answer, /정답.*f\(5\)=9/);
+  assert.doesNotMatch(final.answer, /[?？]/);
+});
+
+test('an earlier number is recovered when the student clarifies equivalent function differences', async () => {
+  for (const notation of ['F5-F1', 'f5-f1']) {
+    const send = conversation(cubicProblem);
+    await send('다음은요?', {step: 3, reply: 'f(x)=F(x)+C이고 적분상수가 사라져 f(5)-f(1)=F(5)-F(1)이에요. 계산했나요?'});
+    await send('8', {status: 'disambiguate', reply: '8은 f(5)-f(1)과 F(5)-F(1) 중 어느 값인가요?'});
+    const change = await send(notation, {}, () => assert.fail('No repeated clarification'));
+    assert.ok(change.answer.includes('f(5)-f(1)=8'));
+    assert.equal(change.state.askedValue, 'final');
+  }
+});
+
+test('a checked final answer completes the problem only when the review confirms the target', async () => {
+  const send = conversation(cubicProblem);
+  const original = await send('어떻게 푸나요?', {reply: '적분한 값은 얼마일까요?'});
+  const draft = {calculation: {kind: 'check', target: 'final', values: ['9']}};
+  const ambiguous = await send('9', draft, undefined, () => ({allowed: true, relation: 'wrong_target'}));
+  assert.deepEqual(ambiguous.state, original.state);
+  assert.doesNotMatch(ambiguous.answer, /정답|=9/);
+  for (const question of ['F(5)-F(1)=8 f(5)=9', '9가 정답아니야? 뭘구하라는거야']) {
+    const final = await send(question, draft);
+    assert.equal(final.state.status, 'complete');
+    assert.equal(final.state.step, plan.steps.length);
+    assert.match(final.answer, /정답.*f\(5\)=9/);
+    assert.doesNotMatch(final.answer, /[?？]/);
+  }
 });
 
 test('a verified answer advances even if the model asks for the same work again', async () => {
@@ -898,6 +961,47 @@ test('terminal sequences and their remnants are removed from new and saved formu
   assert.ok(answer.endsWith('구간 \\(-1,3\\)을 확인해 보세요.\n다음 식을 세워 보세요.'));
   assert.equal(readTutorAnswer(result.stored.replace('구간 ', '구간 [?m')).answer, answer);
   assert.equal(readTutorAnswer('[?m\\(x\\)\u001B[0m').answer, '\\(x\\)');
+});
+
+test('escaped brackets preserve candidates, decimals and interval boundaries through storage and rendering', () => {
+  const reply = '작은 근 후보가 \x1b[1], \x1b[2]로 나왔어요. \x9b1.5]와 구간 \x1b[t,t+2]를 비교해 볼까요?';
+  const turn = tutorResponse(JSON.stringify({...guide, reply}), null);
+  const {answer} = readTutorAnswer(turn.stored);
+  assert.equal(readTutorAnswer(reply).answer, answer);
+  assert.equal(turn.review.reply, answer);
+  const expressions = [...browserMath.mathParts(answer)].filter(part => part.formula);
+  assert.deepEqual(expressions.map(part => part.formula), ['1', '2', '1.5', '[t,t+2]']);
+  for (const part of expressions) assert.match(katex.renderToString(part.formula, browserMath.mathOptions(false)), /<math\b/u);
+  assert.equal(normalizeTutorMath('\x1b[31m1.5\x1b[0m'), '1.5');
+  for (const broken of ['앞에서 정한 를 대입하면', '구간 ,t+2]의 길이', '구간 \x1b[t,t+2']) {
+    assert.throws(() => normalizeTutorMath(broken), TutorMathFormatError);
+  }
+});
+
+test('a missing candidate list is rewritten with the checked values before review and storage', async () => {
+  const question = '[사고 모드 시작]\n' + JSON.stringify({context: cubicProblem, response: '1, 2'});
+  const input = chatInput({mode: 'think', messages: [{role: 'user', content: question}]});
+  const repaired = String.raw`작은 근 후보는 \(\alpha=1\)과 \(\alpha=2\)예요. 첫 후보에서 \(f(0)\)은 얼마일까요?`;
+  const calls = [];
+  const turn = await askTutor(input, null, async (_, {body}) => {
+    const payload = JSON.parse(body);
+    const name = payload.text.format.name;
+    calls.push(name);
+    if (name === 'deep_study_turn') return modelOutput({...guide, plan: {...plan, problem: cubicProblem},
+      calculation: {kind: 'check', target: 'root-candidate', values: ['1', '2']}});
+    if (name === 'study_checked_followup') {
+      return modelOutput({step: 3, hintLevel: 1, reply: '작은 근 후보가 , 로 나왔으니 어느 쪽일까요?'});
+    }
+    if (name === 'study_math_rewrite') {
+      const {verification} = JSON.parse(payload.input.at(-1).content);
+      assert.deepEqual(verification.results.map(item => item.literal), ['1', '2']);
+      return modelOutput({reply: repaired});
+    }
+    assert.equal(JSON.parse(payload.input[0].content).draft, repaired);
+    return modelOutput({allowed: true, relation: 'aligned', progress: 'ok'});
+  });
+  assert.deepEqual(calls, ['deep_study_turn', 'study_checked_followup', 'study_math_rewrite', 'study_reply_review']);
+  assert.equal(readTutorAnswer(turn.stored).answer, repaired);
 });
 
 test('recovered delimiters reach the browser as renderable math, including historical replies', () => {

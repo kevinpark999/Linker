@@ -3,7 +3,7 @@ import { checkDiscriminant, checkRoot, discriminantOf, readCandidates } from './
 
 export const verificationTargets = [
   'equation-root', 'discriminant', 'upper-bound', 'lower-bound', 'upper', 'lower',
-  'distance', 'distance-limit', 'root-candidate', 'root', 'final'
+  'distance', 'distance-limit', 'root-candidate', 'root', 'function-change', 'final'
 ];
 
 function hasLiteral(question, literal) {
@@ -38,7 +38,7 @@ function valueCheck(problem, target) {
     const values = {
       distance: [String(problem.width)], 'distance-limit': [String(problem.width)],
       'root-candidate': problem.candidates.filter(candidate => candidate.integralZero).map(candidate => candidate.root),
-      root: [problem.solution.root], final: [problem.solution.value]
+      root: [problem.solution.root], 'function-change': [problem.solution.change], final: [problem.solution.value]
     }[target];
     if (values) return candidate => !candidate.factor && values.includes(exactNumber(candidate));
   }
@@ -76,6 +76,44 @@ export function verifySubmittedValues(problem, question, {target, values}) {
     verification.allRootsFound = problem.answer !== 'all-real' && distinct.size === (problem.roots?.length ?? 2);
   }
   return verification;
+}
+
+// Match only an explicit difference or a single question about it. A number
+// mentioned elsewhere in the preceding explanation is not a submitted answer.
+export function cubicCalculation(problem, messages, askedValue) {
+  const {target, start} = problem;
+  const compact = text => text.replace(/\\(?:left|right|[()[\]])|[\s$]/gu, '').replaceAll('−', '-');
+  const prior = compact(messages.at(-2).content);
+  const latest = compact(messages.at(-1).content);
+  const number = text => text.match(/^([+-]?\d+(?:\.\d+|\/\d+)?)(?:이요|요|입니다)?[?？.]?$/u)?.[1];
+  const submitted = number(latest);
+  if (submitted && (askedValue === 'final' || askedValue === 'function-change')) {
+    return {target: askedValue, literal: submitted};
+  }
+  const difference = 'f(' + target + ')-f(' + start + ')';
+  const primitive = difference.replaceAll('f', 'F');
+  const sameChange = messages.slice(-8, -1).some(message => {
+    if (message.role !== 'assistant') return false;
+    const text = compact(message.content);
+    return text.includes(difference + '=' + primitive) || text.includes(primitive + '=' + difference) ||
+      (text.includes(primitive) && /원시함수|f['′’]|f\\prime/u.test(text));
+  });
+  const differences = sameChange ? [difference, primitive] : [difference];
+  const lastQuestion = prior.split(/[.!。]/u).at(-1);
+  const asked = lastQuestion.replace(/(?:을|를|는|은|의값을|의값은)?(?:다시)?(?:계산해볼까요|구해볼까요|얼마인가요|얼마일까요)[?？]$/u, '');
+  if (submitted && asked !== lastQuestion && !/아니면|또는|각각|[?？]/u.test(asked) &&
+      differences.some(expr => asked === expr || asked.endsWith('써서' + expr) || asked.endsWith('이용해' + expr))) {
+    return {target: 'function-change', literal: submitted};
+  }
+  // Older conversations may have asked which of the two equivalent expressions
+  // the student meant. Bind their clarification to the preceding numeric reply.
+  if (messages.length >= 5 && /어느|가리키|말한/u.test(prior) &&
+      differences.some(expr => latest === expr || latest === expr.replace(/[()]/gu, '')) &&
+      differences.some(expr => prior.includes(expr) || compact(messages.at(-4).content).includes(expr))) {
+    const literal = number(compact(messages.at(-3).content));
+    if (literal) return {target: 'function-change', literal};
+  }
+  return null;
 }
 
 // A candidate, its count and the selected root are different quantities. Only

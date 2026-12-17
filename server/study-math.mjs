@@ -37,7 +37,7 @@ function fraction(numerator, denominator) {
   return divisor === 1n ? String(numerator / a) : numerator / a + '/' + divisor;
 }
 
-function mathNumber(value) {
+export function mathNumber(value) {
   const [numerator, denominator] = String(value).split('/');
   if (!denominator) return numerator;
   const sign = numerator.startsWith('-') ? '-' : '';
@@ -77,6 +77,8 @@ function solveCubic(problem) {
       root: fraction(left, 6n), otherRoot: fraction(right, 6n),
       integralZero: f(end) === f(start), singleValue: fraction(f(single), scale),
       singleCount: g(f(single)), value: fraction(f(target), scale),
+      change: fraction(f(target) - f(start), scale),
+      primitiveStart: fraction(primitive(start), scale), primitiveTarget: fraction(primitive(target), scale),
       valid: limitRule && g(f(start)) === 2 && g(f(end)) === 2 && g(f(single)) === 1
     };
   });

@@ -1,5 +1,5 @@
 import {
-  checkedTutorRequest, checkedTutorTurn, confirmedSolutionTurn, continueTutor, directTutorMeaning, generalSolutionRequest,
+  checkedTutorRequest, checkedTutorTurn, confirmedSolutionTurn, continueTutor, cubicCalculationTurn, directTutorMeaning, generalSolutionRequest,
   needsTutorRevision, rootSelectionTurn, solutionApprovalRequest, solutionComparisonRequest, TutorDraftError, tutorInstructions, tutorMathRewriteRequest,
   tutorMeaningRequest, tutorProgressRequest, tutorReplyReviewRequest, tutorRequest, tutorResponse, unresolvedSolutionTurn
 } from './deep-study.mjs';
@@ -463,8 +463,9 @@ export async function askTutor(input, previous, fetcher) {
   const remaining = (limit, reserve = 0) => Math.max(1, Math.min(limit, deadline - Date.now() - reserve));
   const context = studyProblemContext(input.input, previous);
   const firstTurn = input.input.length === 1;
-  const selection = rootSelectionTurn(previous, context, input.input.at(-2)?.content);
-  if (selection) return selection;
+  const calculation = rootSelectionTurn(previous, context, input.input.at(-2)?.content) ??
+    cubicCalculationTurn(previous, context, input.input);
+  if (calculation) return calculation;
   // The original photo stays in saved history. Once corrected it must not
   // re-enter the model's context when the correction turn ages out of history.
   if (previous?.revised) input = {...input, input: [
@@ -579,7 +580,7 @@ export async function askTutor(input, previous, fetcher) {
     if (misread && (check || !review.guidance || !context.interpretation || attempt)) return review.unclearTarget();
     if (review.verification && !['aligned', 'correction'].includes(decision?.relation)) return review.unavailable();
     if (decision?.allowed !== true) return review.fallback();
-    if (!misread && !needsTutorRevision(review, decision)) return checkedTurn;
+    if (!misread && !needsTutorRevision(review, decision, input.input)) return checkedTurn;
     const rewriteBudget = remaining(15000, 6000);
     if (attempt || rewriteBudget < 1000) return review.fallback();
     const revision = await structuredReply(tutorProgressRequest(reviewRequest), rewriteBudget, 6000).catch(() => null);
