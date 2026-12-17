@@ -727,6 +727,35 @@ test('English reading retries a temporary gateway error with the same study turn
   assert.equal(nodes.filter(node => node.className === 'live-message assistant').length, 1);
 });
 
+test('a correct literature choice waits for the existing preparation and reuses the same request', async () => {
+  const calls = [];
+  let resolvePreparation;
+  const preparation = new Promise(resolve => { resolvePreparation = resolve; });
+  const {chat, nodes} = setupAttachmentChat(async (_, body) => {
+    calls.push(body);
+    if (body.action === 'prepare-literature') return preparation;
+    if (body.waitForLiterature) return {awaitingLiterature: true};
+    return {position: 2, answer: '다음 대목 해설', literatureComplete: true};
+  }, undefined, undefined, 'think');
+  chat.open({id: crypto.randomUUID(), turns: [{
+    question: '[사고 모드 시작]\n' + JSON.stringify({subject: '국어', genre: '문학'}),
+    answer: '첫 대목 해설', readingCheck: {question: '어디로 갔나요?', choices: ['밖', '집', '정원']},
+    readingCheckId: 'current-check'
+  }]});
+  assert.equal(calls[0].action, 'prepare-literature');
+  assert.equal(calls[0].turnCount, 1);
+  nodes.find(node => node.textContent === '1번. 밖').handlers.click();
+  await new Promise(setImmediate);
+  assert.equal(calls[1].waitForLiterature, true);
+  assert.equal(calls.length, 2);
+  resolvePreparation({literatureContinuation: 'prepared-next-turn'});
+  await new Promise(setImmediate);
+  assert.equal(calls[2].literatureContinuation, 'prepared-next-turn');
+  assert.equal(calls[2].requestId, calls[1].requestId);
+  assert.equal(calls[2].turnCount, 1);
+  assert.ok(nodes.some(node => node.textContent === '다음 대목 해설'));
+});
+
 test('genotype tables render headers, empty cells and formatted cell content between paragraphs', async () => {
   const {material, nodes} = setupAttachmentChat(async () => ({position: 1, answer:
     '유전자형 비교\n| 구성원 | 유전자형 | 발현 |\n|---|:---:|---|\n| **Ⅰ** | \\(Hh\\) | |\n다음 조건'}));

@@ -350,7 +350,7 @@ test('a prepared nonfiction opening can be saved for either reading choice with 
     const {instructions} = JSON.parse(options.body);
     assert.match(instructions, /첫 문단의 원문과 해설에 집중/);
     assert.match(instructions, /인과의 중간 단계가 지문에 있으면 함께 짚는다/);
-    assert.match(instructions, /읽을 때 할 생각/);
+    assert.doesNotMatch(instructions, /읽을 때 할 생각/);
     assert.ok(instructions.includes(profile.learningStyle));
     assert.ok(instructions.includes(profile.learningStyleFeedback));
     return modelOutput({reply: answer, title: '도시의 나무', complete: true});
@@ -534,6 +534,54 @@ test('quick literature uses plain responses and retires checks from older quick 
       content: [{type: 'output_text', text: '창문 너머로 보이는 풍경을 묘사한 장면이에요.'}]}]});
   });
   assert.deepEqual(result.body, {position: 2, question: request.question, answer: '창문 너머로 보이는 풍경을 묘사한 장면이에요.'});
+});
+
+test('a prepared literature continuation stays private and is reused after a wrong choice', async t => {
+  const previousSecret = process.env.BETTER_AUTH_SECRET;
+  process.env.BETTER_AUTH_SECRET = 'test-key-for-private-literature-continuations';
+  t.after(() => {
+    if (previousSecret === undefined) delete process.env.BETTER_AUTH_SECRET;
+    else process.env.BETTER_AUTH_SECRET = previousSecret;
+  });
+  const id = crypto.randomUUID();
+  const opening = '[사고 모드 시작]\n' + JSON.stringify({
+    fileName: '문학.txt', context: '창문 너머로 바다가 보였다.\n\n그는 밖으로 나갔다.',
+    subject: '국어', genre: '문학', intent: 'passage'
+  });
+  const check = {question: '무엇이 보였나요?', choices: ['숲', '바다', '길'], correct: 2,
+    feedback: '창문 너머로 바다가 보인다.', hint: '창문 너머에 무엇이 보이는지 다시 읽어 보세요.'};
+  const checkId = crypto.randomUUID();
+  const turns = [{position: 1, question: opening, title: '창문 너머',
+    answer: storeLiteratureTurn({reply: '창문 너머를 살핀다.', title: '', complete: false, check, checkId})}];
+  const db = studyDatabase(id, turns);
+  const choice = question => ({id, mode: 'think', turnCount: turns.length, question, requestId: crypto.randomUUID()});
+  const noModel = () => assert.fail('The current check or prepared continuation should be reused.');
+
+  const prepared = await studyChat(db, 'student', {id, mode: 'think', turnCount: 1, action: 'prepare-literature'},
+    async (_, {body}) => {
+      const request = JSON.parse(body);
+      assert.equal(request.input.at(-1).content, '2번');
+      assert.match(request.instructions, /정답을 선택했다.*그 다음 대목 원문과 해설부터/);
+      return modelOutput({reply: '② 그는 밖으로 나갔다.\n\n---\n\n인물이 밖으로 나간다.',
+        title: '', summary: '', complete: true, check: null});
+    });
+  assert.equal(prepared.status, 200);
+  assert.match(prepared.body.literatureContinuation, /^[\w-]+$/u);
+  assert.doesNotMatch(JSON.stringify(prepared.body), /밖으로 나갔다/);
+  assert.equal(turns.length, 1);
+
+  const early = choice('2번');
+  assert.deepEqual(await studyChat(db, 'student',
+    {...early, waitForLiterature: true}, noModel), {status: 202, body: {awaitingLiterature: true}});
+  assert.equal(turns.length, 1);
+  const wrong = await studyChat(db, 'student',
+    {...choice('1번'), waitForLiterature: true, ...prepared.body}, noModel);
+  assert.equal(wrong.body.answer, check.hint);
+  assert.equal(wrong.body.readingCheckId, checkId);
+  const next = await studyChat(db, 'student', {...choice('2번'), ...prepared.body}, noModel);
+  assert.equal(next.status, 200);
+  assert.match(next.body.answer, /창문 너머로 바다가 보인다\.[\s\S]+그는 밖으로 나갔다\./u);
+  assert.equal(next.body.literatureComplete, true);
 });
 
 test('plain replies stream before saving and the generated title stays out of live text', async () => {
