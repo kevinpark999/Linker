@@ -82,11 +82,18 @@
   window.linkerMaterial = function(view, post, {status, stage, stageBatch, busy, demo = false}) {
     const composer = view.querySelector('.composer');
     const controls = [...view.querySelectorAll('[data-pick]')];
+    const appleMobile = /iPad|iPhone|iPod/i.test(navigator.userAgent) ||
+      (/Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+    const nativeCamera = appleMobile || /Android/i.test(navigator.userAgent) ||
+      navigator.userAgentData?.platform === 'Android';
+    // On iOS an image type adds a source menu. The generic data type opens Files,
+    // where the user can still choose images saved alongside their documents.
+    const fileTypes = appleMobile ? 'application/octet-stream' : 'image/*,application/pdf,.pdf,text/plain,.txt';
     const picker = kind => {
       const input = make('input');
       input.type = 'file';
       input.hidden = true;
-      input.accept = kind === 'file' ? 'image/*,application/pdf,.pdf,text/plain,.txt' : 'image/*';
+      input.accept = kind === 'file' ? fileTypes : 'image/*';
       input.multiple = kind !== 'camera' && Boolean(stageBatch);
       if (kind === 'camera') input.setAttribute('capture', 'environment');
       composer.append(input);
@@ -117,7 +124,7 @@
       if (camera.open) camera.close();
     }
     async function useCamera() {
-      if (!navigator.mediaDevices?.getUserMedia || typeof camera.showModal !== 'function') {
+      if (nativeCamera || !navigator.mediaDevices?.getUserMedia || typeof camera.showModal !== 'function') {
         cameraInput.click();
         return;
       }
@@ -212,6 +219,9 @@
               post('/api/material', {action: 'release-pdf', ticket})).catch(() => {});
           }
         };
+      }
+      if (!file.type.startsWith('image/') && !/\.(?:jpe?g|png|webp|heic|heif|gif|bmp|avif)$/i.test(file.name)) {
+        throw new Error('PDF·텍스트·이미지 파일을 선택해 주세요.');
       }
       if (file.size > 12000000) throw new Error('사진은 12MB 이하로 선택해 주세요.');
       let original;
