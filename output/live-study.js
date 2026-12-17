@@ -491,6 +491,7 @@
       current.scan ??= new AbortController();
       const {signal} = current.scan;
       batchChoices.hidden = true;
+      empty.hidden = true;
       update('첨부 내용을 읽고 같은 문제인지 확인하고 있어요.');
       for (const item of remaining) uploads.add(item.source ?? item);
       if (remaining.length <= 50 && new Set(remaining.map(item => item.file)).size > 1) {

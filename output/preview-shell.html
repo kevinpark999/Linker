@@ -108,6 +108,15 @@
 [data-live-app] #study-screens .tools{margin-top:6px}
 [data-live-app] #study-screens .bottom{padding-block:5px max(5px,env(safe-area-inset-bottom))}
 [data-live-app] #study-screens .nav{min-height:48px;padding-block:5px}
+@media (max-width:767px), (pointer:coarse) and (max-height:480px){
+  [data-live-app] #study-screens .chat:has(.empty[hidden]){padding-bottom:max(12px,env(safe-area-inset-bottom))}
+  [data-live-app] #study-screens .body:has(> .chat:not([hidden]) .empty[hidden]) + .bottom{
+    display:none;min-height:0;height:0;padding-block:0;border-top:0;overflow:hidden;opacity:0;pointer-events:none
+  }
+  @media (prefers-reduced-motion:no-preference){
+    [data-live-app] #study-screens .bottom{transition:min-height 180ms ease-out,opacity 150ms ease-out,display 180ms allow-discrete}
+  }
+}
 #study-screens .study-history-list{list-style:none;padding:0;margin:14px 0 0}
 #study-screens .study-history-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;border-top:1px solid var(--line)}
 #study-screens .study-history-row:last-child{border-bottom:1px solid var(--line)}

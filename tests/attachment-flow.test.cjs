@@ -165,6 +165,35 @@ test('deep study keeps the regular composer after lessons and restored exercise 
   noPractice();
 });
 
+test('both modes leave the opening screen on attachment and restore it on New Question', async () => {
+  for (const mode of ['think', 'solve']) {
+    const {chat, fields, material} = setupAttachmentChat(undefined, undefined, undefined, mode);
+    const empty = fields.get('.empty');
+    const newQuestion = fields.get('.new-question').handlers.click;
+    const page = name => ({file: {name}, image: 'image-data',
+      read: async () => ({subject: '수학', text: 'x+1=4'})});
+    chat.open();
+    assert.equal(empty.hidden, false);
+    material.stage(page('수학.jpg'));
+    assert.equal(empty.hidden, true);
+    newQuestion();
+    assert.equal(empty.hidden, false);
+
+    const pending = Promise.withResolvers();
+    material.stageBatch([{...page('1.jpg'), read: () => pending.promise}, page('2.jpg')]);
+    assert.equal(empty.hidden, true);
+    newQuestion();
+    pending.resolve({text: '늦게 도착한 판독 결과'});
+    await new Promise(setImmediate);
+    assert.equal(empty.hidden, false);
+
+    chat.open({id: crypto.randomUUID(), turns: [{question: 'x+1=4', answer: 'x=3'}]});
+    assert.equal(empty.hidden, true);
+    newQuestion();
+    assert.equal(empty.hidden, false);
+  }
+});
+
 test('an interrupted math turn is resent once using the same request ID', async () => {
   const sent = [];
   const {material, nodes} = setupAttachmentChat(async (path, request) => {
