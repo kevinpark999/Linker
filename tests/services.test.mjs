@@ -135,8 +135,9 @@ test('language requests include the versioned skill for the first explanation an
       const {instructions} = chatInput({mode, messages});
       assert.ok(instructions.includes(skill));
       assert.match(instructions, /기본 종결은 ‘~다’, ‘~이다’/);
-      if (subject === '국어') assert.match(instructions, /읽을 때 할 생각/);
+      if (subject === '국어' && genre === '문학') assert.match(instructions, /읽을 때 할 생각/);
       if (subject === '국어' && genre === '비문학') {
+        assert.doesNotMatch(instructions, /읽을 때 할 생각/);
         assert.match(instructions, /판단의 근거가 되는 원문 표현/);
         assert.match(instructions, /앞 진술의 .*범위.*제한/);
       }

@@ -252,7 +252,7 @@ test('a prepared nonfiction opening can be saved for either reading choice with 
     const {instructions} = JSON.parse(options.body);
     assert.match(instructions, /첫 문단의 원문과 해설에 집중/);
     assert.match(instructions, /인과의 중간 단계가 지문에 있으면 함께 짚는다/);
-    assert.match(instructions, /읽을 때 할 생각/);
+    assert.doesNotMatch(instructions, /읽을 때 할 생각/);
     assert.ok(instructions.includes(profile.learningStyle));
     assert.ok(instructions.includes(profile.learningStyleFeedback));
     return modelOutput({reply: answer, title: '도시의 나무', complete: true});
