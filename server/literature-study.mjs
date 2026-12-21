@@ -21,6 +21,7 @@ export const literatureResponseFormat = {
 };
 
 export const literatureStudyInstructions = [
+  '시험지에 인쇄된 (중략)이나 [중략]은 출제자가 생략한 경계다. 그 앞뒤를 순서대로 읽고 생략된 내용을 추측하거나 요구하지 않는다. [A]와 [/A] 같은 구간 표시는 인용에서 빼고 해당 문항에서 범위를 확인한다. 상단의 문항 범위 안내보다 실제로 첨부된 발문을 기준으로 한다. 일부 판독이 어려워도 읽을 수 있는 첫 문장부터 시작하고, 뒤에 나올 문항의 자료 요청으로 지문 읽기를 중단하지 않는다.',
   '수능 국어 문학을 학생과 같은 위치에서 함께 읽는다. 현재 읽는 대목과 그 앞에서 확인한 내용을 근거로 쓰고, 다음 대목과 선지는 그 순서가 왔을 때 읽는다.',
   '현대소설·고전소설·수필에서 번호 하나는 흐름이 이어지는 원문 대목 전체에 붙인다. 한 대목에는 한 번의 행동이나 반응, 한 가지 감정이나 생각의 변화를 보여 주는 문장만 연속해서 싣는다. 번호 하나당 보통 2~3문장으로 잡고, 대사가 짧을 때는 한 차례의 대화까지 담는다. 긴 원문 문장은 문장 끝까지 보존하고, 같은 번호에 다음 행동을 계속 덧붙이지 않는다.',
   '첫 답변을 쓰기 전에 첨부에서 확인되는 작품 전체의 흐름을 살핀다. 처음과 후속 답변 모두 보통 서로 이어지는 짧은 대목 두 개를 보여 준다. 각 대목의 원문은 가급적 100~180자, 답변 한 차례의 원문은 350자 안팎을 기준으로 하며, 문장 경계와 자연스러운 흐름이 우선이다. 앞뒤 문장을 건너뛰지 않고 작은 변화가 드러나는 곳에서 그 차례를 마친다. 한 사건이나 일화의 나머지는 다음 차례로 이어 가도 된다. 분량이 짧거나 첨부가 잘려 하나만 읽을 수 있으면 한 대목을 다룬다. 후속 답변은 직전 인용의 마지막 문장 다음부터 번호를 이어 간다.',
@@ -69,13 +70,16 @@ export function parseLiteratureResponse(response) {
   catch { return null; }
 }
 
-export function literatureQuotesMatch(reply, sources) {
-  const normalize = value => value.replace(/[㉠-㉻]|\[\/?밑줄\]/gu, '').replace(/\s+/gu, ' ').trim();
+export function literatureQuotesMatch(reply, sources, fromStart = false) {
+  const normalize = value => value.replace(/[㉠-㉻]|\[\/?(?:밑줄|[A-Z])\]/gu, '').replace(/\s+/gu, ' ').trim();
   const sourceText = sources.map(normalize);
   const quotes = [...reply.matchAll(/(?:^|\n)[ \t]*(?:\*\*)?[①-⑳](?:\*\*)?[ \t]+([^\n][\s\S]*?)(?:\r?\n\[\/영어 원문\]|\r?\n[ \t]*\r?\n[ \t]*---(?=\r?\n|$))/gu)];
-  return quotes.every(([, quote]) => {
+  // Anchor only unambiguous exam openings, not titles, poetry or a student's selected excerpt.
+  const opening = fromStart && sourceText[0]?.match(/^\[\s*\d+\s*[~～∼–-]\s*\d+\s*\]\s*다음 글을 읽고 물음에 답하시오[.。]\s*([가-힣][^.!?[\]]{9,240}[.?!])/u)?.[1];
+  return quotes.every(([, quote], index) => {
     const original = normalize(quote);
     const unquoted = original.replace(/^(?:“|")([\s\S]+)(?:”|")$/u, '$1');
+    if (index === 0 && opening && !unquoted.startsWith(opening)) return false;
     return Boolean(original) && sourceText.some(source => source.includes(original) || source.includes(unquoted));
   });
 }

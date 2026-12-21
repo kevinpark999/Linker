@@ -79,6 +79,22 @@
     } finally { bitmap.close(); }
   }
 
+  // Enlarge small print only on a second look. Keep the original if PNG exceeds the upload limit.
+  async function enlargedReading(file) {
+    const bitmap = await createImageBitmap(file);
+    try {
+      if (Math.max(bitmap.width, bitmap.height) > 1000) return null;
+      const canvas = make('canvas');
+      canvas.width = bitmap.width * 2;
+      canvas.height = bitmap.height * 2;
+      const context = canvas.getContext('2d');
+      context.imageSmoothingEnabled = false;
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      return blob && blob.size <= 2000000 ? dataURL(blob) : null;
+    } finally { bitmap.close(); }
+  }
+
   window.linkerMaterial = function(view, post, {status, stage, stageBatch, busy, demo = false}) {
     const composer = view.querySelector('.composer');
     const controls = [...view.querySelectorAll('[data-pick]')];
@@ -229,8 +245,12 @@
       return {
         file, image: true,
         classify: async options => post('/api/material', {image: await imageHeader(file).catch(fullImage), headerOnly: true}, options),
-        read: async (options, section, focus, inspect) => post('/api/material',
-          {image: await fullImage(), section, focus, inspect, classify: Boolean(section)}, options)
+        async read(options, section, focus, inspect) {
+          const enlarged = focus?.verifyMissing && focus.subject === '국어'
+            ? await enlargedReading(file).catch(() => null) : null;
+          return post('/api/material',
+            {image: enlarged ?? await fullImage(), section, focus, inspect, classify: Boolean(section)}, options);
+        }
       };
     }
     async function select(selected) {

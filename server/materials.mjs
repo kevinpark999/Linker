@@ -16,7 +16,8 @@ const groupingRule = '첨부의 모든 페이지와 단을 살펴 독립적으�
 const annotatedTextRule = '화면에 보이는 영역의 글과 문항만 먼저 옮긴다. PDF 내부 텍스트가 페이지 이미지의 잘린 범위 밖을 포함하면 이미지에서 보이는 부분만 사용한다. 학생이 덧붙인 필기가 있으면 원문 뒤에 [학생 필기]를 한 번 적고 그 아래에 따로 옮긴다. 학생 필기만 보이면 원문이 있는 것처럼 추정하지 않는다. 사회·과학 탐구 자료에서 표는 행·열 제목과 대응하는 값·단위, 그래프는 축·눈금·범례와 읽을 수 있는 값이나 증감 방향, 지도·모식도는 표시된 위치나 연결 관계를 원문 기호와 함께 옮긴다. 관찰할 수 있는 내용만 쓰고 불분명한 수치는 [판독 불가]로 남긴다. 그 밖의 자료에서는 그림이 있는 위치만 [그림]으로 표시한다.';
 const missingPassageEnd = '[지문 뒷부분 미첨부]';
 const scienceSourceCheck = '과학 문항을 풀지 말고 원본과 대조한 전체 인식문을 작성한다. 그림은 [그림]으로 대체하지 말고, 범례와 연결선, 기준면, 각 점이 어느 구간에 있고 어느 쪽이 높은지 등 눈에 보이는 관계를 적는다. 가계도는 각 기호의 성별과 개별 형질의 발현, 부모와 자녀의 연결을 따로 확인한다. 미표시 형질이나 성별은 추정하지 않는다. 표의 빈칸, 행·열 대응, (가)~(라) 기호, 유전자 대소문자, 위첨자·아래첨자와 분수를 원본과 하나씩 대조한다. 원문을 수정하거나 정답을 추론하지 않는다.';
-const passageMarkRule = '국어 지문은 문단 첫머리와 왼쪽 여백의 ㉠·㉡ 같은 인쇄 기호를 본문 해당 위치에 그대로 옮긴다. 기호에 딸린 밑줄은 줄이 바뀌어도 끝까지 ㉠[밑줄]원문[/밑줄] 형식으로 보존한다. 발문에 나온 기호만 보고 지문에 없는 표시나 범위를 만들지 않는다.';
+const passageMarkRule = '국어 지문은 문단 첫머리와 왼쪽 여백의 ㉠·㉡ 같은 인쇄 기호를 본문 해당 위치에 그대로 옮긴다. 기호에 딸린 밑줄은 줄이 바뀌어도 끝까지 ㉠[밑줄]원문[/밑줄] 형식으로 보존한다. 여백의 [A] 같은 구간 괄호는 시작과 끝을 확인해 [A]원문[/A]로 표시한다. 발문에 나온 기호만 보고 지문에 없는 표시나 범위를 만들지 않는다.';
+const koreanExamRule = '국어 시험지는 왼쪽 단을 아래까지 읽은 뒤 오른쪽 단을 읽는다. 각 단의 큰 공백 아래도 확인하고 각 문항의 번호와 선지 ①~⑤를 보이는 대로 빠짐없이 옮긴다. 시험지에 인쇄된 (중략)·[중략]은 그대로 옮기며 잘림이나 판독 실패로 표시하지 않는다. 상단 문항 범위는 안내일 뿐이며 보이지 않는 문항을 만들지 않는다.';
 const passageContinuationRule = '국어 지문은 첨부의 각 페이지 이미지로 본문 끝을 확인한다. 마지막 문장이 온전해도, 지문 상자의 옆 테두리가 닫히지 않은 채 하단에서 끊긴 것만으로는 뒤가 잘렸다고 판단하지 않는다. 이어지는 글자가 잘렸거나 다음 단이나 쪽으로 이어진다는 안내 등 뒷부분이 빠진 근거가 확인될 때만 보이는 지문 끝에 ' + missingPassageEnd + '를 원문과 별도 줄에 적는다. 뒤쪽 페이지가 첨부 안에 이어 있으면 전체를 보고 판단한다. 닫힌 지문 상자, 쪽 번호 자체, [중략 줄거리] 같은 시험지 표기나 학생의 필기만으로는 잘림이라고 표시하지 않는다.';
 
 // These stems ask for a reading/literature judgement even when the passage is about another subject.
@@ -208,7 +209,7 @@ async function verifyOpeningSource(attachment, focus, section, fetcher) {
     }}}
   };
   if (focus.subject === '국어' || determineSubject) {
-    request.instructions += ' ' + passageMarkRule + ' 지문 기호를 재확인할 때는 발문에만 기호가 있는 것을 지문에서 찾은 것으로 세지 않는다. 본문에서 확인한 기호와 해당 구절을 text에 함께 옮긴다.';
+    request.instructions += ' ' + koreanExamRule + ' ' + passageMarkRule + ' 지문 기호가 발문이나 선지에만 있으면 본문에서 찾은 것으로 세지 않는다. 본문에서 확인한 기호와 해당 구절을 text에 함께 옮긴다. 판독 불가 부분은 위치를 알 수 있게 앞뒤의 짧은 원문을 포함해 복구한다.';
   }
   if (determineSubject) request.instructions += ' ' + subjectRule;
   const {answer} = await askGPTResponse(request, fetcher, 18000);
@@ -240,19 +241,25 @@ function openingPassageStatus(text) {
 
 export const canPrepareOpeningPassage = text => openingPassageStatus(text) === 'complete';
 
-// A reference in the question alone is not evidence of a mark in the passage.
-function missingPassageMarks(text) {
-  const source = text.split(/^\[추가 자료 [^\n]*\]\n/mu)
-    .map(part => part.split(/\[(?:학생 필기|첨부 풀이)\]/u, 1)[0]).join('\n');
-  const marks = source.match(/[㉠-㉭]/gu) ?? [];
-  const stems = source.matchAll(/^[ \t]*\d{1,2}[.．)번]([^①②③④⑤?？]{0,180})[?？]/gmu);
-  const missing = [];
-  for (const [, stem] of stems) {
-    for (const mark of stem.match(/[㉠-㉭]/gu) ?? []) {
-      if (marks.indexOf(mark) === marks.lastIndexOf(mark)) missing.push(mark);
-    }
+// Check the actual stems, not the question range printed above the passage.
+function koreanReadingGaps(source) {
+  const stems = [...source.matchAll(/^[ \t]*(\d{1,2})[.．)번]([^①②③④⑤?？]{0,180})[?？]/gmu)];
+  const references = new Set();
+  const incomplete = [];
+  let body = source.slice(0, stems[0]?.index);
+  for (const [index, stem] of stems.entries()) {
+    for (const mark of stem[2].match(/[㉠-㉭]|\[[A-Z]\]/gu) ?? []) references.add(mark);
+    const rest = source.slice(stem.index + stem[0].length, stems[index + 1]?.index);
+    const choices = rest.match(/[①②③④⑤]/gu) ?? [];
+    if (choices.length && !choices.join('').includes('①②③④⑤')) incomplete.push(stem[1]);
+    // The passage may have been uploaded after the questions.
+    body += '\n' + rest.replace(/[①②③④⑤][^\n]*/gu, '');
   }
-  return missing;
+  const marks = [...references].filter(mark => !body.includes(mark));
+  return [
+    marks.length ? '발문이 가리키는 ' + marks.join('·') + ' 표시가 있는 지문 구절이 필요해요.' : '',
+    incomplete.length ? incomplete.join('·') + '번의 빠진 선지를 확인해야 해요.' : ''
+  ];
 }
 
 export async function checkOpeningMaterial(text, {intent, response, subject}, fetcher = fetch) {
@@ -276,12 +283,15 @@ export async function checkOpeningMaterial(text, {intent, response, subject}, fe
   const {missing} = parseMaterialJSON(answer) ?? {};
   if (typeof missing !== 'string') throw new Error('Invalid opening material check');
   const reason = missing.trim() || (cutPassage && intent === 'both' ? missingEnd : '');
-  if (subject === '국어' && (intent === 'both' || intent === 'questions')) {
-    const marks = missingPassageMarks(text);
-    if (marks.length) {
-      // The client rechecks every original before showing any upload request.
-      return {missing: ('발문이 가리키는 ' + marks.join('·') + ' 표시와 밑줄이 있는 지문 구절이 필요해요. ' + reason).trim().slice(0, 180)};
-    }
+  if (subject === '국어' && ['passage', 'both', 'questions'].includes(intent)) {
+    // The client rechecks each original before requesting anything from the student.
+    const source = text.split(/^\[추가 자료 [^\n]*\]\n/mu)
+      .map(part => part.split(/\[(?:학생 필기|첨부 풀이)\]/u, 1)[0]).join('\n');
+    return {missing: [
+      ...(intent === 'passage' ? [] : koreanReadingGaps(source)),
+      source.includes('[판독 불가]') ? '인식문에서 [판독 불가]로 남은 구절을 확인해야 해요.' : '',
+      reason
+    ].filter(Boolean).join(' ').slice(0, 180)};
   }
   return {missing: reason.slice(0, 180)};
 }
@@ -409,7 +419,7 @@ async function recognizeMaterial(attachment, fetcher, classify, timeout, section
     if (ms <= 0) throw Object.assign(new Error('Material recognition timed out'), {code: 'MATERIAL_READ_TIMEOUT'});
     return ms;
   };
-  if (visual) input.instructions += ' 모든 과목에서 풀이에 쓰이는 도형, 그래프, 표는 기호, 좌표, 축·눈금·범례와 위치 관계를 옮긴다. 주관식과 서술형도 부호, 지수, 부등호, 구간 끝점, 조건의 대상과 부정 표현을 보존한다. 과학 자료이면 다음 기준도 적용한다. ' + scienceSourceCheck;
+  if (visual) input.instructions += ' ' + koreanExamRule + ' 모든 과목에서 풀이에 쓰이는 도형, 그래프, 표는 기호, 좌표, 축·눈금·범례와 위치 관계를 옮긴다. 주관식과 서술형도 부호, 지수, 부등호, 구간 끝점, 조건의 대상과 부정 표현을 보존한다. 과학 자료이면 다음 기준도 적용한다. ' + scienceSourceCheck;
   let result;
   try {
     result = await retryMaterialRead('원문 판독', time => readWithLowerEffort(input, fetcher, time,

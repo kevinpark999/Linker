@@ -305,11 +305,13 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
       if (choice) input.instructions += '\n학생은 직전 이해 확인에서 정답을 선택했다. 앱이 정답 근거를 먼저 보여 준다. reply는 그 다음 대목 원문과 해설부터 시작한다. 소설과 수필은 직전 원문에서 바로 이어지는 짧은 대목들에 다음 번호를 붙인다. 같은 사건이나 일화가 계속되면 그 안에서 이어 읽는다. 마지막 대목이었다면 선택한 학습 방식에 따라 문항 해설을 시작하거나 지문 읽기를 마친다. 완료한 부분을 반복하거나 진행 여부를 다시 묻지 않는다.';
       const sources = [JSON.parse(firstQuestion.slice(studyOpeningPrefix(firstQuestion).length)).context,
         ...messages.slice(2).filter(message => message.role === 'user').map(message => message.content)];
+      const fromStart = !turnCount && material.subject === '국어' && ['passage', 'both'].includes(material.intent);
       for (let attempt = 0; !turn && attempt < 2; attempt++) {
         const response = await askGPT({...input, text: {format: literatureResponseFormat}}, fetcher);
         turn = parseLiteratureResponse(response);
-        if (turn && literatureQuotesMatch(turn.reply, sources)) break;
+        if (turn && literatureQuotesMatch(turn.reply, sources, fromStart)) break;
         turn = null;
+        if (fromStart) input.instructions += '\n문항 범위 안내 직후의 작품 첫 문장부터 빠짐없이 읽는다. 중략 뒤로 건너뛰지 않는다.';
         input.instructions += '\n초안의 문학 원문 인용을 확인할 수 없었다. 번호와 구분선 사이에는 context에 실제 있는 문장만 글자와 문장부호를 바꾸지 않고 연속으로 복사한다. 원문에 “그는”이라고 있으면 인물의 이름이나 호칭으로 고치지 않는다. 호칭 설명과 줄거리 풀이는 구분선 아래에만 쓴다.';
       }
       if (preparingLiterature) return {status: 200, body: {literatureContinuation: turn

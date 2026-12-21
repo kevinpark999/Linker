@@ -454,6 +454,27 @@ test('nonfiction deep study keeps its reading task and answers without the math 
   assert.equal((await studyThread(db, 'student', id)).body.turns[1].answer, reply);
 });
 
+test('guided literature retries a quote that skips a readable opening before a printed omission', async () => {
+  const id = '10000000-0000-4000-8000-000000000071';
+  const first = '김달재 씨는 퇴근하기 무섭게 집으로 달려갔다.';
+  const later = '그는 반대편을 향해 달려갔다.';
+  const context = '[24~27] 다음 글을 읽고 물음에 답하시오.\n[A]' + first + '[/A]\n(중략)\n' + later;
+  const question = '[사고 모드 시작]\n' + JSON.stringify({
+    fileName: '문학.png', context, subject: '국어', genre: '문학', intent: 'both'
+  });
+  let calls = 0;
+  const result = await studyChat(studyDatabase(id, []), 'student', {
+    id, mode: 'think', turnCount: 0, question, requestId: '20000000-0000-4000-8000-000000000071'
+  }, async (_, options) => {
+    const quote = ++calls === 1 ? later : first;
+    if (calls === 2) assert.match(JSON.parse(options.body).instructions, /중략 뒤로 건너뛰지 않는다/);
+    return modelOutput({reply: '① “' + quote + '”\n\n---\n\n인물의 움직임을 살핀다.',
+      title: '인물의 행동', summary: '', complete: false, check: null});
+  });
+  assert.equal(calls, 2);
+  assert.ok(result.body.answer.includes(first));
+});
+
 test('literature checks hide the answer, retry locally on a wrong choice, and continue on a correct choice', async () => {
   const id = '10000000-0000-4000-8000-000000000021';
   const turns = [];

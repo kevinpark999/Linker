@@ -55,6 +55,46 @@ test('mobile attachment buttons request their respective native pickers', async 
   }
 });
 
+test('only a Korean source recheck enlarges small images and falls back above the upload limit', async () => {
+  const source = fs.readFileSync('output/material-input.js', 'utf8');
+  const controls = [];
+  const element = () => ({dataset: {}, setAttribute() {}, append() {}, prepend() {}, replaceChildren() {},
+    handlers: {}, addEventListener(name, handler) { this.handlers[name] = handler; }});
+  const view = {...element(), querySelector: element, querySelectorAll: () => [], closest: () => view};
+  const window = {}, sizes = [], staged = [];
+  let blobSize = 2000000;
+  const document = {addEventListener() {}, createElement(tag) {
+    const node = element();
+    if (tag === 'input') controls.push(node);
+    if (tag === 'canvas') {
+      node.getContext = () => ({drawImage() { sizes.push([node.width, node.height]); }});
+      node.toBlob = resolve => resolve({size: blobSize, data: 'enlarged'});
+    }
+    return node;
+  }};
+  class FileReader {
+    readAsDataURL(blob) { this.result = blob.data; this.onload(); }
+  }
+  vm.runInNewContext(source, {window, document, navigator: {userAgent: 'Android'}, FileReader,
+    createImageBitmap: async file => ({...file, close() {}})});
+  window.linkerMaterial(view, (_, request) => request.image, {
+    demo: true, status() {}, busy() {}, stageBatch(items) { staged.push(...items); return true; }
+  });
+  controls[1].files = [[301, 758], [627, 759]].map(([width, height]) =>
+    ({name: '시험지.png', type: 'image/png', size: 200000, width, height, data: 'original'}));
+  controls[1].handlers.change();
+  await new Promise(setImmediate);
+  const focus = {subject: '국어', verifyMissing: '판독 불가 구절 확인'};
+  for (const item of staged) {
+    assert.equal(await item.read({}), 'original');
+    assert.equal(await item.read({}, undefined, {...focus, subject: '영어'}), 'original');
+    assert.equal(await item.read({}, undefined, focus), 'enlarged');
+  }
+  assert.deepEqual(sizes, [[602, 1516], [1254, 1518]]);
+  blobSize++;
+  assert.equal(await staged[0].read({}, undefined, focus), 'original');
+});
+
 test('multipart PDF uploads overlap and finish in file order', async () => {
   class FileReader {
     async readAsDataURL(blob) {

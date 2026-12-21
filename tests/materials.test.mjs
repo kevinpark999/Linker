@@ -117,6 +117,21 @@ test('Korean marks belong to the passage even when the question is in a separate
   assert.deepEqual(await checkOpeningMaterial(notes, {...focus, intent: 'direct'}, sufficient), {missing: ''});
 });
 
+test('Korean exam rechecks distinguish printed omissions and actual question references from choices', async () => {
+  const focus = {subject: '국어', intent: 'both', response: '지문 해설과 문제 해설'};
+  const check = text => checkOpeningMaterial(text, focus, mock('{"missing":""}'));
+  const intro = '[24~27] 다음 글을 읽고 물음에 답하시오.\n수업을 마치고 집을 나섰다.\n(중략)\n';
+  const body = '[A]그는 ㉠우산을 들고 뛰었다.[/A] 그는 ㉡친구를 만났다.';
+  const questions = ['24. [A]의 서술상 특징은?', '25. 윗글의 내용과 일치하는 것은?', '26. ㉠, ㉡에 대한 이해로 적절하지 않은 것은?']
+    .map((stem, i) => stem + (i === 2 ? '\n① ㉠을 ㉡으로 보았다.' : '\n① 하나') + '\n② 둘\n③ 셋\n④ 넷\n⑤ 다섯').join('\n');
+  for (const text of [intro + body + '\n' + questions, questions + '\n\n' + intro + body]) {
+    assert.deepEqual(await check(text), {missing: ''});
+  }
+  const {missing} = await check(intro + '[판독 불가]\n' + questions.replace('④ 넷', ''));
+  for (const part of ['[A]', '㉠', '㉡', '24번', '판독 불가']) assert.ok(missing.includes(part));
+  assert.doesNotMatch(missing, /27번/);
+});
+
 test('a readable prose passage without crop evidence is ready for passage explanation', async () => {
   const text = '청년은 어두워지기 전에 마을에 돌아왔다. 그는 마당에 두고 온 등불을 다시 켜고 대문을 바라보았다. ' +
     '한참 뒤 담장 밖에서 낯선 발소리가 들려오자 청년은 대문 쪽으로 천천히 걸어갔다.';
