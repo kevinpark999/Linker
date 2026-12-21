@@ -1,7 +1,7 @@
 import {
   checkedTutorRequest, checkedTutorTurn, confirmedSolutionTurn, continueTutor, cubicCalculationTurn, directTutorMeaning, generalSolutionRequest,
-  needsTutorRevision, preparedCheckedTutorReply, rootSelectionTurn, solutionApprovalRequest, solutionComparisonRequest, TutorDraftError, tutorInstructions, tutorMathRewriteRequest,
-  tutorMeaningRequest, tutorPreparationRequest, tutorProgressRequest, tutorReplyReviewRequest, tutorRequest, tutorResponse, unresolvedSolutionTurn
+  needsTutorRevision, rootSelectionTurn, solutionApprovalRequest, solutionComparisonRequest, TutorDraftError, tutorInstructions, tutorMathRewriteRequest,
+  tutorMeaningRequest, tutorProgressRequest, tutorReplyReviewRequest, tutorRequest, tutorResponse, unresolvedSolutionTurn
 } from './deep-study.mjs';
 import { TutorMathFormatError } from './tutor-math-format.mjs';
 import { studyProblemContext } from './study-math.mjs';
@@ -462,19 +462,7 @@ export function tutorFailure(error) {
   return null;
 }
 
-export async function prepareTutorStep(source, previous, lastReply, fetcher) {
-  const request = tutorPreparationRequest(source, previous, lastReply);
-  if (configuredGPTModel() === 'gpt-6-luna') request.reasoning = {effort: 'low'};
-  const {answer} = await askGPTResponse(request, fetcher, 25000);
-  const draft = JSON.parse(answer);
-  if (typeof draft?.notes !== 'string' || !draft.notes.trim() || draft.notes.length > 1600) return null;
-  const {expected, followup} = draft;
-  return {notes: draft.notes, expected: expected && typeof expected.literal === 'string' ? {
-    target: expected.target, literal: expected.literal.trim()
-  } : null, followup};
-}
-
-export async function askTutor(input, previous, fetcher, preparation) {
+export async function askTutor(input, previous, fetcher) {
   let deadline = Date.now() + 55000;
   const remaining = (limit, reserve = 0) => Math.max(1, Math.min(limit, deadline - Date.now() - reserve));
   const context = studyProblemContext(input.input, previous);
@@ -488,10 +476,6 @@ export async function askTutor(input, previous, fetcher, preparation) {
     {role: 'user', content: '현재 문제 원문\n' + context.source}, ...input.input.slice(2).slice(-2 * previous.revised - 1)
   ]};
   const request = tutorRequest(input, previous, firstTurn);
-  const preparedNotes = preparation?.notes
-    ? '\n아래는 학생이 답하기 전에 준비한 다음 해설 참고 자료다. 학생이 제출한 내용과 원문에 맞는 부분만 쓴다. 준비 자료로 학생의 정오나 진도를 판단하거나 최종 답을 공개하지 않는다.\n' +
-      JSON.stringify({notes: preparation.notes}) : '';
-  request.instructions += preparedNotes;
   async function structuredReply(payload, timeout, reserve = 0) {
     // Retry only the failing model request, before any public output or database write.
     for (let attempt = 0; ; attempt++) {
@@ -585,9 +569,7 @@ export async function askTutor(input, previous, fetcher, preparation) {
   if (check) {
     const followupRequest = checkedTutorRequest(input, check);
     if (configuredGPTModel() === 'gpt-6-luna') followupRequest.reasoning = {effort: 'low'};
-    followupRequest.instructions += preparedNotes;
-    const followup = preparedCheckedTutorReply(preparation, check, context.latest) ??
-      await structuredReply(followupRequest, remaining(20000, 11000), 11000)
+    const followup = await structuredReply(followupRequest, remaining(20000, 11000), 11000)
       .catch(error => { if (tutorFailure(error)) throw error; return null; });
     turn = await prepareReply(followup, proposal => checkedTutorTurn(check, proposal), check.verification);
   }

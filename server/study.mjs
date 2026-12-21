@@ -1,11 +1,9 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
-import { askGPT, askStudyReply, askTutor, chatInput, prepareTutorStep } from './services.mjs';
-import { canPrepareTutorStep, readTutorAnswer } from './deep-study.mjs';
+import { askGPT, askStudyReply, askTutor, chatInput } from './services.mjs';
+import { readTutorAnswer } from './deep-study.mjs';
 import { displayStudyTitle, studyTitle } from './study-title.mjs';
 import { lockedTransaction } from './study-profile.mjs';
 import { studyOpeningPrefix, uploadedStudyMaterial, usesMathTutor } from './study-subjects.mjs';
-import { studyProblemContext } from './study-math.mjs';
-import { readStudyPreparation, sealStudyPreparation } from './study-preparation.mjs';
 import { canPrepareOpeningPassage } from './materials.mjs';
 import { literatureChoice, literatureModelHistory, literatureResponseFormat, literatureQuotesMatch, parseLiteratureResponse,
   readLiteratureContinuation, readLiteratureTurn, sealLiteratureContinuation, storeLiteratureTurn } from './literature-study.mjs';
@@ -15,7 +13,6 @@ export const isStudyId = value => typeof value === 'string' && uuid.test(value);
 const bad = error => ({ status: 400, body: { error } });
 const missing = { status: 404, body: { error: '학습 기록을 찾을 수 없습니다.' } };
 const changed = { status: 409, body: { error: '다른 화면에서 대화가 변경됐습니다. 학습 기록에서 다시 열어 주세요.' } };
-const mathPreparationScope = 'linker:math-preparation:v1';
 
 export async function studyOverview(db, userId) {
   const [folders, threads, timer, activity] = await Promise.all([
@@ -83,10 +80,7 @@ function publicTurn(turn, tutorMode, literature, mode, position = turn.position)
     } catch { /* Never return raw grading data for a malformed record. */ }
     return {...turn, answer: '이전 답변을 불러오지 못했어요.'};
   }
-  if (tutorMode) {
-    const {answer, state} = readTutorAnswer(turn.answer);
-    return {...turn, answer, ...(canPrepareTutorStep(state, answer) && {canPrepareMath: true})};
-  }
+  if (tutorMode) return {...turn, answer: readTutorAnswer(turn.answer).answer};
   const reading = literature && readLiteratureTurn(turn.answer);
   if (!reading) return {...turn, ...readingReply(turn.answer)};
   const {reply, check, complete} = reading;
@@ -222,14 +216,12 @@ function readPreparedOpening(userId, question, prepared, preferences) {
 }
 
 export async function studyChat(db, userId, { id, requestId, mode, question, turnCount, folderId = null, prepared, practice,
-  action, literatureContinuation, waitForLiterature, mathPreparation }, fetcher = fetch, onDelta) {
+  action, literatureContinuation, waitForLiterature }, fetcher = fetch, onDelta) {
   const preparingLiterature = action === 'prepare-literature';
-  const preparingMath = action === 'prepare-math';
-  const preparing = preparingLiterature || preparingMath;
   let content = typeof question === 'string' ? question.trim() : '';
   if (!isStudyId(id) || !['think', 'solve'].includes(mode) ||
       !Number.isSafeInteger(turnCount) || turnCount < 0 || turnCount > 2147483646 ||
-      (preparing ? mode !== 'think' || turnCount === 0 : !isStudyId(requestId) || !content || content.length > 4000)) {
+      (preparingLiterature ? mode !== 'think' || turnCount === 0 : !isStudyId(requestId) || !content || content.length > 4000)) {
     return bad('질문 입력을 확인해 주세요.');
   }
   if (practice !== undefined) return bad('지원이 종료된 기능이에요. 새로고침 후 기존 학습을 이어가 주세요.');
@@ -256,7 +248,7 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
     where thread_id = $1 and user_id = $2 and request_id = $3`, [id, userId, requestId])).rows[0];
   const matchingTurn = turn => turn && turn.question === content && turn.position === turnCount + 1
     ? {status: 200, body: publicTurn(turn, tutorMode, literature, mode)} : changed;
-  const repeated = !preparing && await previousResult();
+  const repeated = !preparingLiterature && await previousResult();
   if (repeated) return matchingTurn(repeated);
   if (thread.turn_count !== turnCount) return changed;
   // Skip legacy exercises so the tutor resumes the original lesson.
@@ -281,17 +273,6 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
     {role: 'assistant', content: deepLiterature ? literatureModelHistory(row.answer) :
       (literature && readLiteratureTurn(row.answer)?.reply) || readingReply(row.answer).answer}
   ]);
-  const mathContext = tutorMode && Buffer.from(JSON.stringify([userId, id, turnCount]));
-  if (preparingMath) {
-    const last = history.at(-1);
-    if (!tutorMode || !last || !canPrepareTutorStep(last.state, last.answer) || !continuationSecret) {
-      return {status: 200, body: {mathPreparation: null}};
-    }
-    const {source} = studyProblemContext(messages, last.state);
-    const preparation = source && await prepareTutorStep(source, last.state, last.answer, fetcher);
-    return {status: 200, body: {mathPreparation: preparation
-      ? sealStudyPreparation(preparation, mathContext, continuationSecret, mathPreparationScope) : null}};
-  }
   messages.push({ role: 'user', content });
   let length = messages.reduce((sum, message) => sum + message.content.length, 0);
   while (messages.length > 3 && length > 24000) {
@@ -305,8 +286,7 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
   let answer, title, complete;
   if (tutorMode) {
     const previous = history.at(-1)?.state ?? null;
-    const preparation = readStudyPreparation(mathPreparation, mathContext, continuationSecret, mathPreparationScope);
-    const turn = await askTutor(input, previous, fetcher, preparation);
+    const turn = await askTutor(input, previous, fetcher);
     ({stored: answer, title} = turn);
   } else if (deepLiterature) {
     const choice = literatureChoice(content, previousCheck);

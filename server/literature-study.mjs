@@ -1,7 +1,8 @@
-import { readStudyPreparation, sealStudyPreparation } from './study-preparation.mjs';
+import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto';
 
 const prefix = '[문학 학습 기록 v1]\n';
-const continuationScope = 'linker:literature-continuation:v1';
+const continuationLifetime = 5 * 60 * 1000;
+const continuationKey = secret => createHmac('sha256', secret).update('linker:literature-continuation:v1').digest();
 const string = {type: 'string'};
 const object = properties => ({type: 'object', properties, required: Object.keys(properties), additionalProperties: false});
 
@@ -84,12 +85,25 @@ export function storeLiteratureTurn(turn) {
 }
 
 export function sealLiteratureContinuation(turn, context, secret) {
-  return sealStudyPreparation({turn: storeLiteratureTurn(turn)}, context, secret, continuationScope);
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', continuationKey(secret), nonce);
+  cipher.setAAD(context);
+  const payload = Buffer.concat([cipher.update(JSON.stringify({
+    expires: Date.now() + continuationLifetime, turn: storeLiteratureTurn(turn)
+  })), cipher.final()]);
+  return Buffer.concat([nonce, cipher.getAuthTag(), payload]).toString('base64url');
 }
 
 export function readLiteratureContinuation(token, context, secret) {
-  const value = readStudyPreparation(token, context, secret, continuationScope);
-  return typeof value?.turn === 'string' ? readLiteratureTurn(value.turn) : null;
+  if (!secret || typeof token !== 'string' || token.length > 50000 || !/^[\w-]+$/u.test(token)) return null;
+  try {
+    const bytes = Buffer.from(token, 'base64url');
+    const decipher = createDecipheriv('aes-256-gcm', continuationKey(secret), bytes.subarray(0, 12));
+    decipher.setAAD(context);
+    decipher.setAuthTag(bytes.subarray(12, 28));
+    const value = JSON.parse(Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]));
+    return Number.isSafeInteger(value.expires) && value.expires > Date.now() ? readLiteratureTurn(value.turn) : null;
+  } catch { return null; }
 }
 
 export function literatureChoice(question, check) {

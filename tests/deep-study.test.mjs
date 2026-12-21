@@ -824,61 +824,6 @@ test('a verified answer advances even if the model asks for the same work again'
   assert.equal(result.state.step, 2);
 });
 
-test('math preparation is private and skips only the checked follow-up for a matching verified answer', async t => {
-  const originalSecret = process.env.BETTER_AUTH_SECRET;
-  process.env.BETTER_AUTH_SECRET = 'test-secret-for-math-preparation';
-  t.after(() => {
-    if (originalSecret === undefined) delete process.env.BETTER_AUTH_SECRET;
-    else process.env.BETTER_AUTH_SECRET = originalSecret;
-  });
-  const source = '정적분 ∫₀² (3x²+2x+1) dx의 값을 구하시오.';
-  const question = '[사고 모드 시작]\n' + JSON.stringify({fileName: '적분.txt', subject: '수학', context: source});
-  const initial = tutorResponse(JSON.stringify({...guide, step: 1, calculation: null, problemUpdate: null,
-    reply: '적분 구간의 위끝은 얼마일까요?'}), null, {source});
-  const preparedReply = '위끝 2를 확인했다. 이제 원시함수는 어떻게 구할까요?';
-  for (const submission of ['2', '3']) {
-    const id = crypto.randomUUID();
-    const turns = [{position: 1, question, answer: initial.stored}];
-    const db = studyDatabase(id, turns);
-    const {body} = await studyChat(db, 'student', {id, mode: 'think', turnCount: 1, action: 'prepare-math'},
-      async (_, {body: raw}) => {
-        const {input, text} = JSON.parse(raw);
-        assert.equal(text.format.name, 'math_step_preparation');
-        assert.equal(JSON.parse(input[0].content).lastReply, '적분 구간의 위끝은 얼마일까요?');
-        return modelOutput({notes: '적분 구간의 위끝을 확인하고 원시함수를 구한다.',
-          expected: {target: 'upper-bound', literal: '2'}, followup: {step: 2, hintLevel: 1, reply: preparedReply}});
-      });
-    assert.equal(turns.length, 1);
-    assert.match(body.mathPreparation, /^[\w-]+$/u);
-    const calls = [];
-    const result = await studyChat(db, 'student', {id, mode: 'think', turnCount: 1, requestId: crypto.randomUUID(),
-      question: submission, ...body}, async (_, {body: raw}) => {
-      const request = JSON.parse(raw);
-      const name = request.text.format.name;
-      calls.push(name);
-      if (name === 'study_turn_meaning') return modelOutput({ambiguous: false, text: '적분 구간의 위끝'});
-      if (name === 'study_reply_review') return modelOutput({allowed: true, progress: 'ok', relation: 'aligned'});
-      if (name === 'study_checked_followup') {
-        assert.equal(JSON.parse(request.input.at(-1).content).verification.outcome, 'incorrect');
-        return modelOutput({reply: '적분 기호 위에 어떤 수가 붙어 있나요?', step: 1, hintLevel: 2, clarifyTarget: false});
-      }
-      assert.equal(name, 'deep_study_turn');
-      assert.match(request.instructions, /준비한 다음 해설 참고 자료/);
-      return modelOutput({...guide, step: 1, calculation: {kind: 'check', target: 'upper-bound', values: [submission]},
-        problemUpdate: null});
-    });
-    assert.equal(result.status, 200);
-    if (submission === '2') {
-      assert.equal(result.body.answer, preparedReply);
-      assert.ok(calls.includes('study_reply_review'));
-      assert.ok(!calls.includes('study_checked_followup'));
-    } else {
-      assert.notEqual(result.body.answer, preparedReply);
-      assert.ok(calls.includes('study_checked_followup'));
-    }
-  }
-});
-
 test('stage titles follow saved step numbers and are omitted for same-step hints', async () => {
   const send = conversation('정적분 ∫₀² (3x²+2x+1) dx의 값을 구하시오.');
   await send('도와주세요', {step: 1, reply: '**① 적분 구간 찾기**\n\n위끝은 얼마일까요?'});
