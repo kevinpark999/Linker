@@ -170,7 +170,7 @@ test('English deep reading keeps the structured layout when the student continue
     fileName: '독해.txt', context: first + '\n\n' + second, subject: '영어', genre: '비문학',
     intent: 'both', readingDepth: 'structured'
   })};
-  const turn = async (history, {lead = '', original, startAt = 1}) => {
+  const turn = async (history, {lead = '', original, thought = '', startAt = 1}) => {
     const input = chatInput({mode: 'think', messages: [opening, ...history]});
     return askStudyReply(input, 'think', async (_, options) => {
       const request = JSON.parse(options.body);
@@ -179,7 +179,7 @@ test('English deep reading keeps the structured layout when the student continue
       assert.match(request.instructions, /마지막 문단을 읽기 전에는 problem을 비운다/);
       if (history.length) assert.match(request.instructions, /최신 질문이 가리키는 항목에 먼저 답한다/);
       const data = {title: '빗물', lead, startAt, summary: '', problem: '', note: '',
-        passages: original ? [{original, key: [], terms: [], explanation: '빗물이 흐르는 모습을 설명해요.', connection: ''}] : []};
+        passages: original ? [{original, key: [], terms: [], explanation: '빗물이 흐르는 모습을 설명해요.', connection: thought}] : []};
       return Response.json({status: 'completed', output: [{type: 'message',
         content: [{type: 'output_text', text: JSON.stringify(data)}]}]});
     });
@@ -188,9 +188,11 @@ test('English deep reading keeps the structured layout when the student continue
   assert.ok(initial.includes('① ' + first));
   assert.ok(!initial.includes(second));
   const prior = {role: 'assistant', content: initial};
-  const continued = await turn([prior, {role: 'user', content: '다음 문단 읽어줘'}], {original: second, startAt: 2});
+  const thought = 'all at once를 앞의 slowing과 대조해 포장된 길에서 빗물이 더 빨리 배수구에 닿는다고 판단한다.';
+  const continued = await turn([prior, {role: 'user', content: '다음 문단 읽어줘'}], {original: second, thought, startAt: 2});
   assert.ok(continued.includes('② ' + second));
   assert.ok(!continued.includes(first));
+  assert.ok(continued.includes('\n\n**해야 하는 생각** ' + thought));
   const direct = await turn([prior, {role: 'user', content: 'slowing이 여기서 무슨 뜻이야?'}],
     {lead: '빗물이 느리게 흐르도록 한다는 뜻이에요.'});
   assert.equal(direct, '빗물이 느리게 흐르도록 한다는 뜻이에요.');
@@ -233,7 +235,7 @@ test('English opening renders source highlights separately from Korean commentar
     const response = {title: '역사적 해석', summary: '', note: '',
       passages: [{original: original + ' [3점]\n① evaluation criteria', key: ['previous certainty and precision'],
         terms: [{expression: 'certainty', meaning: '확실성'}], explanation: '기존 결론을 다시 물어요.',
-        connection: '앞에서 본 과학과 대비돼요.'},
+        connection: 'previous certainty를 앞에서 과학이 높이려는 확실성과 대조해, 역사가 기존 결론을 다시 검토한다는 차이를 잡는다.'},
       {original: 'Historians can instead compare old explanations with new accounts.', key: ['new accounts'],
         terms: [], explanation: '새로운 설명을 함께 살펴봐요.', connection: ''}],
       problem: '정답은 ②예요. ①은 평가 기준이라서 맞지 않아요.'};
@@ -242,12 +244,13 @@ test('English opening renders source highlights separately from Korean commentar
   });
   assert.match(output, /① Historical interpretation questions \[핵심\]previous \[\/핵심\]\[핵심어구\]certainty\[\/핵심어구\]/);
   assert.match(output, /① [^\n]+\n\n---\n\ncertainty: 확실성/);
-  assert.match(output, /certainty: 확실성\n\n기존 결론을 다시 물어요\.\n\n\*\*앞에서 본 과학과 대비돼요\.\*\*/);
+  assert.match(output, /certainty: 확실성\n\n기존 결론을 다시 물어요\.\n\n\*\*해야 하는 생각\*\* previous certainty를 앞에서 과학이 높이려는 확실성과 대조해/);
+  assert.doesNotMatch(output, /\*\*(?:영어 원문|한국어 해설|설명)\*\*/);
   assert.match(output, /### 문제 해설\n정답은 ②/);
   assert.doesNotMatch(output, /\[3점\]|evaluation criteria/);
 });
 
-test('a short advertisement has one original and one explanation without structural commentary', async () => {
+test('a short advertisement shows a reading thought after the unlabelled original and explanation', async () => {
   const original = 'Used Bicycle for Sale. New tires fitted last week. Relocating in May.';
   const context = 'Questions 147–148 refer to the following advertisement.\n' + original +
     '\n147. What is suggested about the bicycle?\n148. According to the advertisement, why is the owner selling it?';
@@ -258,15 +261,16 @@ test('a short advertisement has one original and one explanation without structu
   const answer = await askStudyReply(input, 'think', async (_url, {body}) => {
     const request = JSON.parse(body);
     assert.match(request.instructions, /선택한 자료의 독해 유형은 간단한 지문이다/);
+    assert.match(request.instructions, /어느 항목의 어떤 조건·날짜·수치를 찾아 무엇과 대조해야 하는지/);
     assert.equal(request.text.format.schema.properties.passages.maxItems, 1);
     const response = {title: '중고 자전거', note: '', problem: '', summary: '불필요한 요약.',
       passages: [{original, key: ['last week'], terms: [], explanation: '- 타이어는 지난주에 교체했다.\n- 5월에 이사한다.',
-        connection: '불필요한 연결 설명.'}]};
+        connection: 'new tires와 last week를 함께 보고 최근에 교체한 부품을 판단한다. 판매 이유는 Relocating in May에서 찾는다.'}]};
     return Response.json({status: 'completed',
       output: [{type: 'message', content: [{type: 'output_text', text: JSON.stringify(response)}]}]});
   });
   assert.match(answer, /^Used Bicycle for Sale\./);
-  assert.match(answer, /---\n\n- 타이어는 지난주에 교체했다\.\n- 5월에 이사한다\.$/);
+  assert.match(answer, /---\n\n- 타이어는 지난주에 교체했다\.\n- 5월에 이사한다\.\n\n\*\*해야 하는 생각\*\* new tires와 last week를 함께 보고/);
   assert.doesNotMatch(answer, /①|불필요한|문단 요약|Questions|영어 원문|한국어 해설/);
 });
 
@@ -338,6 +342,9 @@ test('structured English blank and coherence questions preserve each original se
       proof: /\*\*정답 ④\*\*/
     }
   ]) {
+    const thought = scenario.type === 'blank'
+      ? 'coordination을 보면 공동 규칙의 첫 역할을 잡고, 그 규칙이 개인의 선택을 어떻게 바꾸는지도 뒤에서 확인한다.'
+      : 'make more time과 daily exercise를 보고, 운동에 쓸 시간을 확보하기 어려운 이유가 뒤에 나오는지 확인한다.';
     const input = chatInput({mode: 'think', messages: [{role: 'user', content: '[사고 모드 시작]\n' +
       JSON.stringify({fileName: 'exam.png', context: scenario.context, subject: '영어', genre: '비문학',
         intent: 'both', readingDepth: 'structured'})}]});
@@ -352,9 +359,10 @@ test('structured English blank and coherence questions preserve each original se
         assert.equal(schema.properties.passages.maxItems, scenario.count);
         assert.equal(data.length, scenario.count);
         assert.match(request.instructions, /앞 문장의 행동이나 원칙을 받으면/);
+        assert.match(request.instructions, /무엇과 대조하거나 연결해 어떤 판단을 할지/);
         reply = {title: '', summary: '', highlights: [{sentence: 1, phrase: data[0].split(' ').slice(0, 2).join(' ')}],
           passages: data.map((_sentence, index) => ({
-            terms: [], explanation: '문장을 읽어요.', connection: index ? '앞 표현과 연결돼요.' : ''
+            terms: [], explanation: '문장을 읽어요.', connection: index === 0 ? thought : ''
         }))};
       } else {
         if (scenario.type === 'blank') {
@@ -372,6 +380,7 @@ test('structured English blank and coherence questions preserve each original se
     assert.deepEqual(calls, ['english_sentence_reading', 'english_sentence_solution']);
     assert.equal([...result.matchAll(/\*\*대목 \d+\*\*/gu)].length, scenario.count);
     assert.equal([...result.matchAll(/\[핵심\]/gu)].length, 1);
+    assert.ok(result.includes('문장을 읽어요.\n\n**해야 하는 생각** ' + thought));
     assert.match(result, scenario.sourceLine);
     assert.match(result, scenario.proof);
     assert.doesNotMatch(result, /goodwill: 선의|\[3점\]/);
