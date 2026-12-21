@@ -203,7 +203,7 @@ export default async function handler(req, res) {
         res.write(JSON.stringify({delta}) + '\n');
       } : undefined;
       let result;
-      if (body.action === 'prepare-opening' || body.action === 'prepare-literature') {
+      if (['prepare-opening', 'prepare-literature', 'prepare-math'].includes(body.action)) {
         const disconnect = new AbortController();
         res.once('close', () => disconnect.abort());
         const fetchWhileConnected = (url, options) => fetch(url, {

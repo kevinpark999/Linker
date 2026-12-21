@@ -79,7 +79,7 @@
     const attachmentURLs = new Set();
     const uploads = new Set();
     let id, problem, reading, pending, retry, materialRequest, batch, checkButtons = [];
-    let literaturePreparation;
+    let literaturePreparation, mathPreparation;
     let currentSubject = '', currentGenre = '', finished = false, completionActions = null;
     let turns = 0, revision = 0, enabled = false, preparing = false, writing = false;
 
@@ -148,6 +148,17 @@
     function stopLiteraturePreparation() {
       literaturePreparation?.controller.abort();
       literaturePreparation = null;
+    }
+    function stopMathPreparation() {
+      mathPreparation?.controller.abort();
+      mathPreparation = null;
+    }
+    function prepareMath() {
+      const controller = new AbortController();
+      const next = {controller, token: null};
+      mathPreparation = next;
+      void post('/api/chat', {action: 'prepare-math', id, mode, turnCount: turns}, {signal: controller.signal})
+        .then(value => { next.token = value.mathPreparation ?? null; }).catch(() => {});
     }
     function prepareLiterature(turn) {
       if (literaturePreparation?.checkId === turn.readingCheckId || !turn.readingCheckId) return;
@@ -305,6 +316,10 @@
       clearCheck();
       removeCompletionActions();
       if (active && !turn.readingCheck) stopLiteraturePreparation();
+      if (active) {
+        stopMathPreparation();
+        if (enabled && turn.canPrepareMath) prepareMath();
+      }
       if (draft) {
         draft.removeAttribute('aria-hidden');
         renderAnswer(draft, turn.answer);
@@ -664,6 +679,7 @@
       revision++;
       pending = null;
       stopLiteraturePreparation();
+      stopMathPreparation();
       materialRequest?.abort();
       materialRequest = null;
       clearProblem();
@@ -1031,6 +1047,8 @@
       const attempt = retry?.question === question ? retry :
         {id, mode, turnCount: turns, question, requestId: crypto.randomUUID()};
       const nextLiterature = /^[1-3]\s*번$/u.test(question) ? literaturePreparation : null;
+      const preparedMath = mathPreparation?.token;
+      stopMathPreparation();
       if (!nextLiterature) stopLiteraturePreparation();
       finished = false;
       if (completionActions) completionActions.hidden = true;
@@ -1110,7 +1128,8 @@
         }
         if (!turn) {
           try {
-            const nextRequest = nextLiterature?.token ? {...attempt, literatureContinuation: nextLiterature.token}
+            const nextRequest = preparedMath ? {...attempt, mathPreparation: preparedMath}
+              : nextLiterature?.token ? {...attempt, literatureContinuation: nextLiterature.token}
               : nextLiterature?.pending ? {...attempt, waitForLiterature: true} : attempt;
             turn = await post('/api/chat', nextRequest, {onDelta: showDelta});
             if (turn.awaitingLiterature) {
@@ -1226,7 +1245,10 @@
     update();
     return {open, enable(value) {
       enabled = value;
-      if (!value) stopLiteraturePreparation();
+      if (!value) {
+        stopLiteraturePreparation();
+        stopMathPreparation();
+      }
       material.enable(value);
       update();
     }};

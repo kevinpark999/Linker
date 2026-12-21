@@ -844,6 +844,34 @@ test('a correct literature choice waits for the existing preparation and reuses 
   assert.ok(nodes.some(node => node.textContent === '다음 대목 해설'));
 });
 
+test('math replies use ready preparation without blocking a student who answers early', async () => {
+  for (const ready of [false, true]) {
+    let finishPreparation;
+    const preparation = new Promise(resolve => { finishPreparation = resolve; });
+    const calls = [];
+    const {chat, fields} = setupAttachmentChat(async (_, body, options) => {
+      calls.push({body, signal: options?.signal});
+      if (body.action === 'prepare-math') return preparation;
+      return {position: 2, answer: '위끝을 원시함수에 대입해 볼까요?'};
+    }, undefined, undefined, 'think');
+    chat.open({id: crypto.randomUUID(), turns: [{
+      question: '[사고 모드 시작]\n' + JSON.stringify({subject: '수학'}),
+      answer: '위끝은 얼마일까요?', canPrepareMath: true
+    }]});
+    assert.equal(calls[0].body.action, 'prepare-math');
+    if (ready) {
+      finishPreparation({mathPreparation: 'prepared-step'});
+      await new Promise(setImmediate);
+    }
+    fields.get('.message').value = '2';
+    await fields.get('.send').handlers.click();
+    assert.equal(calls[1].body.question, '2');
+    assert.equal(calls[1].body.mathPreparation, ready ? 'prepared-step' : undefined);
+    assert.equal(calls[0].signal.aborted, true);
+    if (!ready) finishPreparation({mathPreparation: null});
+  }
+});
+
 test('genotype tables render headers, empty cells and formatted cell content between paragraphs', async () => {
   const {material, nodes} = setupAttachmentChat(async () => ({position: 1, answer:
     '유전자형 비교\n| 구성원 | 유전자형 | 발현 |\n|---|:---:|---|\n| **Ⅰ** | \\(Hh\\) | |\n다음 조건'}));
