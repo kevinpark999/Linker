@@ -329,7 +329,11 @@ export async function askStudyReply(input, mode, fetcher = fetch, onDelta, onRea
   if (mode === 'think' && material?.subject === '국어' && material.genre === '비문학' &&
       ['passage', 'both'].includes(material.intent) && onReadingComplete) {
     const request = {...input, instructions: input.instructions +
-      '\nreply에는 실제 화면에 표시할 해설만 기존 형식대로 쓴다. 학습 제목은 별도 title에 쓰고 reply에 제목용 표시는 쓰지 않는다. complete는 선택한 해설을 모두 마쳤을 때만 true다. 뒤에 읽을 문단이나 요청한 문항 해설이 남아 있거나 추가 자료를 기다리면 false다.',
+      '\n이번 답변이 함께 읽기라면 reply를 번호와 원문으로 시작하고, 각 대목 아래에 학생이 할 읽기 생각을 해요체로 쓰며 번호 사이에 ---를 둔다. ' +
+      '글이 무엇을 판단할지 먼저 꺼내고 기준은 뒤에서 밝히는 경우, 앞 대목 해설에 학생이 속으로 할 질문을 실제 의문문으로 한 번 적는다. ' +
+      '기준이 나오는 대목에서는 그 질문에 대한 답이 지금 원문의 어느 표현인지 명시한다. 예를 들어 *무엇을 기준으로 뜻을 파악하지?*를 남긴 뒤, 다음 대목에서 “그 질문에 대한 단서가 바로 **‘일상적 의미’**예요”라고 연결하는 식이다. ' +
+      '앞 문단에서 나눈 두 갈래나 그려 둔 도식이 현재 문단에서 다시 쓰이면, 새 표현을 짚으면서 앞의 어느 갈래나 구조가 어떻게 바뀌는지 보여 준다. 직접 질문에만 답할 때는 이 서식을 강제하지 않는다. ' +
+      '학습 제목은 별도 title에 쓰고 reply에 제목용 표시는 쓰지 않는다. complete는 선택한 해설을 모두 마쳤을 때만 true다. 뒤에 읽을 문단이나 요청한 문항 해설이 남아 있거나 추가 자료를 기다리면 false다.',
       text: {format: {type: 'json_schema', name: 'korean_nonfiction_reading_turn', strict: true, schema: {
         type: 'object', additionalProperties: false, required: ['reply', 'title', 'complete'],
         properties: {reply: {type: 'string'}, title: {type: 'string'}, complete: {type: 'boolean'}}

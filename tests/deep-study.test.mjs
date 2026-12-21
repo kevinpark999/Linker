@@ -446,6 +446,7 @@ test('nonfiction deep study keeps its reading task and answers without the math 
       assert.equal(payload.input[0].content, opening);
       assert.equal(payload.input.at(-1).content, request.question);
       assert.equal(payload.text.format.name, 'korean_nonfiction_reading_turn');
+      assert.match(payload.instructions, /학생이 속으로 할 질문을 실제 의문문으로 한 번 적는다/);
       return modelOutput({reply: answer, title: '비문학 지문', complete: request === followup});
     });
     assert.equal(result.status, 200);
