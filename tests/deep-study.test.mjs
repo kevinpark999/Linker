@@ -350,7 +350,7 @@ test('a prepared nonfiction opening can be saved for either reading choice with 
     const {instructions} = JSON.parse(options.body);
     assert.match(instructions, /첫 문단의 원문과 해설에 집중/);
     assert.match(instructions, /어떤 조건과 과정이 결과를 만드는지/);
-    assert.match(instructions, /모든 번호마다 원문 → 설명 → 해야 하는 생각/);
+    assert.match(instructions, /별도 설명이나 뜻풀이는 붙이지 않는다/);
     assert.ok(instructions.includes(profile.learningStyle));
     assert.ok(instructions.includes(profile.learningStyleFeedback));
     return modelOutput({reply: answer, title: '도시의 나무', complete: true});
@@ -388,6 +388,33 @@ test('a prepared nonfiction opening can be saved for either reading choice with 
   assert.equal(passageOnly.body.readingComplete, true);
   const cut = await prepareStudyOpening('student', question('passage', context + '\n[지문 뒷부분 미첨부]'), blockedModel);
   assert.equal(cut.body.prepared, null);
+
+  const check = {question: '이 문단은 어떤 방식으로 전개되나요?',
+    choices: ['냉각 효과가 생기는 두 가지 원리를 제시한다.', '두 원리의 한계를 비교한다.', '대안을 제시하고 반박한다.'],
+    correct: 1, feedback: '그늘과 증산이라는 두 원리를 차례로 설명해요.', hint: '두 번째 문장의 첫 단어를 다시 보세요.'};
+  const quizOpening = await prepareStudyOpening('student', question('passage'), async () =>
+    modelOutput({reply: answer, title: '도시의 나무', complete: false, check}), undefined, profile);
+  assert.ok(quizOpening.body.prepared.checkToken);
+  assert.doesNotMatch(JSON.stringify(quizOpening.body), /두 원리를 차례로/);
+  const quizDB = studyDatabase(id, [], 'think', profile);
+  const first = await studyChat(quizDB, 'student', {...request, question: question('passage'),
+    prepared: quizOpening.body.prepared}, blockedModel);
+  assert.deepEqual(first.body.readingCheck, {question: check.question, choices: check.choices});
+  assert.equal(first.body.readingComplete, false);
+  assert.doesNotMatch(JSON.stringify((await studyThread(quizDB, 'student', id)).body), /두 원리를 차례로/);
+  const {prepared: _prepared, ...followup} = request;
+  const wrong = await studyChat(quizDB, 'student', {...followup, turnCount: 1, question: '2번',
+    requestId: '20000000-0000-4000-8000-000000000062'}, blockedModel);
+  assert.equal(wrong.body.answer, check.hint);
+  assert.equal(wrong.body.readingCheckId, first.body.readingCheckId);
+  const correct = await studyChat(quizDB, 'student', {...followup, turnCount: 2, question: '1번',
+    requestId: '20000000-0000-4000-8000-000000000063'}, async (_, {body}) => {
+    assert.match(JSON.parse(body).instructions, /앱이 정답 근거를 붙이므로/);
+    return modelOutput({reply: '지문 읽기를 마쳤어요.', title: '', complete: true, check: null});
+  });
+  assert.match(correct.body.answer, /두 원리를 차례로/);
+  assert.equal(correct.body.readingComplete, true);
+  assert.equal(correct.body.readingCheck, undefined);
 });
 
 test('Korean nonfiction displays reply text before completion and keeps structured metadata private', async () => {

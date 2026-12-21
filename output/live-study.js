@@ -327,7 +327,7 @@
       });
       transcript.append(group);
       updateCheck();
-      if (active && enabled && mode === 'think') prepareLiterature(turn);
+      if (active && enabled && mode === 'think' && currentGenre === '문학') prepareLiterature(turn);
       return;
       }
       const readingComplete = turn.literatureComplete ?? turn.readingComplete ?? (currentGenre !== '문학');

@@ -87,7 +87,7 @@ test('quick Korean gives a complete answer for each intent using the correspondi
       if (genre === '비문학') {
         const followup = {role: 'user', content: '같은 금액이라면 왜 구입할 수 있는 양이 달라져?'};
         const next = chatInput({mode: 'solve', messages: [first, {role: 'assistant', content: '첫 해설'}, followup]});
-        assert.match(instructions, /앞의 질문과 뒤의 설명이 어떻게 이어지는지/);
+        assert.match(instructions, /각 문단의 끝에 문장들의 역할과 전개 순서/);
         assert.match(next.instructions, /고정된 조건과 바뀐 조건을 구분/);
         assert.deepEqual(next.input.at(-1), followup);
       }
@@ -145,7 +145,7 @@ test('language requests include the versioned skill for the first explanation an
       if (subject !== '국어' || genre !== '비문학' || mode !== 'think') {
         assert.match(instructions, /기본 종결은 ‘~다’, ‘~이다’/);
       }
-      if (subject === '국어') {
+      if (subject === '국어' && genre === '문학') {
         assert.match(instructions, /모든 번호마다 원문 → 설명 → 해야 하는 생각/);
         assert.match(instructions, /번호 바로 옆에 .*큰따옴표 “ ”/);
         assert.match(instructions, /설명 뒤 한 줄을 비우고 \*\*해야 하는 생각\*\*.*각 번호마다/);
@@ -154,6 +154,9 @@ test('language requests include the versioned skill for the first explanation an
       }
       if (subject === '국어' && genre === '비문학') {
         assert.match(instructions, /번호 하나에 원문 한 문장만 배정한다/);
+        assert.match(instructions, /빈 줄을 두고 \*\*해야 하는 생각\*\*을 적는다/);
+        assert.match(instructions, /문단 끝에 전개 구조를 묻는 선지 3개/);
+        assert.doesNotMatch(instructions, /원문 → 설명 → 해야 하는 생각/);
         if (mode === 'think') {
           assert.doesNotMatch(instructions, /기본 종결은 ‘~다’, ‘~이다’/);
           assert.match(instructions, /직접 읽어 주듯 짧은 해요체/);

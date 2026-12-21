@@ -81,11 +81,11 @@ function publicTurn(turn, tutorMode, literature, mode, position = turn.position)
     return {...turn, answer: '이전 답변을 불러오지 못했어요.'};
   }
   if (tutorMode) return {...turn, answer: readTutorAnswer(turn.answer).answer};
-  const reading = literature && readLiteratureTurn(turn.answer);
+  const reading = readLiteratureTurn(turn.answer);
   if (!reading) return {...turn, ...readingReply(turn.answer)};
   const {reply, check, complete} = reading;
   if (mode !== 'think') return {...turn, answer: reply};
-  return {...turn, answer: reply, literatureComplete: complete,
+  return {...turn, answer: reply, ...(literature ? {literatureComplete: complete} : {readingComplete: complete}),
     ...(check && {readingCheck: {question: check.question, choices: check.choices},
       readingCheckId: reading.checkId ?? `legacy:${position}`})};
 }
@@ -186,9 +186,9 @@ function applyReadingPreferences(input, preferences) {
     preferences.map(value => `「${value}」`).join(' / ') + ' 학생의 현재 요청과 충돌하면 현재 요청을 우선한다. 선호는 해당 학습 스킬의 필수 형식과 양립하는 범위에서 반영한다.';
 }
 
-function preparedSignature(userId, opening, {answer, title, complete, expires}, preferences) {
+function preparedSignature(userId, opening, {answer, title, complete, expires, checkToken}, preferences) {
   return createHmac('sha256', process.env.BETTER_AUTH_SECRET)
-    .update(JSON.stringify(['linker:korean-opening:v7', userId, opening, answer, title, complete, expires, preferences])).digest();
+    .update(JSON.stringify(['linker:korean-opening:v8', userId, opening, answer, title, complete, expires, checkToken, preferences])).digest();
 }
 
 export async function prepareStudyOpening(userId, question, fetcher = fetch, onDelta, profile) {
@@ -199,9 +199,15 @@ export async function prepareStudyOpening(userId, question, fetcher = fetch, onD
   const preferences = readingPreferences(profile);
   applyReadingPreferences(input, preferences);
   input.instructions += ' 첫 문단의 원문과 해설에 집중하고, 뒤에서 문항을 해설할지에 관한 안내는 생략한다.' + titleInstruction;
-  let complete;
-  const response = await askStudyReply(input, 'think', fetcher, onDelta && withoutStudyTitle(onDelta), value => { complete = value; });
-  const prepared = {...firstStudyAnswer(response), complete, expires: Date.now() + preparedLifetime};
+  let complete, check;
+  const response = await askStudyReply(input, 'think', fetcher, onDelta && withoutStudyTitle(onDelta), (value, question) => {
+    complete = value;
+    check = question;
+  });
+  const first = firstStudyAnswer(response);
+  const checkToken = check && sealLiteratureContinuation({reply: first.answer, title: first.title ?? '', check, complete},
+    Buffer.from(JSON.stringify(['nonfiction-opening', userId, opening])), process.env.BETTER_AUTH_SECRET);
+  const prepared = {...first, complete, checkToken, expires: Date.now() + preparedLifetime};
   return {status: 200, body: {prepared: {...prepared, signature: preparedSignature(userId, opening, prepared, preferences).toString('hex')}}};
 }
 
@@ -212,7 +218,9 @@ function readPreparedOpening(userId, question, prepared, preferences) {
       typeof prepared.signature !== 'string' || !/^[a-f\d]{64}$/u.test(prepared.signature)) return null;
   const opening = sharedOpening(question);
   if (!opening || !timingSafeEqual(Buffer.from(prepared.signature, 'hex'), preparedSignature(userId, opening, prepared, preferences))) return null;
-  return prepared;
+  const check = prepared.checkToken && readLiteratureContinuation(prepared.checkToken,
+    Buffer.from(JSON.stringify(['nonfiction-opening', userId, opening])), process.env.BETTER_AUTH_SECRET)?.check;
+  return prepared.checkToken && !check ? null : {...prepared, check};
 }
 
 export async function studyChat(db, userId, { id, requestId, mode, question, turnCount, folderId = null, prepared, practice,
@@ -244,6 +252,7 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
   const tutorMode = usesMathTutor(mode, firstQuestion);
   const literature = material?.genre === '문학';
   const deepLiterature = mode === 'think' && literature;
+  const deepNonfiction = mode === 'think' && material?.subject === '국어' && material.genre === '비문학';
   const previousResult = async () => (await db.query(`select position, question, answer from public.study_turns
     where thread_id = $1 and user_id = $2 and request_id = $3`, [id, userId, requestId])).rows[0];
   const matchingTurn = turn => turn && turn.question === content && turn.position === turnCount + 1
@@ -259,18 +268,18 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
           and answer not like $4 order by position desc limit 7
       )) order by position`, [userId, id, turnCount, legacyPracticePrefix + '%']);
   const rows = recent.filter(row => !row.answer.startsWith(legacyPracticePrefix));
-  const previousReading = deepLiterature && rows.length ? readLiteratureTurn(rows.at(-1).answer) : null;
+  const previousReading = (deepLiterature || deepNonfiction) && rows.length ? readLiteratureTurn(rows.at(-1).answer) : null;
   const previousCheck = previousReading?.check;
   const checkId = previousReading?.checkId ?? `legacy:${turnCount}`;
   const continuationSecret = process.env.BETTER_AUTH_SECRET;
   if (preparingLiterature) {
-    if (!previousCheck || !continuationSecret) return {status: 200, body: {literatureContinuation: null}};
+    if (!deepLiterature || !previousCheck || !continuationSecret) return {status: 200, body: {literatureContinuation: null}};
     content = previousCheck.correct + '번';
   }
   const history = tutorMode ? rows.map(row => ({...row, ...readTutorAnswer(row.answer)})) : rows;
   const messages = history.flatMap(row => [
     {role: 'user', content: row.question},
-    {role: 'assistant', content: deepLiterature ? literatureModelHistory(row.answer) :
+    {role: 'assistant', content: (deepLiterature || deepNonfiction) && readLiteratureTurn(row.answer) ? literatureModelHistory(row.answer) :
       (literature && readLiteratureTurn(row.answer)?.reply) || readingReply(row.answer).answer}
   ]);
   messages.push({ role: 'user', content });
@@ -333,15 +342,37 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
     title = Array.from(turn.title.trim()).slice(0, 28).join('');
   } else {
     const ready = turnCount === 0 && mode === 'think' && readPreparedOpening(userId, content, prepared, preferences);
+    const choice = deepNonfiction && literatureChoice(content, previousCheck);
+    let check;
     if (ready) {
       ({answer, title} = ready);
       complete = material.intent === 'both' ? false : ready.complete;
+      check = ready.check;
+    } else if (choice && choice !== previousCheck.correct) {
+      answer = previousCheck.hint;
+      complete = false;
+      check = previousCheck;
     } else {
       if (prepared) return {status: 422, body: {code: 'OPENING_EXPIRED', error: '첫 해설을 다시 작성합니다.'}};
       if (turnCount === 0) input.instructions += titleInstruction;
       const publish = onDelta && (turnCount ? onDelta : withoutStudyTitle(onDelta));
-      const response = await askStudyReply(input, mode, fetcher, publish, value => { complete = value; });
+      const feedback = choice ? `맞아요. ${previousCheck.feedback}\n\n` : '';
+      if (choice) {
+        input.instructions += '\n학생이 직전 문단의 확인 질문에 맞게 답했다. 그 질문을 반복하지 않는다. 앱이 정답 근거를 붙이므로 reply에는 다음 문단의 원문부터 쓰고, 마지막 문단이었다면 요청한 문항 해설로 이어 가거나 학습을 마친다.';
+        publish?.(feedback);
+      }
+      const response = await askStudyReply(input, mode, fetcher, publish, (value, question) => {
+        complete = value;
+        check = question;
+      });
       ({answer, title} = turnCount === 0 ? firstStudyAnswer(response) : {answer: response});
+      answer = feedback + answer;
+      if (deepNonfiction && previousCheck && !choice && !check && complete === false) check = previousCheck;
+    }
+    if (check) {
+      const nextCheckId = check === previousCheck ? checkId : randomUUID();
+      answer = storeLiteratureTurn({reply: answer, title: title ?? '', complete: false, check, checkId: nextCheckId});
+      complete = undefined;
     }
   }
   if (typeof complete === 'boolean') answer = (complete ? readingComplete : readingInProgress) + answer;

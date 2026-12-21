@@ -10,7 +10,7 @@ import { inquiryInstructions, verifiedInquiryAnswer } from './inquiry-study.mjs'
 import { englishNonfictionFormat, englishReadingResponseFormat, englishReadingResponseInstructions,
   englishSentenceReadingFormat, englishSentenceReadingInstructions, englishSentenceSolutionFormat,
   englishSentenceSolutionInstructions, formatEnglishSentenceSolution, formatEnglishReadingResponse } from './nonfiction-study.mjs';
-import { literatureStudyInstructions } from './literature-study.mjs';
+import { literatureResponseFormat, literatureStudyInstructions, parseLiteratureResponse } from './literature-study.mjs';
 import { quickKoreanInstructions, quickKoreanTasks } from './quick-korean-study.mjs';
 import { languageSkill } from './study-skills.mjs';
 import { studyExplanationStyle } from './study-explanation-style.mjs';
@@ -143,9 +143,9 @@ export function chatInput(body) {
       ' 첫 사용자 메시지가 [첨부 문제]로 시작하면 context의 조건으로 곧바로 정답과 풀이를 제시한다. response에 학생이 직접 쓴 요청이 있으면 그 요청에 먼저 답한다. 핵심 조건이 판독되지 않았으면 필요한 부분만 확인하고 빈 조건을 추측하지 않는다. 첨부 내용을 그대로 반복하지 않는다.'))) +
       (readingGuide ? '\n\n' + (english ? readingGuide.replace('수능 국어', '수능 영어') : readingGuide) : '') +
       (skillInstructions ? skillInstructions + '\n\n' : '') +
-      (subject === '국어' ? koreanPassageFormat + '\n\n' : '') +
       (subject === '국어' && readingGenre === '비문학'
-        ? '비문학 지문 해설은 번호 하나에 원문 한 문장만 배정한다. 번호 바로 옆 큰따옴표 안에는 해당 문장을 끝까지 인용한다. 여러 문장을 읽는 경우 원문 순서대로 문장마다 새 번호를 붙이고 그 아래에 각각 설명과 **해야 하는 생각**을 둔다.\n\n' : '') +
+        ? '비문학 지문 해설은 번호 하나에 원문 한 문장만 배정한다. 번호 바로 옆 큰따옴표 안에 한 문장을 끝까지 인용한 뒤 빈 줄을 두고 **해야 하는 생각**을 적는다. 별도 설명이나 뜻풀이는 붙이지 않는다. 원문의 어떤 표현으로 무엇을 연결·비교·판단할지 안내한다. 문단 끝에 전개 구조를 묻는 선지 3개의 이해 확인 질문을 하나 둔다.\n\n'
+        : subject === '국어' ? koreanPassageFormat + '\n\n' : '') +
       (guidedNonfiction ? '' : '\n\n' + studyExplanationStyle + '\n\n') +
       (english && reading && readingGenre === '비문학' ? '\n\n' + englishNonfictionFormat +
         (material.readingDepth ? '\n선택한 자료의 독해 유형은 ' +
@@ -342,20 +342,19 @@ export async function askStudyReply(input, mode, fetcher = fetch, onDelta, onRea
   const context = englishReading ? JSON.parse(openingContent.slice(studyOpeningPrefix(openingContent).length)).context : '';
   const paragraphReading = !autoEnglish && mode === 'think' && material?.readingDepth !== 'simple' &&
     /[A-Za-z][^\r\n]*[.!?][”"')]*\r?\n[ \t]*\r?\n[ \t]*[A-Za-z]/u.test(context);
-  if (mode === 'think' && material?.subject === '국어' && material.genre === '비문학' &&
-      ['passage', 'both'].includes(material.intent) && onReadingComplete) {
+  if (mode === 'think' && material?.subject === '국어' && material.genre === '비문학' && onReadingComplete) {
     const request = {...input, instructions: input.instructions +
       '\nreply에는 위 비문학 스킬의 예시와 같은 배치로 이번 자료의 해설만 쓴다. ' +
-      '학습 제목은 별도 title에 쓰고 reply에 제목용 표시는 쓰지 않는다. complete는 선택한 해설을 모두 마쳤을 때만 true다. 뒤에 읽을 문단이나 요청한 문항 해설이 남아 있거나 추가 자료를 기다리면 false다.',
-      text: {format: {type: 'json_schema', name: 'korean_nonfiction_reading_turn', strict: true, schema: {
-        type: 'object', additionalProperties: false, required: ['reply', 'title', 'complete'],
-        properties: {reply: {type: 'string'}, title: {type: 'string'}, complete: {type: 'boolean'}}
-      }}}};
+      '문단 읽기를 마친 응답에는 check에 질문 하나와 번호 없는 선지 3개를 넣는다. 질문은 지금 읽은 문단의 전개 순서나 문장들의 역할을 묻는다. correct는 1부터 시작하는 정답 번호, feedback은 정답 근거, hint는 정답을 공개하지 않는 힌트다. reply에는 질문과 선지나 정답을 적지 않는다. 문단을 끝까지 읽지 않았거나 특정 질문에 답하기만 하면 check는 null이다. summary는 빈 문자열로 둔다. ' +
+      '학습 제목은 별도 title에 쓰고 reply에 제목용 표시는 쓰지 않는다. complete는 선택한 해설을 모두 마쳤을 때만 true다. 확인 질문에 답해야 하거나 뒤에 읽을 문단이나 문항 해설이 남았거나 자료를 기다리면 false다.',
+      text: {format: {...literatureResponseFormat, name: 'korean_nonfiction_reading_turn'}}};
     const {response, emitted} = onDelta ? await streamReadingReply(request, fetcher, onDelta) :
       {response: await askGPT(request, fetcher), emitted: ''};
-    const {reply, title, complete} = JSON.parse(response);
-    if (!reply?.trim() || typeof complete !== 'boolean') throw new Error('Korean reading response incomplete');
-    onReadingComplete(complete);
+    const parsed = JSON.parse(response);
+    const turn = parseLiteratureResponse(JSON.stringify({...parsed, check: parsed.check ?? null, summary: ''}));
+    if (!turn) throw new Error('Korean reading response incomplete');
+    const {reply, title, complete, check} = turn;
+    onReadingComplete(complete, check);
     const titled = Boolean(title && input.instructions.includes('[학습 제목]'));
     const remaining = reply.startsWith(emitted) ? reply.slice(emitted.length) : '';
     if (remaining || titled) onDelta?.(remaining + (titled ? '\n[학습 제목]' : ''));
