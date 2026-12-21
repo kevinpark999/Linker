@@ -183,7 +183,7 @@ function readingPreferences(profile) {
 
 function applyReadingPreferences(input, preferences) {
   if (preferences.length) input.instructions += '\n\n학생이 저장한 국어·영어 학습 방식 선호를 이번 응답에 반영한다. 선호 내용: ' +
-    preferences.map(value => `「${value}」`).join(' / ') + ' 학생의 현재 요청과 충돌하면 현재 요청을 우선한다. 선호는 해당 학습 스킬의 필수 형식과 양립하는 범위에서 반영한다.';
+    preferences.map(value => `「${value}」`).join(' / ') + ' 학생의 현재 요청과 충돌하면 현재 요청을 우선한다. 학생 요청과 선호는 존댓말과 해당 학습 스킬의 필수 형식을 유지하면서 반영한다.';
 }
 
 function preparedSignature(userId, opening, {answer, title, complete, expires, checkToken}, preferences) {

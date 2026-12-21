@@ -13,7 +13,7 @@ import { englishNonfictionFormat, englishReadingResponseFormat, englishReadingRe
 import { literatureResponseFormat, literatureStudyInstructions, parseLiteratureResponse } from './literature-study.mjs';
 import { quickKoreanInstructions, quickKoreanTasks } from './quick-korean-study.mjs';
 import { languageSkill } from './study-skills.mjs';
-import { studyExplanationStyle } from './study-explanation-style.mjs';
+import { studentTone, studyExplanationStyle } from './study-explanation-style.mjs';
 
 const koreanPassageFormat = [
   '국어 지문을 읽는 답변에서는 모든 번호마다 원문 → 설명 → 해야 하는 생각 순서로 제시한다. 번호 바로 옆에 해당 대목의 원문을 큰따옴표 “ ”로 감싸고, 원문 문장과 시의 줄바꿈을 보존한다.',
@@ -146,7 +146,7 @@ export function chatInput(body) {
       (subject === '국어' && readingGenre === '비문학'
         ? '비문학 지문 해설은 번호 하나에 원문 한 문장만 배정한다. 번호 바로 옆 큰따옴표 안에 한 문장을 끝까지 인용한 뒤 빈 줄을 두고 **해야 하는 생각**을 적는다. 별도 설명이나 뜻풀이는 붙이지 않는다. 원문의 어떤 표현으로 무엇을 연결·비교·판단할지 안내한다. 문단 끝에 전개 구조를 묻는 선지 3개의 이해 확인 질문을 하나 둔다.\n\n'
         : subject === '국어' ? koreanPassageFormat + '\n\n' : '') +
-      (guidedNonfiction ? '' : '\n\n' + studyExplanationStyle + '\n\n') +
+      '\n\n' + (guidedNonfiction ? studentTone : studyExplanationStyle) + '\n\n' +
       (english && reading && readingGenre === '비문학' ? '\n\n' + englishNonfictionFormat +
         (material.readingDepth ? '\n선택한 자료의 독해 유형은 ' +
           (material.readingDepth === 'simple' ? '간단한 지문' : '글의 구조를 파악해야 하는 지문') + '이다.' : '') : '') +
@@ -565,7 +565,7 @@ export async function askTutor(input, previous, fetcher) {
   } catch (error) {
     if (!(error instanceof TutorDraftError) || draft.status === 'complete' || remaining(15000, 9000) < 1500) throw error;
     draft = await structuredReply({...request, instructions: request.instructions +
-      '\n단계와 계획을 다시 확인한다. step은 계획의 범위 안에서만 정하고, 학생에게 보일 질문을 짧게 쓴다.'},
+      '\n계획의 cue, decision, reason, check와 글자 수를 확인한다. step은 계획의 범위 안에서 정하고 판단의 근거를 짧게 설명한다.'},
     remaining(15000, 9000), 9000);
     turn = await prepareReply(draft, buildDraft);
   }
@@ -610,7 +610,7 @@ export async function askTutor(input, previous, fetcher) {
     if (!misread && !needsTutorRevision(review, decision, input.input)) return checkedTurn;
     const rewriteBudget = remaining(15000, 6000);
     if (attempt || rewriteBudget < 1000) return review.fallback();
-    const revision = await structuredReply(tutorProgressRequest(reviewRequest), rewriteBudget, 6000).catch(() => null);
+    const revision = await structuredReply(tutorProgressRequest(reviewRequest, decision.progress), rewriteBudget, 6000).catch(() => null);
     if (!revision || typeof revision.reply !== 'string' || !revision.reply.trim() || revision.reply.length > 2400 ||
         !Number.isInteger(revision.step) || revision.step < 1 || revision.step > review.guidance.plan.steps.length ||
         ![1, 2, 3].includes(revision.hintLevel)) return review.fallback();

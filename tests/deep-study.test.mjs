@@ -181,6 +181,7 @@ test('inquiry solutions start fresh on disagreement and only publish reviewed re
       }
       const index = ['inquiry_solution', 'inquiry_independent_solution'].indexOf(name);
       assert.notEqual(index, -1);
+      if (name === 'inquiry_solution') assert.match(payload.instructions, /처음부터 끝까지 존댓말로 통일/);
       const round = calls[index]++;
       assert.equal(payload.input.length, 1);
       assert.deepEqual(data, {source: data.source, ...(mode === 'think' && {corrections: ['(가)는 4입니다.']})});
@@ -281,9 +282,11 @@ test('inquiry rejects false confirmation and never publishes a conflicting verdi
   const input = inquiryDialogue('사회', '옳은 것은?', '답을 골라 보세요.', '⑤ 맞죠?');
   let reviews = 0;
   const result = await askStudyReply(input, 'think', async (_, {body}) => {
-    const name = JSON.parse(body).text.format.name;
+    const {text, instructions} = JSON.parse(body);
+    const name = text.format.name;
     if (name === 'inquiry_solution_intent') return modelOutput({solve: false, submittedAnswer: '⑤'});
     if (name === 'inquiry_solution_comparison') {
+      assert.match(instructions, /처음부터 끝까지 존댓말로 통일/);
       reviews++;
       return modelOutput({consistent: true, verdict: 'correct', feedback: '잘못된 확인'});
     }
@@ -668,10 +671,11 @@ test('a direct area problem keeps one goal and revises a superficial prompt befo
   const source = '7. 두 곡선 y=x²+3, y=−x²/5+3과 직선 x=2로 둘러싸인 부분의 넓이는? [3점]';
   const content = '[사고 모드 시작]\n' + JSON.stringify({subject: '수학', fileName: '7.png',
     context: source, response: '처음부터 모르겠어요'});
-  const steps = [{title: '넓이 구하기', goal: '세로 길이의 정적분으로 넓이 구하기',
-    action: '0에서 2까지 위 함수에서 아래 함수를 뺀 식을 적분', check: '16/5'}];
-  const weak = '두 함수의 차를 계산하면 어떤 곡선이 위인지 알 수 있겠어요?';
-  const focused = '세로 길이는 위쪽 높이에서 아래쪽 높이를 뺀 값이다. 0부터 2까지 이 길이를 더하는 정적분식을 어떻게 쓸까요?';
+  const steps = [{cue: '두 함수 모두 같은 x에서 높이를 준다', decision: '세로로 잘라 넓이를 생각한다',
+    reason: '두 높이의 차로 조각의 길이를 바로 알 수 있다', check: '세로 길이와 정적분을 연결할 수 있음'}];
+  const weak = '위 함수에서 아래 함수를 빼고 적분해요. 0부터 2까지 어떤 식을 적분할까요?';
+  const focused = '**처음 문제를 보고 해야 하는 생각**\n\n넓이를 구할 때는 어느 방향으로 잘라야 조각의 길이를 바로 알 수 있을지 생각해 보세요. ' +
+    '여기서는 x를 하나 정하면 두 높이가 동시에 나와요. 그래서 세로로 자르면 두 높이의 차가 조각의 길이예요. 이 길이를 적분한다는 생각으로 직접 풀어 보세요.';
   const calls = [];
   const turn = await askTutor(chatInput({mode: 'think', messages: [{role: 'user', content}]}), null, async (_, {body}) => {
     const {text, instructions, input} = JSON.parse(body);
@@ -679,6 +683,9 @@ test('a direct area problem keeps one goal and revises a superficial prompt befo
     calls.push(name);
     if (name === 'deep_study_turn') {
       assert.match(instructions, /한 원리로 식을 세우고 그대로 계산하면 한 단계/);
+      assert.deepEqual(text.format.schema.properties.plan.anyOf[0].properties.steps.items.required,
+        ['cue', 'decision', 'reason', 'check']);
+      assert.doesNotMatch(instructions, /물음표로 끝|구체적인 질문 하나로 끝/);
       assert.doesNotMatch(instructions, /적분식 세우기와 계산을 다른 단계/);
       return modelOutput({...guide, plan: {...plan, problem: source, steps, alternative: null},
         step: 1, reply: weak, calculation: null, problemUpdate: null});
@@ -687,13 +694,15 @@ test('a direct area problem keeps one goal and revises a superficial prompt befo
     assert.equal(review.problem, source);
     assert.deepEqual(review.guidance.steps, steps);
     if (name === 'study_progress_rewrite') {
-      assert.match(instructions, /넓이를 나타내는 정적분식을 묻는다/);
+      assert.match(instructions, /처음부터 끝까지 존댓말로 통일/);
+      assert.match(instructions, /계산 빈칸이나 형식적인 질문을 걷어/);
       assert.equal(review.draft, weak);
       return modelOutput({reply: '**① 넓이 구하기**\n\n' + focused, step: 1, hintLevel: 1});
     }
     assert.equal(name, 'study_reply_review');
-    assert.match(instructions, /가능 여부만 물으면 progress=revise/);
-    return modelOutput({allowed: true, relation: 'aligned', progress: review.draft === weak ? 'revise' : 'ok'});
+    assert.match(instructions, /질문 없이 끝나도 ok/);
+    assert.ok(text.format.schema.properties.progress.enum.includes('mechanical'));
+    return modelOutput({allowed: true, relation: 'aligned', progress: review.draft === weak ? 'mechanical' : 'ok'});
   });
   assert.deepEqual(calls, ['deep_study_turn', 'study_reply_review', 'study_progress_rewrite', 'study_reply_review']);
   const saved = readTutorAnswer(turn.stored);
@@ -704,15 +713,42 @@ test('a direct area problem keeps one goal and revises a superficial prompt befo
 test('an area problem that changes sign keeps the decision about splitting the interval', async () => {
   const source = '구간 [−1,1]에서 두 그래프 y=x와 y=−x 사이의 넓이를 구하시오.';
   const steps = [
-    {title: '구간 나누기', goal: '위아래가 바뀌는 지점 찾기', action: '두 식의 교점을 확인', check: 'x=0'},
-    {title: '넓이 계산하기', goal: '두 구간의 넓이 더하기', action: '각 구간의 세로 길이를 적분', check: '2'}
+    {cue: '두 직선이 교차함', decision: '두 높이의 차의 부호를 살핀다', reason: '길이는 음수가 될 수 없다', check: '부호가 달라지는 곳을 파악함'},
+    {cue: '좌우가 대칭', decision: '절반의 넓이를 두 배로 계산', reason: '좌우의 길이가 같음', check: '대칭의 근거를 설명함'}
   ];
-  const reply = '**① 구간 나누기**\n\n두 직선의 위아래가 바뀌면 빼는 순서도 달라진다. 어디에서 구간을 나눠야 할까요?';
+  const reply = '두 직선이 교차하면 높이의 차는 부호가 바뀌지만, 넓이는 양쪽 모두 더해야 해요. 한 번에 두 식의 차를 적분하면 어떤 문제가 생길까요?';
   const send = conversation(source);
   const first = await send('처음부터 모르겠어요', {plan: {...plan, problem: source, steps, alternative: null}, step: 1, reply},
-    ({instructions}) => assert.match(instructions, /도중에 위아래가 바뀌면 먼저 어디에서 구간을 나눌지/));
+    ({instructions}) => assert.match(instructions, /경계가 바뀌거나 대칭성/));
   assert.equal(first.answer, reply);
   assert.deepEqual(first.state.plan.steps, steps);
+  const explanation = '맞아요. 원점에서 같은 거리만큼 떨어진 두 위치의 세로 길이가 같으니 오른쪽 넓이만 구해서 두 배로 해도 돼요.';
+  const second = await send('양쪽이 대칭이니까 오른쪽만 구해도 되지 않나요?', {step: 2, reply: explanation},
+    payload => {
+      assert.ok(payload.input.some(message => message.content.includes(steps[1].reason)));
+      assert.match(payload.instructions, /다른 타당한 방법도 받아들인다/);
+    });
+  assert.equal(second.answer, explanation);
+  assert.equal(second.state.step, 2);
+});
+
+test('a non-calculus idea can stand on its own and later hints build on it without demanding a number', async () => {
+  const source = '서로 다른 주사위 두 개를 던질 때 적어도 한 개가 6일 확률을 구하시오.';
+  const insight = {cue: '적어도 한 개', decision: '반대 사건을 먼저 생각하기',
+    reason: '어느 쪽에도 6이 없는 경우는 한 조건으로 표현된다', check: '반대 사건이 정확히 모든 실패를 포함함'};
+  const strategy = {problem: source, method: '여사건', reason: insight.reason, alternative: null, steps: [insight]};
+  const send = conversation(source);
+  const first = await send('처음부터 모르겠어요', {step: 1, plan: strategy,
+    reply: '‘적어도 한 개’라는 표현을 보면 반대로 실패하는 경우가 더 간단한지 살펴보세요. 여기서는 두 주사위가 모두 6을 피하는 경우만 제외하면 돼요.'});
+  assert.equal(first.state.status, 'guide');
+  assert.doesNotMatch(first.answer, /[?？]|cue|decision|11\/36/);
+  const hint = await send('그냥 한 개씩 더하면 왜 안 돼요?', {step: 1, hintLevel: 2,
+    reply: '첫째가 6인 경우와 둘째가 6인 경우를 더하면 두 주사위가 모두 6인 경우를 두 번 세게 돼요. 이 중복을 한 번 빼 주면 그 방법도 쓸 수 있어요.'},
+    ({input}) => assert.ok(input.some(message => message.content.includes(insight.decision))));
+  assert.equal(hint.state.hintLevel, 2);
+  assert.deepEqual(hint.state.plan, strategy);
+  assert.match(hint.answer, /두 번/);
+  assert.doesNotMatch(hint.answer, /처음 문제를 보고|[?？]/);
 });
 
 test('photo questions retain the selected steps across replies, history, and request retries', async () => {
@@ -741,13 +777,13 @@ test('photo questions retain the selected steps across replies, history, and req
     '**② 위아래 함수 정하기**\n\n세로 길이를 쓰려면 어느 그래프가 위인지 알아야 해요. 구간 안의 \\(x=1\\)에서 어느 함숫값이 더 클까요?';
   const first = await studyChat(db, 'student', request(0, opening), model({...guide, reply: openingReply}, payload => {
     assert.deepEqual(payload.input, [{role: 'user', content: opening}]);
-    assert.match(payload.instructions, /처음부터 모르겠다고 하면.*1단계/);
-    assert.match(payload.instructions, /steps는 전체 풀이/);
+    assert.match(payload.instructions, /처음부터 모르겠다고 하면.*목표와 접근법/);
+    assert.match(payload.instructions, /steps에는 풀이에서 필요한 판단/);
     assert.match(payload.instructions, /짧은 수, 기호, 중간 식/);
     assert.match(payload.instructions, /유효한 다른 풀이가 있으면 alternative/);
-    assert.match(payload.instructions, /가로 띠에서는 x를 y에 대한 식으로 풀어/);
+    assert.match(payload.instructions, /주어진 식에서 바로 읽을 수 있을지/);
     assert.match(payload.instructions, /실제로 확인된 이전 단계/);
-    assert.match(payload.instructions, /처음부터 시작하면 첫 단계만/);
+    assert.match(payload.instructions, /단계 번호나 내부 항목 이름을 나열하지 않는다/);
   }));
   assert.equal(first.status, 200);
   assert.equal(first.body.answer, openingReply);
@@ -775,7 +811,7 @@ test('photo questions retain the selected steps across replies, history, and req
     model({...guide, plan: null, step: 3, reply: nextReply, title: ''}, payload => {
       assert.match(payload.input.at(-2).content, /"step":2,"hintLevel":2/);
       assert.equal(payload.input.at(-1).content, nextQuestion);
-      assert.match(payload.instructions, /식을 이미 세웠다면 그다음 계산으로/);
+      assert.match(payload.instructions, /직접 물어본 개념, 식, 계산/);
     }));
   assert.equal(confirmed.body.answer, nextReply);
   assert.equal(readTutorAnswer(turns[2].answer).state.hintLevel, 1);
@@ -822,11 +858,10 @@ test('candidate counts and the selected root are verified separately before movi
   assert.equal(initial.state.plan.steps.length, 4);
   assert.equal(next.state.plan.steps.length, 5);
   assert.equal(next.state.step, 5);
-  assert.match(next.answer, /⑤ 최종 함숫값 계산하기/);
-  assert.match(next.answer, /\\int_\{1\}\^\{5\}/);
+  assert.match(next.answer, /출발값에 그동안의 변화량/);
+  assert.match(next.state.plan.steps[4].reason, /적분상수/);
   assert.ok(next.answer.includes('도함수를 적분하면 두 함숫값의 차'));
-  assert.ok(next.answer.includes(String.raw`f\prime(x)\,dx=f(5)-f(1)`));
-  assert.doesNotMatch(next.answer, /한 줄|보여 줄래요|④|=9/);
+  assert.doesNotMatch(next.answer, /한 줄|보여 줄래요|④|⑤|=9|얼마일까요/);
 });
 
 test('a derivative hint that switches notation is revised using the original function', async () => {
@@ -1156,16 +1191,16 @@ test('only an independently approved solution is returned and saved', async () =
     status: 'complete', step: 3, hintLevel: 0, calculation: {kind: 'solution'}, reply: 'f(5)=9'
   }, false);
   assert.equal(refused.status, 200);
-  assert.match(refused.body.answer, /어느 값이나 계산을 확인하고 싶은지/u);
+  assert.match(refused.body.answer, /어떤 부분에서 막혔는지/u);
   assert.doesNotMatch(turns[1].answer, /f\(5\)=9/u);
   const leaked = await send('왜 그런가요', {reply: '정답은 9예요.'});
   assert.equal(leaked.status, 200);
-  assert.match(leaked.body.answer, /어느 값이나 계산을 확인하고 싶은지/u);
+  assert.match(leaked.body.answer, /어떤 부분에서 막혔는지/u);
   assert.doesNotMatch(turns[2].answer, /정답은 9예요/u);
   const equationLeak = '적분값이 1이라는 뜻이었다면 실제로는 8이에요. 따라서 \\(f(5)=1+8=9\\)예요.';
   const reviewed = await send('뭘못해', {step: 3, reply: equationLeak}, undefined, false);
   assert.equal(reviewed.status, 200);
-  assert.match(reviewed.body.answer, /어느 값이나 계산을 확인하고 싶은지/u);
+  assert.match(reviewed.body.answer, /어떤 부분에서 막혔는지/u);
   assert.equal(readTutorAnswer(turns[3].answer).state.step, guide.step);
   assert.doesNotMatch(turns[3].answer, /f\(5\)=1\+8=9/u);
   const verdict = await send('f(5)는 8인가요?', {
@@ -1513,7 +1548,10 @@ test('an intermediate bound cannot end a lesson, with or without a numeric check
     const reviewed = [];
     const result = await send('2', {reply: stalled, step: 1,
       calculation: checked ? {kind: 'check', target: 'distance-limit', values: ['2']} : null},
-    undefined, ({draft}) => { reviewed.push(draft); return true; },
+    undefined, ({draft}) => {
+      reviewed.push(draft);
+      return {allowed: true, relation: 'aligned', progress: draft === stalled ? 'missing_link' : 'ok'};
+    },
     () => ({reply: stalled, step: 1, hintLevel: 2}), () => assert.fail('A single bound is unambiguous'));
     assert.deepEqual(reviewed, [stalled, next]);
     assert.equal(result.answer, next);
@@ -1561,7 +1599,7 @@ test('a failed hint repair cannot reveal answers, advance the saved step or retr
     });
     const first = await send('처음부터 모르겠어요', {step: 1, reply: '두 근의 간격은 얼마일까요?'});
     const result = await send('2', {step: 1, reply: '두 근의 간격은 2입니다.'}, undefined,
-      ({draft}) => !draft.includes('9'));
+      ({draft}) => ({allowed: !draft.includes('9'), relation: 'aligned', progress: 'missing_link'}));
     assert.equal(repairs, 1);
     assert.deepEqual(result.state, first.state);
     assert.doesNotMatch(result.answer, /9|간격은 2/);

@@ -124,6 +124,25 @@ test('English reading reuses the reading guides and grammar uses immediate expla
   }
 });
 
+test('both modes keep polite tutor speech across subjects, even after an informal exchange', () => {
+  for (const mode of ['think', 'solve']) {
+    for (const subject of ['수학', '국어', '영어', '과학', '사회', '기타']) {
+      const prefix = mode === 'think' ? '[사고 모드 시작]' : '[첨부 문제]';
+      const context = '그는 집에 갔다. “내일 보자.”';
+      const opening = {role: 'user', content: prefix + '\n' + JSON.stringify({
+        fileName: '문제.png', subject, context, response: '처음부터 모르겠어요'
+      })};
+      for (const messages of [[opening], [opening, {role: 'assistant', content: '둘은 서로 다르다.'},
+        {role: 'user', content: '왜 달라?'}]]) {
+        const {instructions, input} = chatInput({mode, messages});
+        assert.match(instructions, /처음부터 끝까지 존댓말로 통일/);
+        assert.match(instructions, /원문 그대로 보존/);
+        assert.equal(JSON.parse(input[0].content.split('\n')[1]).context, context);
+      }
+    }
+  }
+});
+
 test('language requests include the versioned skill for the first explanation and follow-ups', () => {
   for (const [subject, genre, mode, skill] of [
     ['국어', '비문학', 'think', '# 수능 국어 비문학 심층해석'],
@@ -142,9 +161,8 @@ test('language requests include the versioned skill for the first explanation an
       {role: 'user', content: '이 표현의 의미가 뭐예요?'}]]) {
       const {instructions} = chatInput({mode, messages});
       assert.ok(instructions.includes(skill));
-      if (subject !== '국어' || genre !== '비문학' || mode !== 'think') {
-        assert.match(instructions, /기본 종결은 ‘~다’, ‘~이다’/);
-      }
+      assert.match(instructions, /처음부터 끝까지 존댓말로 통일/);
+      assert.doesNotMatch(instructions, /‘~다’, ‘~이다’/);
       if (subject === '국어' && genre === '문학') {
         assert.match(instructions, /모든 번호마다 원문 → 설명 → 해야 하는 생각/);
         assert.match(instructions, /번호 바로 옆에 .*큰따옴표 “ ”/);
@@ -158,7 +176,6 @@ test('language requests include the versioned skill for the first explanation an
         assert.match(instructions, /문단 끝에 전개 구조를 묻는 선지 3개/);
         assert.doesNotMatch(instructions, /원문 → 설명 → 해야 하는 생각/);
         if (mode === 'think') {
-          assert.doesNotMatch(instructions, /기본 종결은 ‘~다’, ‘~이다’/);
           assert.match(instructions, /직접 읽어 주듯 짧은 해요체/);
           assert.match(instructions, /국제 유동성 확보와 달러화의 신뢰도 간의 문제/);
           assert.match(instructions, /A국 통화 ↔ 금 ↔ B국 통화/);
