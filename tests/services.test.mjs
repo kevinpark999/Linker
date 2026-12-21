@@ -34,7 +34,7 @@ test('deep nonfiction uses the chosen task with guided reading', () => {
     assert.match(input.instructions, /지문만 있고 문제 해설을 원하면 문제를 올려 달라고/);
     assert.match(input.instructions, /문제만 있고 지문 해설을 원하면 문제와 함께 제시된 지문을 올려 달라고/);
     assert.match(input.instructions, /빠진 자료를 받으면 이미 올린 자료와 함께 사용/);
-    assert.match(input.instructions, /바로 옆에 원문 문장이나 앞뒤 관계/);
+    assert.match(input.instructions, /바로 옆에 그 한 문장을 큰따옴표/);
     assert.match(input.instructions, /아직 읽지 않은 내용은 근거로 쓰지 않아요/);
     assert.match(input.instructions, /도중에 질문하면 물은 내용에 먼저 답해요/);
     assert.match(input.instructions, /특정 문항·선지를 직접 물으면 그 문제부터 답한다/);
@@ -153,6 +153,7 @@ test('language requests include the versioned skill for the first explanation an
         assert.doesNotMatch(instructions, /읽을 때 할 생각/);
       }
       if (subject === '국어' && genre === '비문학') {
+        assert.match(instructions, /번호 하나에 원문 한 문장만 배정한다/);
         if (mode === 'think') {
           assert.doesNotMatch(instructions, /기본 종결은 ‘~다’, ‘~이다’/);
           assert.match(instructions, /직접 읽어 주듯 짧은 해요체/);
@@ -160,9 +161,18 @@ test('language requests include the versioned skill for the first explanation an
           assert.match(instructions, /A국 통화 ↔ 금 ↔ B국 통화/);
           assert.match(instructions, /A국 통화 ↔ 달러 ↔ B국 통화/);
           assert.match(instructions, /세계에 풀린 달러 ↑.*미국이 보유한 금 ↓/);
+          const segmenter = new Intl.Segmenter('ko', {granularity: 'sentence'});
+          const quotes = [...instructions.matchAll(/^\*\*[①-⑳]\*\* “(.+)”$/gmu)];
+          assert.ok(quotes.length > 1);
+          for (const [, quote] of quotes) {
+            assert.equal([...segmenter.segment(quote.replaceAll('**', ''))].length, 1, quote);
+          }
         } else {
-          assert.match(instructions, /글의 흐름에 필요한 대목을 골라/);
+          assert.match(instructions, /글의 흐름에 필요한 문장을 골라/);
         }
+      }
+      if (subject === '국어' && genre === '문학') {
+        assert.doesNotMatch(instructions, /번호 하나에 원문 한 문장만 배정한다/);
       }
     }
   }

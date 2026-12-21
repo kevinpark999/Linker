@@ -144,6 +144,8 @@ export function chatInput(body) {
       (readingGuide ? '\n\n' + (english ? readingGuide.replace('수능 국어', '수능 영어') : readingGuide) : '') +
       (skillInstructions ? skillInstructions + '\n\n' : '') +
       (subject === '국어' ? koreanPassageFormat + '\n\n' : '') +
+      (subject === '국어' && readingGenre === '비문학'
+        ? '비문학 지문 해설은 번호 하나에 원문 한 문장만 배정한다. 번호 바로 옆 큰따옴표 안에는 해당 문장을 끝까지 인용한다. 여러 문장을 읽는 경우 원문 순서대로 문장마다 새 번호를 붙이고 그 아래에 각각 설명과 **해야 하는 생각**을 둔다.\n\n' : '') +
       (guidedNonfiction ? '' : '\n\n' + studyExplanationStyle + '\n\n') +
       (english && reading && readingGenre === '비문학' ? '\n\n' + englishNonfictionFormat +
         (material.readingDepth ? '\n선택한 자료의 독해 유형은 ' +
