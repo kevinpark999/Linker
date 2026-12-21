@@ -10,10 +10,17 @@ import { inquiryInstructions, verifiedInquiryAnswer } from './inquiry-study.mjs'
 import { englishNonfictionFormat, englishReadingResponseFormat, englishReadingResponseInstructions,
   englishSentenceReadingFormat, englishSentenceReadingInstructions, englishSentenceSolutionFormat,
   englishSentenceSolutionInstructions, formatEnglishSentenceSolution, formatEnglishReadingResponse } from './nonfiction-study.mjs';
-import { literatureStudyInstructions } from './literature-study.mjs';
+import { literatureResponseFormat, literatureStudyInstructions, parseLiteratureResponse } from './literature-study.mjs';
 import { quickKoreanInstructions, quickKoreanTasks } from './quick-korean-study.mjs';
 import { languageSkill } from './study-skills.mjs';
 import { studyExplanationStyle } from './study-explanation-style.mjs';
+
+const koreanPassageFormat = [
+  '국어 지문을 읽는 답변에서는 모든 번호마다 원문 → 설명 → 해야 하는 생각 순서로 제시한다. 번호 바로 옆에 해당 대목의 원문을 큰따옴표 “ ”로 감싸고, 원문 문장과 시의 줄바꿈을 보존한다.',
+  '설명은 원문의 의미와 관계를 짧게 풀어 쓴다. 설명 뒤 한 줄을 비우고 **해야 하는 생각**으로 시작하는 별도 문단을 각 번호마다 한 번 둔다. 원문과 설명에는 이름표를 붙이지 않는다.',
+  '해야 하는 생각에는 지금 눈여겨볼 원문 표현을 짚고, 그 단서로 앞의 무엇과 연결하거나 무엇을 비교·판단해야 하는지 한두 문장으로 안내한다. 지금까지 읽은 범위에서 판단하며, 아직 답이 드러나지 않았으면 무엇을 확인할지 짚는다. 앞서 남긴 질문의 답이 드러나면 새 근거를 연결한다.',
+  '이 형식은 첫 읽기와 이어 읽기에 사용한다. 특정 표현이나 개념만 묻는 질문, 문항 해설, 자료 요청에는 그 요청에 바로 답한다.'
+].join('\n');
 
 const schoolTypes = new Set(['중학교', '고등학교', '졸업 / N수', '기타']);
 const grades = new Set(['1학년', '2학년', '3학년']);
@@ -92,13 +99,16 @@ export function chatInput(body) {
   const intent = material?.intent;
   const inquiry = inquiryInstructions(subject, body.mode, intent, material?.genre);
   const english = subject === '영어';
+  const autoEnglish = english && intent === 'all';
   const englishLanguage = english && material?.genre === '문법·어휘';
   const reading = (subject === '국어' || english) && !englishLanguage;
   const readingGenre = english && reading ? material.genre ?? '비문학' : material?.genre;
   const skill = languageSkill(subject, readingGenre, body.mode);
+  const guidedNonfiction = subject === '국어' && readingGenre === '비문학' && body.mode === 'think';
   const skillInstructions = skill && [
     '\n\n이 요청과 같은 대화의 후속 답변에 적용하는 학습 스킬이다. 설명 방식과 분량은 아래 스킬을 우선한다. 화면에 필요한 출력 필드와 표기는 앱 지시대로 작성한다.',
-    '앱이 이미 시작 선택지를 표시했으므로 답변에서 반복하지 않는다. 학생이 후속 질문을 하면 직전 읽기 위치와 자료를 이용해 질문에 먼저 답한다. 이어 읽기를 요청하면 직전에 읽은 원문 다음 대목부터 같은 형식으로 이어 간다. 학생이 묻지 않은 해설이나 시작 선택을 반복하지 않는다.',
+    (autoEnglish ? '' : '앱이 이미 시작 선택지를 표시했으므로 답변에서 반복하지 않는다. ') +
+      '학생이 후속 질문을 하면 직전 읽기 위치와 자료를 이용해 질문에 먼저 답한다. 이어 읽기를 요청하면 직전에 읽은 원문 다음 대목부터 같은 형식으로 이어 간다. 학생이 묻지 않은 해설이나 시작 선택을 반복하지 않는다.',
     skill
   ].join('\n');
   const quickReading = reading && body.mode === 'solve';
@@ -108,7 +118,7 @@ export function chatInput(body) {
       ? '학생이 직접 요청한 내용부터 답한다. 별도 요청이 없으면 문항은 정답과 근거를, 지문만 있으면 글의 핵심을 해설한다.'
       : material?.genre === '문학'
       ? '학생이 입력한 요청에 먼저 답하고, 별도 요청이 없으면 지문을 처음부터 함께 읽는다.' : null);
-  const readingGuide = quickReading ? quickKoreanInstructions
+  const readingGuide = autoEnglish ? '' : quickReading ? quickKoreanInstructions
     : readingGenre === '문학' ? literatureStudyInstructions
       : english && readingGenre === '비문학' ? '수능 영어 비문학은 학생과 같은 위치에서 함께 읽는다.' : '';
   const role = subject === '기타'
@@ -116,7 +126,7 @@ export function chatInput(body) {
     : '너는 수능 ' + subject + (body.mode === 'think' ? ' 개인 과외교사다.' : ' 해설 교사다.');
   return {
     instructions: (englishLanguage ? '영어 문법·어휘를 간단히 해설한다. 첫 첨부와 학생의 요청을 확인해 바로 답한다. 어법은 해당 문장, 올바른 형태, 적용 규칙과 그 이유를 짚는다. 어휘는 문맥에서의 뜻, 판단을 돕는 표현, 필요한 경우 쓰임이나 한 가지 예를 짧게 보여 준다. 문항이면 정답과 결정적 근거를 먼저 말한다. 시작 질문, 선택지, 단계별 문답과 이해 확인을 요청하지 않는다. 일부가 판독되지 않으면 확인 가능한 것부터 설명한다.' :
-      inquiry ? role + '\n' + inquiry :
+      autoEnglish ? role : inquiry ? role + '\n' + inquiry :
       subject === '수학' && body.mode === 'think' ? tutorInstructions : role + ' ' + (readingTask ?
       ' 학생이 선택한 ' + subject + ' 학습 방식이다. ' + readingTask +
       ' 첫 사용자 메시지의 context는 첫 첨부 자료다. 첫 첨부, 이후 첨부, 학생이 직접 적은 지문과 문제를 함께 확인한다.' +
@@ -133,7 +143,10 @@ export function chatInput(body) {
       ' 첫 사용자 메시지가 [첨부 문제]로 시작하면 context의 조건으로 곧바로 정답과 풀이를 제시한다. response에 학생이 직접 쓴 요청이 있으면 그 요청에 먼저 답한다. 핵심 조건이 판독되지 않았으면 필요한 부분만 확인하고 빈 조건을 추측하지 않는다. 첨부 내용을 그대로 반복하지 않는다.'))) +
       (readingGuide ? '\n\n' + (english ? readingGuide.replace('수능 국어', '수능 영어') : readingGuide) : '') +
       (skillInstructions ? skillInstructions + '\n\n' : '') +
-      '\n\n' + studyExplanationStyle + '\n\n' +
+      (subject === '국어' && readingGenre === '비문학'
+        ? '비문학 지문 해설은 번호 하나에 원문 한 문장만 배정한다. 번호 바로 옆 큰따옴표 안에 한 문장을 끝까지 인용한 뒤 빈 줄을 두고 **해야 하는 생각**을 적는다. 별도 설명이나 뜻풀이는 붙이지 않는다. 원문의 어떤 표현으로 무엇을 연결·비교·판단할지 안내한다. 문단 끝에 전개 구조를 묻는 선지 3개의 이해 확인 질문을 하나 둔다.\n\n'
+        : subject === '국어' ? koreanPassageFormat + '\n\n' : '') +
+      (guidedNonfiction ? '' : '\n\n' + studyExplanationStyle + '\n\n') +
       (english && reading && readingGenre === '비문학' ? '\n\n' + englishNonfictionFormat +
         (material.readingDepth ? '\n선택한 자료의 독해 유형은 ' +
           (material.readingDepth === 'simple' ? '간단한 지문' : '글의 구조를 파악해야 하는 지문') + '이다.' : '') : '') +
@@ -141,6 +154,9 @@ export function chatInput(body) {
       (english && readingGenre === '문학'
         ? '\n영어 작품을 대목별로 읽을 때 각 번호와 원문을 먼저 쓰고 해당 해설 앞에 빈 줄로 둘러싼 단독 줄 --- 을 넣는다. 원문이나 해설을 가리키는 이름표를 쓰지 않는다. 단어 뜻이나 문항에만 바로 답할 때는 구분선을 붙이지 않는다.'
         : '') +
+      (english ? '\n해설 범위나 추가 첨부를 묻지 않는다. 지문 해설은 “지문 해설” 같은 제목 없이 원문부터 보여 준다. 일부가 빠졌거나 판독이 어려우면 확인되는 내용부터 해설하고, 그 때문에 정답을 확정할 수 없는 문항은 이유만 짧게 밝힌다. 보이지 않는 원문이나 근거를 추측하지 않는다.' : '') +
+      (autoEnglish ? '\n첫 사용자 메시지의 context에 담긴 모든 자료를 기준으로 첫 응답에서 바로 해설한다. 읽을 수 있는 지문을 처음부터 끝까지 설명하고, 문항이 있으면 확인할 수 있는 문항 전체의 정답과 근거를 같은 응답에 제시한다. 문항만 있다면 바로 그 문항을 다룬다. 이해 확인이나 이어 읽기 응답을 기다리지 않는다. ' +
+        (body.mode === 'think' ? '독해의 흐름과 판단 근거를 대목별로 연결한다.' : '핵심 내용과 정답 근거를 간결하게 설명한다.') : '') +
       (material?.allowPartial && (input.length === 1 || subject === '국어')
         ? ' 학생은 부족한 자료를 안내받고 현재 첨부로 가능한 부분을 진행하기로 선택했다. 확인할 수 있는 부분부터 실질적으로 설명한다. 자료 선택이나 제출을 다시 요구하지 않는다. 확인할 수 없는 대목은 그 범위만 짧게 알리고, 원문이나 정답을 추측하지 않는다.' : '') +
       (material?.checkedOriginal && (input.length === 1 || subject === '국어')
@@ -313,36 +329,38 @@ async function askEnglishSentenceReply(input, material, question, fetcher) {
   const [readingResult, solutionResult] = await Promise.all([reading, solving]);
   const problem = solutionResult ? formatEnglishSentenceSolution(JSON.parse(solutionResult.answer), question) : '';
   const draft = readingResult?.answer ?? JSON.stringify({title: '', passages: [], summary: ''});
-  return formatEnglishReadingResponse(draft, {sourceSentences: read ? sentences : [], checkedProblem: problem});
+  return formatEnglishReadingResponse(draft, {sourceSentences: read ? sentences : [], checkedProblem: problem, structured: true});
 }
 
 export async function askStudyReply(input, mode, fetcher = fetch, onDelta, onReadingComplete) {
   const material = uploadedStudyMaterial(input.input[0].content);
   const openingContent = input.input[0].content;
   const englishReading = material?.subject === '영어' && material.genre !== '문학' && material.genre !== '문법·어휘';
+  const autoEnglish = material?.subject === '영어' && material.intent === 'all';
+  const readsPassage = autoEnglish || ['passage', 'both'].includes(material?.intent);
   const first = input.input.length === 1;
   const context = englishReading ? JSON.parse(openingContent.slice(studyOpeningPrefix(openingContent).length)).context : '';
-  const paragraphReading = mode === 'think' && material?.readingDepth !== 'simple' &&
+  const paragraphReading = !autoEnglish && mode === 'think' && material?.readingDepth !== 'simple' &&
     /[A-Za-z][^\r\n]*[.!?][”"')]*\r?\n[ \t]*\r?\n[ \t]*[A-Za-z]/u.test(context);
-  if (mode === 'think' && material?.subject === '국어' && material.genre === '비문학' &&
-      ['passage', 'both'].includes(material.intent) && onReadingComplete) {
+  if (mode === 'think' && material?.subject === '국어' && material.genre === '비문학' && onReadingComplete) {
     const request = {...input, instructions: input.instructions +
-      '\nreply에는 실제 화면에 표시할 해설만 기존 형식대로 쓴다. 학습 제목은 별도 title에 쓰고 reply에 제목용 표시는 쓰지 않는다. complete는 선택한 해설을 모두 마쳤을 때만 true다. 뒤에 읽을 문단이나 요청한 문항 해설이 남아 있거나 추가 자료를 기다리면 false다.',
-      text: {format: {type: 'json_schema', name: 'korean_nonfiction_reading_turn', strict: true, schema: {
-        type: 'object', additionalProperties: false, required: ['reply', 'title', 'complete'],
-        properties: {reply: {type: 'string'}, title: {type: 'string'}, complete: {type: 'boolean'}}
-      }}}};
+      '\nreply에는 위 비문학 스킬의 예시와 같은 배치로 이번 자료의 해설만 쓴다. ' +
+      '문단 읽기를 마친 응답에는 check에 질문 하나와 번호 없는 선지 3개를 넣는다. 질문은 지금 읽은 문단의 전개 순서나 문장들의 역할을 묻는다. correct는 1부터 시작하는 정답 번호, feedback은 정답 근거, hint는 정답을 공개하지 않는 힌트다. reply에는 질문과 선지나 정답을 적지 않는다. 문단을 끝까지 읽지 않았거나 특정 질문에 답하기만 하면 check는 null이다. summary는 빈 문자열로 둔다. ' +
+      '학습 제목은 별도 title에 쓰고 reply에 제목용 표시는 쓰지 않는다. complete는 선택한 해설을 모두 마쳤을 때만 true다. 확인 질문에 답해야 하거나 뒤에 읽을 문단이나 문항 해설이 남았거나 자료를 기다리면 false다.',
+      text: {format: {...literatureResponseFormat, name: 'korean_nonfiction_reading_turn'}}};
     const {response, emitted} = onDelta ? await streamReadingReply(request, fetcher, onDelta) :
       {response: await askGPT(request, fetcher), emitted: ''};
-    const {reply, title, complete} = JSON.parse(response);
-    if (!reply?.trim() || typeof complete !== 'boolean') throw new Error('Korean reading response incomplete');
-    onReadingComplete(complete);
+    const parsed = JSON.parse(response);
+    const turn = parseLiteratureResponse(JSON.stringify({...parsed, check: parsed.check ?? null, summary: ''}));
+    if (!turn) throw new Error('Korean reading response incomplete');
+    const {reply, title, complete, check} = turn;
+    onReadingComplete(complete, check);
     const titled = Boolean(title && input.instructions.includes('[학습 제목]'));
     const remaining = reply.startsWith(emitted) ? reply.slice(emitted.length) : '';
     if (remaining || titled) onDelta?.(remaining + (titled ? '\n[학습 제목]' : ''));
     return titled ? reply + '\n[학습 제목] ' + title : reply;
   }
-  if (first && englishReading && !paragraphReading && ['passage', 'both', 'questions'].includes(material.intent)) {
+  if (first && englishReading && !paragraphReading && (readsPassage || material.intent === 'questions')) {
     const sentenceQuestion = !material.allowPartial && material.readingDepth !== 'simple' && englishSentenceQuestion(context);
     if (sentenceQuestion) {
       const {answer, title} = await askEnglishSentenceReply(input, material, sentenceQuestion, fetcher);
@@ -354,21 +372,24 @@ export async function askStudyReply(input, mode, fetcher = fetch, onDelta, onRea
   }
   if (englishReading) {
     const simple = material.readingDepth === 'simple';
-    const fullReading = first && !paragraphReading && ['passage', 'both'].includes(material.intent);
-    const startsPartialReading = first && paragraphReading && ['passage', 'both'].includes(material.intent);
+    const structured = material.readingDepth === 'structured';
+    const fullReading = first && !paragraphReading && readsPassage;
+    const startsPartialReading = first && paragraphReading && readsPassage;
     const blank = completeEnglishBlank(context);
     const complete = fullReading && blank && !material.allowPartial;
     const requireSections = fullReading && !simple && !material.allowPartial &&
-      (Boolean(complete && material.readingDepth === 'structured') ||
+      (Boolean(complete && structured) ||
         sourceHasReadingSections(context.split(/^[ \t]*①[ \t]+/mu, 1)[0]));
-    const mustSolve = fullReading && !material.allowPartial && material.intent === 'both' && completeEnglishReadingQuestion(context);
+    const mustSolve = fullReading && !material.allowPartial && (autoEnglish || material.intent === 'both') && completeEnglishReadingQuestion(context);
     const scope = [
-      simple && '간단한 지문 지시가 아래 다른 형식 안내보다 우선한다. 광고·안내문의 전체 원문을 대목 번호 없이 passages 한 항목의 original에 옮긴다. PART, Directions, 문항 범위 안내, 문항, 선지는 본문에 섞지 않는다. explanation에는 지문에 나온 사실을 내용별 짧은 글머리표로 설명한다. 앞뒤 연결, 구조 분석, 읽을 초점 예측, 문단 요약은 요구하지 않는다. connection과 summary는 빈 문자열로 둔다. 학생이 문항도 요청했다면 problem에 각 문항의 정답과 지문 근거를 적는다.',
+      simple && '광고·안내문의 전체 원문을 대목 번호 없이 passages 한 항목의 original에 옮긴다. PART, Directions, 문항 범위 안내, 문항, 선지는 본문에 섞지 않는다. explanation에는 지문에 나온 사실을 내용별 짧은 글머리표로 설명한다. 앞뒤 연결, 구조 분석, 읽을 초점 예측, 문단 요약은 요구하지 않는다. summary는 빈 문자열로 둔다. 학생이 문항도 요청했다면 problem에 각 문항의 정답과 지문 근거를 적는다.',
       !first && '최신 질문이 가리키는 항목에 먼저 답한다. 이어 읽기를 요청하면 직전 번호 다음부터 새 원문과 해설만 쓴다. 이미 읽은 대목을 반복하지 않는다. 표현의 뜻·문장 구조·특정 선지만 물었다면 지문 전체를 반복하지 말고 해당 부분만 직접 해설한다.',
       paragraphReading && '지문 읽기 요청이면 이번에 읽을 한 문단만 여러 대목으로 나눈다. 처음에는 첫 문단만, 후속 읽기는 직전 원문 다음 문단만 보여 준다. 지문과 문항을 함께 요청받았어도 마지막 문단을 읽기 전에는 problem을 비운다. 특정 문항을 직접 물으면 그 문항에 답한다.',
-      !fullReading && '특정 표현이나 개념에 직접 답할 때만 lead에 답을 적는다. 지문을 읽거나 이어 읽을 때에는 인사, 예고, 서론 없이 원문부터 제시하고 lead를 비운다. startAt은 이어 읽을 때 이전에 마지막으로 표시한 대목 번호의 다음 숫자이고, 새 읽기나 대목을 보여 주지 않을 때는 1이다.'
+      !fullReading && '특정 표현이나 개념에 직접 답할 때만 lead에 답을 적는다. 지문을 읽거나 이어 읽을 때에는 인사, 예고, 서론 없이 원문부터 제시하고 lead를 비운다. startAt은 이어 읽을 때 이전에 마지막으로 표시한 대목 번호의 다음 숫자이고, 새 읽기나 대목을 보여 주지 않을 때는 1이다.',
+      '첨부 요청이나 도움 선택은 표시하지 않는다. 정답을 확정할 수 없는 이유는 짧게 적고 자료 제출을 요청하지 않는다.',
+      first && autoEnglish && 'passages에는 읽을 수 있는 지문 전체를, problem에는 제공된 모든 문항의 해설을 담는다. 지문 없이 문항만 있으면 passages를 비운다. 이번 응답에서 확인할 수 있는 범위를 마쳤으면 complete는 true다.'
     ].filter(Boolean).join('\n');
-    const request = {...input, instructions: input.instructions + '\n\n' + englishReadingResponseInstructions +
+    const request = {...input, instructions: input.instructions + '\n\n' + englishReadingResponseInstructions(structured) +
       (scope ? '\n' + scope : '') +
       (complete ? (blank.summary
         ? '\n빈칸 (A), (B)는 본문과 별도로 주어진 요약문에 있다. 원문 대목에는 본문만 끝까지 싣고, 요약문과 각 빈칸은 문제 해설 차례에 다룬다.'
@@ -379,15 +400,16 @@ export async function askStudyReply(input, mode, fetcher = fetch, onDelta, onRea
       ...(configuredGPTModel() === 'gpt-6-luna' && {reasoning: {effort: 'low'}})};
     const incomplete = reply => (requireSections && reply.sectionCount < 2) ||
       (complete && !blank.summary && !reply.hasBlank) || (mustSolve && !reply.hasAllChoices);
-    let reply = formatEnglishReadingResponse(await askGPT(request, fetcher), {simple});
+    let reply = formatEnglishReadingResponse(await askGPT(request, fetcher), {simple, structured});
     if (incomplete(reply)) {
       reply = formatEnglishReadingResponse(await askGPT({...request, instructions: request.instructions +
         (simple ? '\n답변을 다시 작성한다. 원문은 한 항목에 싣고 요청한 문항의 판단 근거를 모두 해설한다.'
-          : '\n답변을 처음부터 다시 작성한다. 본문을 두 대목 이상으로 나눠 끝까지 해설한다. 요청에 문제 해설이 있으면 선지 판단까지 같은 응답에 담는다.')}, fetcher), {simple});
+          : '\n답변을 처음부터 다시 작성한다. 본문을 두 대목 이상으로 나눠 끝까지 해설한다. 요청에 문제 해설이 있으면 선지 판단까지 같은 응답에 담는다.')}, fetcher), {simple, structured});
       if (incomplete(reply)) throw new Error('English reading response incomplete');
     }
     const {answer, title, complete: finished} = reply;
-    if (startsPartialReading) onReadingComplete?.(false);
+    if (first && autoEnglish) onReadingComplete?.(true);
+    else if (startsPartialReading) onReadingComplete?.(false);
     else if (typeof finished === 'boolean') onReadingComplete?.(finished);
     const titled = Boolean(title && input.instructions.includes('[학습 제목]'));
     onDelta?.(answer + (titled ? '\n[학습 제목]' : ''));

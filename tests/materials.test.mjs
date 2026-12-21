@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {validateImage, validatePDF, readMaterial, classifyMaterial, classifyTextHeader, classifyTextMaterial, checkOpeningMaterial, findProblem, groupMaterialPages, joinMaterialPages, materialFocus, materialReadFailure, materialSection} from '../server/materials.mjs';
+import {validateImage, validatePDF, readMaterial, readKoreanCrop, classifyMaterial, classifyTextHeader, classifyTextMaterial, checkOpeningMaterial, findProblem, groupMaterialPages, joinMaterialPages, materialFocus, materialReadFailure, materialSection} from '../server/materials.mjs';
 import {checkedStudyProblem, studyProblemContext} from '../server/study-math.mjs';
 
 const mock = (answer, annotations = []) => async (_, options) => {
@@ -28,6 +28,20 @@ test('attachment accepts actual image bytes and rejects URLs, spoofing and overs
   assert.equal(validateImage({image: 'https://internal.example/photo'}), null);
   assert.equal(validateImage({image: 'data:image/png;base64,' + Buffer.from('this is not an image').toString('base64')}), null);
   assert.equal(validateImage({image: 'data:image/png;base64,' + 'A'.repeat(2800000)}), null);
+});
+
+test('Korean crop transcription keeps only valid bounds and never infers obscured text', async () => {
+  const image = 'data:image/png;base64,' + Buffer.from([137,80,78,71,13,10,26,10,0,0,0,0]).toString('base64');
+  const crop = {text: '첫 줄\n[판독 불가 1]\n[판독 불가 2]', gaps: [{start: 100, end: 150}, {start: 900, end: 1100}]};
+  const first = await readKoreanCrop(image, false, async (url, options) => {
+    const request = JSON.parse(options.body);
+    assert.equal(request.input[0].content[0].image_url, image);
+    assert.match(request.instructions, /읽을 수 없는 글자는 추측하지 않는다/);
+    return mock(JSON.stringify(crop))(url, options);
+  });
+  assert.deepEqual(first, {text: crop.text, gaps: [{start: 100, end: 150}, null]});
+  assert.deepEqual(await readKoreanCrop(image, true, mock('{"text":"[판독 불가]","gaps":[]}')),
+    {text: '[판독 불가]', gaps: []});
 });
 
 test('joined originals retain later conditions and keep supplied work out of numeric verification', async () => {
@@ -226,14 +240,14 @@ test('opening header classification inspects only the first two nonempty text li
   assert.deepEqual(result, {subject: '국어', genre: '문학'});
 });
 
-test('a self-contained English blank with five choices does not require a separate question stem', async () => {
+test('English blanks skip material checks even when a choice is missing', async () => {
   const passage = '34. Scientific discussions progress by refining claims and improving precision. Historical interpretation can proceed quite differently, because new accounts may bring previously overlooked perspectives to light. These interpretations therefore broaden the range of viewpoints and prompt us to question ________ rather than simply to narrow down the options.';
   const choices = '① evaluation criteria\n② apparently settled conclusions\n③ new possibilities\n④ coexistence of viewpoints\n⑤ available sources';
   const focus = {intent: 'both', response: '지문 해설과 문제 해설', subject: '영어'};
   assert.deepEqual(await checkOpeningMaterial(passage + '\n' + choices, focus,
     () => assert.fail('The passage and five options are enough')), {missing: ''});
   assert.deepEqual(await checkOpeningMaterial(passage + '\n' + choices.split('\n').slice(0, 4).join('\n'),
-    focus, mock('{"missing":"⑤번 선지가 필요해요."}')), {missing: '⑤번 선지가 필요해요.'});
+    focus, () => assert.fail('A missing choice must not trigger a check')), {missing: ''});
 });
 
 test('a clear English main-idea photo uses one transcription and needs no extra completeness request', async () => {
@@ -251,7 +265,7 @@ test('a clear English main-idea photo uses one transcription and needs no extra 
   assert.deepEqual(await checkOpeningMaterial(source, focus,
     () => assert.fail('No additional request is needed')), {missing: ''});
   assert.deepEqual(await checkOpeningMaterial(source.replace('⑤ better reporting', '[첨부 잘림]'), focus,
-    mock('{"missing":"⑤번 선지를 올려 주세요."}')), {missing: '⑤번 선지를 올려 주세요.'});
+    () => assert.fail('A crop must not trigger a check')), {missing: ''});
 });
 
 test('visible English blank and story cues correct uncertain attachment routing', async () => {
@@ -289,15 +303,10 @@ test('a single advertisement with a local inference is simple even when OCR labe
     {text, subject: '영어', genre: '비문학', readingDepth: 'simple'});
 });
 
-test('the instruction range on an English insertion problem does not enlarge the requested material', async () => {
-  const source = '[38～39] 글의 흐름으로 보아, 주어진 문장이 들어가기에 가장 적절한 곳을 고르시오.\n39. The sentence above belongs here.';
+test('a truncated English attachment skips checking for missing material', async () => {
+  const source = '39. The sentence above belongs here.\n[지문 뒷부분 미첨부]';
   const focus = {intent: 'both', response: '지문 해설과 문제 해설', subject: '영어'};
-  const result = await checkOpeningMaterial(source, focus, async (url, options) => {
-    const request = JSON.parse(options.body);
-    assert.doesNotMatch(JSON.parse(request.input[0].content).text, /38～39/);
-    assert.match(JSON.parse(request.input[0].content).text, /39\. The sentence/);
-    return mock('{"missing":""}')(url, options);
-  });
+  const result = await checkOpeningMaterial(source, focus, () => assert.fail('English does not require an extra material check'));
   assert.deepEqual(result, {missing: ''});
 });
 

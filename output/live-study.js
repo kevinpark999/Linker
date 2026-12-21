@@ -31,10 +31,8 @@
   }
   const firstQuestionBudget = 650;
   const openingQuestionDelay = 1000;
-  const englishLanguage = material => material?.subject === '영어' && material?.genre === '문법·어휘';
   const readingSubject = subject => subject === '국어' || subject === '영어';
-  const needsOpeningClassification = material => material?.subject === '기타' || material?.subject === '과학' ||
-    material?.subject === '영어' && !material.genre;
+  const needsOpeningClassification = material => material?.subject === '기타' || material?.subject === '과학' || material?.subject === '영어';
 
   const startPresets = {
     국어: [['지문 해설', 'passage'], ['지문 해설과 문제 해설', 'both'], ['문제 해설만', 'questions']],
@@ -269,6 +267,7 @@
     }
     function renderAnswer(node, text) {
       node.replaceChildren();
+      if (currentSubject === '영어') text = text.replace(/^#{1,6}[ \t]+지문 해설[ \t]*\r?$/gmu, '');
       // Older replies used titles or paired markers around the same two parts.
       const readingLabels = /^(?:### (영어 원문|한국어 해설)|\[(\/?)(영어 원문|한국어 해설)\])[ \t]*\r?$/gmu;
       const blocks = text.replace(readingLabels, (_, heading, closing, marker) =>
@@ -329,11 +328,11 @@
       });
       transcript.append(group);
       updateCheck();
-      if (active && enabled && mode === 'think') prepareLiterature(turn);
+      if (active && enabled && mode === 'think' && currentGenre === '문학') prepareLiterature(turn);
       return;
       }
       const readingComplete = turn.literatureComplete ?? turn.readingComplete ?? (currentGenre !== '문학');
-      if (active && readingSubject(currentSubject) && readingComplete) {
+      if (active && currentSubject === '국어' && readingComplete) {
         completionActions = element('div', 'reading-choices lesson-actions');
         completionActions.setAttribute('role', 'group');
         completionActions.setAttribute('aria-label', '해설 후 선택');
@@ -565,6 +564,16 @@
           const pages = await Promise.all(members.map(member => batchPage(member, options, focus)));
           return post('/api/material', {action: 'join-pages', pages, focus}, options);
         },
+        async readKoreanColumns(options, trySingleColumn) {
+          const crops = await Promise.all(members.map(member => member.readKoreanColumns?.(options, trySingleColumn)));
+          if (!crops.some(crop => crop?.text)) return null;
+          const pages = await Promise.all(members.map((member, index) => crops[index]?.text
+            ? {name: batchItemLabel(member).slice(0, 160), text: crops[index].text}
+            : batchPage(member, options)));
+          const joined = await post('/api/material', {action: 'join-pages', pages}, options);
+          return {text: joined.text, unclearRegions: crops.flatMap((crop, index) =>
+            (crop?.unclearRegions ?? []).map(region => `${pages[index].name} ${region}`))};
+        },
         release() {
           for (const member of members) {
             const source = member.source ?? member;
@@ -621,8 +630,8 @@
           }
         }
       }
-      showBatchChoices();
       update('');
+      showBatchChoices();
     }
     function stageBatch(items) {
       if (pending || preparing) return false;
@@ -638,8 +647,8 @@
         uploads.delete(problem);
       } else if (problem && !turns) {
         const source = problem.source ?? problem;
-        const {file, image, sample, classify, read, release, classification} = source;
-        const queued = {file, image, sample, classify, read, release, selection: problem.selection,
+        const {file, image, sample, classify, read, readKoreanColumns, release, classification} = source;
+        const queued = {file, image, sample, classify, read, readKoreanColumns, release, selection: problem.selection,
           draft: input.value.trim() || directInput.value.trim(),
           classification: classification?.text ? classification : undefined};
         const remaining = batch?.items.filter(item => !batch.done.has(item)) ?? [source];
@@ -813,6 +822,33 @@
       }
       return item.recognition;
     }
+    function startKoreanColumns(item, signal) {
+      const source = item.source ?? item;
+      if (!source.readKoreanColumns) return null;
+      source.columnReading ??= source.readKoreanColumns({signal}).catch(() => null);
+      return source.columnReading;
+    }
+    async function koreanOpening(item, original, signal) {
+      if (item.classification.subject !== '국어') return original;
+      const source = item.source ?? item;
+      if (!source.readKoreanColumns) return original;
+      let cropped = await startKoreanColumns(item, signal);
+      if (!cropped && !item.section && (!original.text || original.text.includes('[판독 불가]')) && !signal.aborted) {
+        source.singleColumnReading ??= source.readKoreanColumns({signal}, true).catch(() => null);
+        cropped = await source.singleColumnReading;
+      }
+      if (!cropped?.text || signal.aborted) return original;
+      if (!cropped.text.replaceAll('[판독 불가]', '').trim()) return original.text?.trim() ? original :
+        {...original, error: undefined, ...cropped};
+      if (cropped.text.length > (item.section ? 3000 : 3700)) return original;
+      if (!item.section) return {...original, error: undefined, ...cropped};
+      // The full page still supplies section IDs. Apply the selected ID to the clearer transcript.
+      try {
+        const selected = await post('/api/material', {text: cropped.text, section: item.section}, {signal});
+        return selected.text ? {...original, error: undefined, ...selected,
+          unclearRegions: selected.text.includes('[판독 불가]') ? cropped.unclearRegions : []} : original;
+      } catch { return original; }
+    }
     function showOpeningReadError(item, error) {
       item.replaceUnclear = error?.code === 'UNCLEAR_SOURCE';
       item.recognition = null;
@@ -822,7 +858,7 @@
     }
     function prepareFirstPassage(item, context, signal) {
       if (mode !== 'think' || batch || item.request && !['passage', 'both'].includes(item.request.intent) ||
-          !context || item.classification?.subject !== '국어' ||
+          !context || context.includes('[판독 불가]') || item.classification?.subject !== '국어' ||
           item.classification.genre !== '비문학') return;
       const question = openingQuestion(item, context, {intent: 'passage', response: '지문 해설'});
       if (question.length > 4000) return;
@@ -861,7 +897,9 @@
     async function verifyMissingMaterial(item, request, recognized, missing, signal) {
       update('이미 올린 자료에서 빠진 부분을 다시 확인하고 있어요.');
       const focus = {intent: request.intent, response: request.response, verifyMissing: missing, recognized};
-      const results = await Promise.allSettled([...(item.members ?? [item]), ...(request.sources ?? [])]
+      const retaking = request.unclearRegions?.length && /판독 불가|판독하기/u.test(missing);
+      const sources = retaking ? (request.sources ?? []) : [...(item.members ?? [item]), ...(request.sources ?? [])];
+      const results = await Promise.allSettled(sources
         .map(source => source.read({signal}, source.section, {
           ...focus, subject: source.classification?.subject ?? item.classification.subject
         })));
@@ -871,20 +909,23 @@
         .map(value => value.text);
       const unclear = results.find(result => result.status === 'rejected' && result.reason?.code === 'UNCLEAR_SOURCE');
       if (unclear && !found.length) throw unclear.reason;
-      return {missing: absent ? verified.find(value => value.missing)?.missing || missing : '',
-        checkedOriginal: !absent, found: [...new Set(found)].join('\n\n')};
+      const needsRetake = retaking && !found.length;
+      return {missing: needsRetake ? `${request.unclearRegions.join(', ')} 글씨를 읽기 어려워요. 그 부분만 가까이 찍어 올려 주세요.` :
+        absent ? verified.find(value => value?.missing)?.missing || missing : '',
+        checkedOriginal: !absent && !needsRetake, found: [...new Set(found)].join('\n\n')};
     }
-    function showInitialQuestion({subject, genre, readingDepth}) {
+    function showInitialQuestion({subject, genre}) {
+      if (subject === '영어') {
+        void sendOpening('', 'all');
+        return;
+      }
       choices.hidden = subject !== '수학';
       readingChoices.hidden = !choices.hidden;
       const group = choices.hidden ? readingChoices : choices;
       if (directLabel.parentElement !== group) group.append(directLabel);
-      const depthLabel = subject === '영어' && genre === '비문학' &&
-        (readingDepth === 'simple' ? '간단한 지문' : readingDepth === 'structured' ? '글의 구조를 파악해야 하는 지문' : '');
-      readingQuestion.textContent = (depthLabel ? depthLabel + '\n' : '') + '어떤 도움을 원하세요?';
       const presets = subject === '과학' && Object.hasOwn(scienceEvidenceLabels, genre)
         ? [[genre + ' 개념 설명', 'concept'], [scienceEvidenceLabels[genre], 'evidence'], [genre + ' 문제 해설', 'questions']]
-        : startPresets[subject === '영어' ? '국어' : subject] ?? startPresets.기타;
+        : startPresets[subject] ?? startPresets.기타;
       readingPresets.forEach((control, index) => {
         [control.textContent, control.dataset.intent] = presets[index];
       });
@@ -914,8 +955,8 @@
       }
       batch.deferred = deferred;
       problem = null;
-      showBatchChoices();
       update('');
+      showBatchChoices();
     }
     function inspectOpening(item) {
       item.hint ??= subjectHint(item);
@@ -933,7 +974,7 @@
         if (!found?.subject || found.subject === '기타') item.classification = item.hint;
         else if (found.subject === item.hint.subject) item.classification = {...item.hint, ...found};
         else item.classification = found;
-        if (item.classification.sections?.length > 1) {
+        if (!item.section && item.classification.sections?.length > 1) {
           splitOpening(item, item.classification.sections);
           return false;
         }
@@ -969,7 +1010,10 @@
           deadline = setTimeout(() => { item.classification ??= item.hint; resolve(true); }, firstQuestionBudget);
         })]).finally(() => clearTimeout(deadline));
       const recognition = readOpening(item);
-      void recognition.then(result => {
+      void inspection.then(() => {
+        if (problem === item && !signal.aborted && item.classification?.subject === '국어') startKoreanColumns(item, signal);
+      });
+      void recognition.then(async result => {
         if (problem !== item || !enabled) return;
         if (!item.section && result.sections?.length > 1) {
           splitOpening(item, result.sections);
@@ -986,7 +1030,8 @@
                 prior?.readingDepth !== item.classification.readingDepth) &&
               (!choices.hidden || !readingChoices.hidden)) showInitialQuestion(item.classification);
         }
-        prepareFirstPassage(item, result.text, signal);
+        const transcript = item.classification?.subject === '국어' ? await koreanOpening(item, result, signal) : result;
+        if (problem === item && !signal.aborted) prepareFirstPassage(item, transcript.text, signal);
       });
       if (!await inspection || problem !== item) return;
       const pdf = /\.pdf$/iu.test(item.file.name) || item.file.type === 'application/pdf';
@@ -1001,11 +1046,12 @@
         }
       }
       if (preparing || writing) return;
-      if (englishLanguage(item.classification) && !item.request) {
+      if (item.classification.subject === '영어' ||
+          item.classification.subject === '기타' && batch?.all && batch.current === item) {
         await recognition;
         if (problem !== item || !enabled || preparing || writing) return;
-        if (englishLanguage(item.classification)) {
-          await sendOpening('');
+        if (item.classification.subject === '영어') {
+          await sendOpening('', 'all');
           return;
         }
       }
@@ -1028,7 +1074,9 @@
       } else {
         if (!item.section && !waitForNumbers) await new Promise(resolve => setTimeout(resolve, openingQuestionDelay));
         let result;
-        if (needsOpeningClassification(item.classification)) {
+        if (item.classification.subject === '영어') {
+          result = await recognition;
+        } else if (needsOpeningClassification(item.classification)) {
           await Promise.race([item.inspection ?? recognition, recognition]);
         }
         // The header can finish after the initial deadline, while the full index is still pending.
@@ -1040,8 +1088,7 @@
           showOpeningReadError(item, result.error);
           return;
         }
-        if (englishLanguage(item.classification)) await sendOpening('');
-        else showInitialQuestion(item.classification);
+        showInitialQuestion(item.classification);
       }
     }
     async function sendOpening(response, intent) {
@@ -1063,9 +1110,11 @@
       preparing = true;
       update('첨부 자료를 분석하고 있어요.');
       scrollToLatest();
-      const result = await readOpening(item);
+      const original = await readOpening(item);
       if (current !== revision || problem !== item) return;
-      const {text, error} = request.text ? {text: request.text} : await finishOpening(item, request, result);
+      const result = request.text ? {text: request.text, unclearRegions: request.unclearRegions} :
+        await koreanOpening(item, original, reading.signal);
+      const {text, error, unclearRegions} = request.text ? result : await finishOpening(item, request, result);
       if (current !== revision || problem !== item) return;
       if (!text) {
         preparing = false;
@@ -1073,6 +1122,7 @@
         return;
       }
       request.text = text;
+      request.unclearRegions = unclearRegions;
       const {subject} = item.classification;
       const context = [text, ...(request.supplements ?? [])].join('\n\n');
       const encodeQuestion = source => openingQuestion(item, source, request);
@@ -1093,8 +1143,17 @@
         update('문제와 설명을 합쳐 4000자 이내로 보내 주세요.');
         return;
       }
-      if (!turns && readingSubject(subject) && !englishLanguage(item.classification) && intent && !request.allowPartial) {
+      if (!turns && subject === '국어' && intent && !request.allowPartial) {
         try {
+          if (unclearRegions?.length && !request.supplements?.length) {
+            request.missing = `${unclearRegions.join(', ')} 글씨를 읽기 어려워요. 그 부분만 가까이 찍어 올려 주세요.`;
+            preparing = false;
+            missingNote.textContent = request.missing;
+            missingChoices.hidden = false;
+            update('');
+            scrollToLatest();
+            return;
+          }
           if (request.checkedContext !== context) {
             update('선택한 해설에 필요한 자료를 확인하고 있어요.');
             const checked = await post('/api/material', {action: 'check-opening', text: context,

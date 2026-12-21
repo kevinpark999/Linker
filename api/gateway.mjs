@@ -4,7 +4,7 @@ import { validateProfile, searchSchools, chatInput, askStudyReply, askTutor, tut
 import { readTutorAnswer } from '../server/deep-study.mjs';
 import { prepareStudyOpening, recordStudyTime, studyChat, studyOverview, studyThread, updateStudy } from '../server/study.mjs';
 import { saveLearningProfile, suggestNicknames } from '../server/study-profile.mjs';
-import { validateImage, validatePDF, readMaterial, classifyMaterial, classifyMaterialHeader, classifyTextHeader, classifyTextMaterial, checkOpeningMaterial, findProblem, groupMaterialPages, joinMaterialPages, materialFocus, materialReadFailure, materialSection, readTextSection } from '../server/materials.mjs';
+import { validateImage, validatePDF, readMaterial, readKoreanCrop, classifyMaterial, classifyMaterialHeader, classifyTextHeader, classifyTextMaterial, checkOpeningMaterial, findProblem, groupMaterialPages, joinMaterialPages, materialFocus, materialReadFailure, materialSection, readTextSection } from '../server/materials.mjs';
 import { uploadPDF } from '../server/material-upload.mjs';
 import { usesMathTutor } from '../server/study-subjects.mjs';
 
@@ -164,6 +164,11 @@ export default async function handler(req, res) {
         const focus = materialFocus(body.focus);
         if (!text || text.length > 4000 || !focus) return json(res, 400, {error: '첫 해설에 사용할 자료를 확인해 주세요.'});
         return json(res, 200, await checkOpeningMaterial(text, focus));
+      }
+      if (body.action === 'read-korean-crop') {
+        const image = validateImage(body);
+        if (!image) return json(res, 400, {error: '잘라낸 시험지 사진을 읽을 수 없어요.'});
+        return json(res, 200, await readKoreanCrop(image, body.retry === true));
       }
       if (Object.hasOwn(body, 'action')) {
         if (body.action === 'classify-pdf') materialStage = '과목 분류';

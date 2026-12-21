@@ -349,8 +349,8 @@ test('a prepared nonfiction opening can be saved for either reading choice with 
   const {body: {prepared}} = await prepareStudyOpening('student', question('passage'), async (_, options) => {
     const {instructions} = JSON.parse(options.body);
     assert.match(instructions, /첫 문단의 원문과 해설에 집중/);
-    assert.match(instructions, /인과의 중간 단계가 지문에 있으면 함께 짚는다/);
-    assert.doesNotMatch(instructions, /읽을 때 할 생각/);
+    assert.match(instructions, /어떤 조건과 과정이 결과를 만드는지/);
+    assert.match(instructions, /별도 설명이나 뜻풀이는 붙이지 않는다/);
     assert.ok(instructions.includes(profile.learningStyle));
     assert.ok(instructions.includes(profile.learningStyleFeedback));
     return modelOutput({reply: answer, title: '도시의 나무', complete: true});
@@ -388,6 +388,33 @@ test('a prepared nonfiction opening can be saved for either reading choice with 
   assert.equal(passageOnly.body.readingComplete, true);
   const cut = await prepareStudyOpening('student', question('passage', context + '\n[지문 뒷부분 미첨부]'), blockedModel);
   assert.equal(cut.body.prepared, null);
+
+  const check = {question: '이 문단은 어떤 방식으로 전개되나요?',
+    choices: ['냉각 효과가 생기는 두 가지 원리를 제시한다.', '두 원리의 한계를 비교한다.', '대안을 제시하고 반박한다.'],
+    correct: 1, feedback: '그늘과 증산이라는 두 원리를 차례로 설명해요.', hint: '두 번째 문장의 첫 단어를 다시 보세요.'};
+  const quizOpening = await prepareStudyOpening('student', question('passage'), async () =>
+    modelOutput({reply: answer, title: '도시의 나무', complete: false, check}), undefined, profile);
+  assert.ok(quizOpening.body.prepared.checkToken);
+  assert.doesNotMatch(JSON.stringify(quizOpening.body), /두 원리를 차례로/);
+  const quizDB = studyDatabase(id, [], 'think', profile);
+  const first = await studyChat(quizDB, 'student', {...request, question: question('passage'),
+    prepared: quizOpening.body.prepared}, blockedModel);
+  assert.deepEqual(first.body.readingCheck, {question: check.question, choices: check.choices});
+  assert.equal(first.body.readingComplete, false);
+  assert.doesNotMatch(JSON.stringify((await studyThread(quizDB, 'student', id)).body), /두 원리를 차례로/);
+  const {prepared: _prepared, ...followup} = request;
+  const wrong = await studyChat(quizDB, 'student', {...followup, turnCount: 1, question: '2번',
+    requestId: '20000000-0000-4000-8000-000000000062'}, blockedModel);
+  assert.equal(wrong.body.answer, check.hint);
+  assert.equal(wrong.body.readingCheckId, first.body.readingCheckId);
+  const correct = await studyChat(quizDB, 'student', {...followup, turnCount: 2, question: '1번',
+    requestId: '20000000-0000-4000-8000-000000000063'}, async (_, {body}) => {
+    assert.match(JSON.parse(body).instructions, /앱이 정답 근거를 붙이므로/);
+    return modelOutput({reply: '지문 읽기를 마쳤어요.', title: '', complete: true, check: null});
+  });
+  assert.match(correct.body.answer, /두 원리를 차례로/);
+  assert.equal(correct.body.readingComplete, true);
+  assert.equal(correct.body.readingCheck, undefined);
 });
 
 test('Korean nonfiction displays reply text before completion and keeps structured metadata private', async () => {
@@ -440,12 +467,13 @@ test('nonfiction deep study keeps its reading task and answers without the math 
     const result = await studyChat(db, 'student', request, async (_, {body}) => {
       const payload = JSON.parse(body);
       assert.match(payload.instructions, /지문을 처음부터 함께 읽는 해설을 진행한 뒤 문제를 해설/);
-      assert.match(payload.instructions, /읽는 도중 학생이 질문하면 먼저 질문에 직접 답한다/);
-      assert.match(payload.instructions, /처음 질문을 남겨 둔 채 지금 필요한 개념을 파악한다/);
+      assert.match(payload.instructions, /도중에 질문하면 물은 내용에 먼저 답해요/);
+      assert.match(payload.instructions, /확인한 쪽과 남은 쪽을 짚어요/);
       assert.match(payload.instructions, /고정된 조건과 바뀐 조건을 구분/);
       assert.equal(payload.input[0].content, opening);
       assert.equal(payload.input.at(-1).content, request.question);
       assert.equal(payload.text.format.name, 'korean_nonfiction_reading_turn');
+      assert.match(payload.instructions, /위 비문학 스킬의 예시와 같은 배치로 이번 자료의 해설만/);
       return modelOutput({reply: answer, title: '비문학 지문', complete: request === followup});
     });
     assert.equal(result.status, 200);
@@ -498,7 +526,7 @@ test('literature checks hide the answer, retry locally on a wrong choice, and co
     assert.match(payload.instructions, /시와 고전시가는 화자가 지금 무엇을 하는지/);
     assert.match(payload.instructions, /소설은 장면의 사건·인물의 행동·관계에서/);
     assert.match(payload.instructions, /짧은 원문 표현을 그대로 인용/);
-    assert.match(payload.instructions, /읽을 때 할 생각/);
+    assert.match(payload.instructions, /설명 뒤 한 줄을 비우고 \*\*해야 하는 생각\*\*.*각 번호마다/);
     return modelOutput({reply: '첫 문단 해설', summary: '창문 너머로 바다가 보여요.', title: '창문 너머의 바다', complete: false, check});
   });
   const publicCheck = {question: check.question, choices: check.choices};
@@ -513,7 +541,7 @@ test('literature checks hide the answer, retry locally on a wrong choice, and co
   const next = await studyChat(db, 'student', request(2, '2번'), async (_, options) => {
     const payload = JSON.parse(options.body);
     assert.match(payload.instructions, /정답을 선택했다.*그 다음 대목 원문과 해설부터/);
-    assert.match(payload.instructions, /새 표현을 짚고, 앞서 남긴 질문에 먼저 답한다/);
+    assert.match(payload.instructions, /새 원문 표현을 짚고 앞서 남긴 질문과 연결한다/);
     assert.equal(payload.input[0].content, opening);
     const quote = ++attempts === 1 ? '아이 는 밖으로 나갔다.' : '그는 밖으로 나갔다.';
     return modelOutput({reply: '정답이에요. 같은 근거를 반복합니다.\n\n② ' + quote + '\n\n---\n\n다음 문단 해설\n\n**정리** 인물이 밖으로 나갔다.',
@@ -552,7 +580,7 @@ test('quick literature uses plain responses and retires checks from older quick 
     assert.equal(payload.input[1].content, previous.reply);
     assert.match(payload.instructions, /간단해설 · 문학/);
     assert.match(payload.instructions, /시와 고전시가의 지문 해설은 화자가 처한 상황과 하는 행동을 먼저 밝힌다/);
-    assert.match(payload.instructions, /그 새 표현을 인용하고 앞 질문에 답한다/);
+    assert.match(payload.instructions, /그 근거를 인용해 앞 질문과 연결한다/);
     return Response.json({status: 'completed', output: [{type: 'message',
       content: [{type: 'output_text', text: '창문 너머로 보이는 풍경을 묘사한 장면이에요.'}]}]});
   });
