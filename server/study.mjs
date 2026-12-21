@@ -188,7 +188,7 @@ function applyReadingPreferences(input, preferences) {
 
 function preparedSignature(userId, opening, {answer, title, complete, expires}, preferences) {
   return createHmac('sha256', process.env.BETTER_AUTH_SECRET)
-    .update(JSON.stringify(['linker:korean-opening:v6', userId, opening, answer, title, complete, expires, preferences])).digest();
+    .update(JSON.stringify(['linker:korean-opening:v7', userId, opening, answer, title, complete, expires, preferences])).digest();
 }
 
 export async function prepareStudyOpening(userId, question, fetcher = fetch, onDelta, profile) {
