@@ -441,6 +441,8 @@ test('nonfiction deep study keeps its reading task and answers without the math 
       const payload = JSON.parse(body);
       assert.match(payload.instructions, /지문을 처음부터 함께 읽는 해설을 진행한 뒤 문제를 해설/);
       assert.match(payload.instructions, /읽는 도중 학생이 질문하면 먼저 질문에 직접 답한다/);
+      assert.match(payload.instructions, /처음 질문을 남겨 둔 채 지금 필요한 개념을 파악한다/);
+      assert.match(payload.instructions, /고정된 조건과 바뀐 조건을 구분/);
       assert.equal(payload.input[0].content, opening);
       assert.equal(payload.input.at(-1).content, request.question);
       assert.equal(payload.text.format.name, 'korean_nonfiction_reading_turn');

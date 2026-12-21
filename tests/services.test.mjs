@@ -82,7 +82,15 @@ test('quick Korean gives a complete answer for each intent using the correspondi
       const content = '[첨부 문제]\n' + JSON.stringify({
         fileName: '국어.txt', context: '지문과 문항', subject: '국어', genre, intent
       });
-      const {instructions} = chatInput({mode: 'solve', messages: [{role: 'user', content}]});
+      const first = {role: 'user', content};
+      const {instructions} = chatInput({mode: 'solve', messages: [first]});
+      if (genre === '비문학') {
+        const followup = {role: 'user', content: '같은 금액이라면 왜 구입할 수 있는 양이 달라져?'};
+        const next = chatInput({mode: 'solve', messages: [first, {role: 'assistant', content: '첫 해설'}, followup]});
+        assert.match(instructions, /제기한 문제, 중간에 정의한 개념, 그 개념을 처음 문제에 적용한 대목/);
+        assert.match(next.instructions, /고정된 조건과 바뀐 조건을 구분/);
+        assert.deepEqual(next.input.at(-1), followup);
+      }
       assert.match(instructions, expectedGenre);
       assert.match(instructions, expected);
       assert.match(instructions, /필요한 자료만 요청/);
