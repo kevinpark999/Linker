@@ -145,9 +145,14 @@ test('language requests include the versioned skill for the first explanation an
       if (subject !== '국어' || genre !== '비문학' || mode !== 'think') {
         assert.match(instructions, /기본 종결은 ‘~다’, ‘~이다’/);
       }
-      if (subject === '국어' && genre === '문학') assert.match(instructions, /읽을 때 할 생각/);
-      if (subject === '국어' && genre === '비문학') {
+      if (subject === '국어') {
+        assert.match(instructions, /모든 번호마다 원문 → 설명 → 해야 하는 생각/);
+        assert.match(instructions, /번호 바로 옆에 .*큰따옴표 “ ”/);
+        assert.match(instructions, /설명 뒤 한 줄을 비우고 \*\*해야 하는 생각\*\*.*각 번호마다/);
+        assert.match(instructions, /눈여겨볼 원문 표현을 짚고.*무엇을 비교·판단/);
         assert.doesNotMatch(instructions, /읽을 때 할 생각/);
+      }
+      if (subject === '국어' && genre === '비문학') {
         if (mode === 'think') {
           assert.doesNotMatch(instructions, /기본 종결은 ‘~다’, ‘~이다’/);
           assert.match(instructions, /직접 읽어 주듯 짧은 해요체/);
@@ -156,7 +161,7 @@ test('language requests include the versioned skill for the first explanation an
           assert.match(instructions, /A국 통화 ↔ 달러 ↔ B국 통화/);
           assert.match(instructions, /세계에 풀린 달러 ↑.*미국이 보유한 금 ↓/);
         } else {
-          assert.match(instructions, /지문 해설은 핵심을 먼저 말하고/);
+          assert.match(instructions, /글의 흐름에 필요한 대목을 골라/);
         }
       }
     }

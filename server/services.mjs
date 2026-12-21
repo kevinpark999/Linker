@@ -15,6 +15,13 @@ import { quickKoreanInstructions, quickKoreanTasks } from './quick-korean-study.
 import { languageSkill } from './study-skills.mjs';
 import { studyExplanationStyle } from './study-explanation-style.mjs';
 
+const koreanPassageFormat = [
+  '국어 지문을 읽는 답변에서는 모든 번호마다 원문 → 설명 → 해야 하는 생각 순서로 제시한다. 번호 바로 옆에 해당 대목의 원문을 큰따옴표 “ ”로 감싸고, 원문 문장과 시의 줄바꿈을 보존한다.',
+  '설명은 원문의 의미와 관계를 짧게 풀어 쓴다. 설명 뒤 한 줄을 비우고 **해야 하는 생각**으로 시작하는 별도 문단을 각 번호마다 한 번 둔다. 원문과 설명에는 이름표를 붙이지 않는다.',
+  '해야 하는 생각에는 지금 눈여겨볼 원문 표현을 짚고, 그 단서로 앞의 무엇과 연결하거나 무엇을 비교·판단해야 하는지 한두 문장으로 안내한다. 지금까지 읽은 범위에서 판단하며, 아직 답이 드러나지 않았으면 무엇을 확인할지 짚는다. 앞서 남긴 질문의 답이 드러나면 새 근거를 연결한다.',
+  '이 형식은 첫 읽기와 이어 읽기에 사용한다. 특정 표현이나 개념만 묻는 질문, 문항 해설, 자료 요청에는 그 요청에 바로 답한다.'
+].join('\n');
+
 const schoolTypes = new Set(['중학교', '고등학교', '졸업 / N수', '기타']);
 const grades = new Set(['1학년', '2학년', '3학년']);
 const abilities = new Set(['최상위', '상위', '중위', '하위']);
@@ -136,6 +143,7 @@ export function chatInput(body) {
       ' 첫 사용자 메시지가 [첨부 문제]로 시작하면 context의 조건으로 곧바로 정답과 풀이를 제시한다. response에 학생이 직접 쓴 요청이 있으면 그 요청에 먼저 답한다. 핵심 조건이 판독되지 않았으면 필요한 부분만 확인하고 빈 조건을 추측하지 않는다. 첨부 내용을 그대로 반복하지 않는다.'))) +
       (readingGuide ? '\n\n' + (english ? readingGuide.replace('수능 국어', '수능 영어') : readingGuide) : '') +
       (skillInstructions ? skillInstructions + '\n\n' : '') +
+      (subject === '국어' ? koreanPassageFormat + '\n\n' : '') +
       (guidedNonfiction ? '' : '\n\n' + studyExplanationStyle + '\n\n') +
       (english && reading && readingGenre === '비문학' ? '\n\n' + englishNonfictionFormat +
         (material.readingDepth ? '\n선택한 자료의 독해 유형은 ' +

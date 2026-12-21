@@ -301,9 +301,6 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
         turn = readLiteratureContinuation(literatureContinuation, continuationContext, continuationSecret);
         if (!turn && waitForLiterature === true) return {status: 202, body: {awaitingLiterature: true}};
       }
-      if (material.subject === '국어') {
-        input.instructions += '\nreply에서 번호가 붙은 원문 대목을 해설할 때, 첫 대목의 해설 뒤에 빈 줄을 두고 **읽을 때 할 생각**으로 시작하는 별도 줄을 반드시 넣는다. 뒤 대목에서 앞 읽기 질문의 답이 드러나면 새 원문 표현을 짚어 그 답부터 연결한다. 원문 대목을 제시하지 않는 문항 답변이나 자료 요청에는 이 줄을 붙이지 않는다.';
-      }
       if (choice) input.instructions += '\n학생은 직전 이해 확인에서 정답을 선택했다. 앱이 정답 근거를 먼저 보여 준다. reply는 그 다음 대목 원문과 해설부터 시작한다. 소설과 수필은 직전 원문에서 바로 이어지는 짧은 대목들에 다음 번호를 붙인다. 같은 사건이나 일화가 계속되면 그 안에서 이어 읽는다. 마지막 대목이었다면 선택한 학습 방식에 따라 문항 해설을 시작하거나 지문 읽기를 마친다. 완료한 부분을 반복하거나 진행 여부를 다시 묻지 않는다.';
       const sources = [JSON.parse(firstQuestion.slice(studyOpeningPrefix(firstQuestion).length)).context,
         ...messages.slice(2).filter(message => message.role === 'user').map(message => message.content)];
