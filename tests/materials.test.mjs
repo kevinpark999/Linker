@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {validateImage, validatePDF, readMaterial, classifyMaterial, classifyTextHeader, classifyTextMaterial, checkOpeningMaterial, findProblem, groupMaterialPages, joinMaterialPages, materialFocus, materialReadFailure} from '../server/materials.mjs';
+import {validateImage, validatePDF, readMaterial, readKoreanCrop, classifyMaterial, classifyTextHeader, classifyTextMaterial, checkOpeningMaterial, findProblem, groupMaterialPages, joinMaterialPages, materialFocus, materialReadFailure} from '../server/materials.mjs';
 import {checkedStudyProblem, studyProblemContext} from '../server/study-math.mjs';
 
 const mock = (answer, annotations = []) => async (_, options) => {
@@ -28,6 +28,20 @@ test('attachment accepts actual image bytes and rejects URLs, spoofing and overs
   assert.equal(validateImage({image: 'https://internal.example/photo'}), null);
   assert.equal(validateImage({image: 'data:image/png;base64,' + Buffer.from('this is not an image').toString('base64')}), null);
   assert.equal(validateImage({image: 'data:image/png;base64,' + 'A'.repeat(2800000)}), null);
+});
+
+test('Korean crop transcription keeps only valid bounds and never infers obscured text', async () => {
+  const image = 'data:image/png;base64,' + Buffer.from([137,80,78,71,13,10,26,10,0,0,0,0]).toString('base64');
+  const crop = {text: '첫 줄\n[판독 불가 1]\n[판독 불가 2]', gaps: [{start: 100, end: 150}, {start: 900, end: 1100}]};
+  const first = await readKoreanCrop(image, false, async (url, options) => {
+    const request = JSON.parse(options.body);
+    assert.equal(request.input[0].content[0].image_url, image);
+    assert.match(request.instructions, /읽을 수 없는 글자는 추측하지 않는다/);
+    return mock(JSON.stringify(crop))(url, options);
+  });
+  assert.deepEqual(first, {text: crop.text, gaps: [{start: 100, end: 150}, null]});
+  assert.deepEqual(await readKoreanCrop(image, true, mock('{"text":"[판독 불가]","gaps":[]}')),
+    {text: '[판독 불가]', gaps: []});
 });
 
 test('joined originals retain later conditions and keep supplied work out of numeric verification', async () => {

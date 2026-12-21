@@ -470,6 +470,16 @@
           const pages = await Promise.all(members.map(member => batchPage(member, options, focus)));
           return post('/api/material', {action: 'join-pages', pages, focus}, options);
         },
+        async readKoreanColumns(options, trySingleColumn) {
+          const crops = await Promise.all(members.map(member => member.readKoreanColumns?.(options, trySingleColumn)));
+          if (!crops.some(crop => crop?.text)) return null;
+          const pages = await Promise.all(members.map((member, index) => crops[index]?.text
+            ? {name: batchItemLabel(member).slice(0, 160), text: crops[index].text}
+            : batchPage(member, options)));
+          const joined = await post('/api/material', {action: 'join-pages', pages}, options);
+          return {text: joined.text, unclearRegions: crops.flatMap((crop, index) =>
+            (crop?.unclearRegions ?? []).map(region => `${pages[index].name} ${region}`))};
+        },
         release() {
           for (const member of members) {
             const source = member.source ?? member;
@@ -530,8 +540,8 @@
         uploads.delete(problem);
       } else if (problem && !turns) {
         const source = problem.source ?? problem;
-        const {file, image, sample, classify, read, release, classification} = source;
-        const queued = {file, image, sample, classify, read, release, selection: problem.selection,
+        const {file, image, sample, classify, read, readKoreanColumns, release, classification} = source;
+        const queued = {file, image, sample, classify, read, readKoreanColumns, release, selection: problem.selection,
           draft: input.value.trim() || directInput.value.trim(),
           classification: classification?.text ? classification : undefined};
         const remaining = batch?.items.filter(item => !batch.done.has(item)) ?? [source];
@@ -705,6 +715,33 @@
       }
       return item.recognition;
     }
+    function startKoreanColumns(item, signal) {
+      const source = item.source ?? item;
+      if (!source.readKoreanColumns) return null;
+      source.columnReading ??= source.readKoreanColumns({signal}).catch(() => null);
+      return source.columnReading;
+    }
+    async function koreanOpening(item, original, signal) {
+      if (item.classification.subject !== '국어') return original;
+      const source = item.source ?? item;
+      if (!source.readKoreanColumns) return original;
+      let cropped = await startKoreanColumns(item, signal);
+      if (!cropped && !item.section && (!original.text || original.text.includes('[판독 불가]')) && !signal.aborted) {
+        source.singleColumnReading ??= source.readKoreanColumns({signal}, true).catch(() => null);
+        cropped = await source.singleColumnReading;
+      }
+      if (!cropped?.text || signal.aborted) return original;
+      if (!cropped.text.replaceAll('[판독 불가]', '').trim()) return original.text?.trim() ? original :
+        {...original, error: undefined, ...cropped};
+      if (cropped.text.length > (item.section ? 3000 : 3700)) return original;
+      if (!item.section) return {...original, error: undefined, ...cropped};
+      // The full page still supplies section IDs. Apply the selected ID to the clearer transcript.
+      try {
+        const selected = await post('/api/material', {text: cropped.text, section: item.section}, {signal});
+        return selected.text ? {...original, error: undefined, ...selected,
+          unclearRegions: selected.text.includes('[판독 불가]') ? cropped.unclearRegions : []} : original;
+      } catch { return original; }
+    }
     function showOpeningReadError(item, error) {
       item.replaceUnclear = error?.code === 'UNCLEAR_SOURCE';
       item.recognition = null;
@@ -714,7 +751,7 @@
     }
     function prepareFirstPassage(item, context, signal) {
       if (mode !== 'think' || batch || item.request && !['passage', 'both'].includes(item.request.intent) ||
-          !context || item.classification?.subject !== '국어' ||
+          !context || context.includes('[판독 불가]') || item.classification?.subject !== '국어' ||
           item.classification.genre !== '비문학') return;
       const question = openingQuestion(item, context, {intent: 'passage', response: '지문 해설'});
       if (question.length > 4000) return;
@@ -753,7 +790,9 @@
     async function verifyMissingMaterial(item, request, recognized, missing, signal) {
       update('이미 올린 자료에서 빠진 부분을 다시 확인하고 있어요.');
       const focus = {intent: request.intent, response: request.response, verifyMissing: missing, recognized};
-      const results = await Promise.allSettled([...(item.members ?? [item]), ...(request.sources ?? [])]
+      const retaking = request.unclearRegions?.length && /판독 불가|판독하기/u.test(missing);
+      const sources = retaking ? (request.sources ?? []) : [...(item.members ?? [item]), ...(request.sources ?? [])];
+      const results = await Promise.allSettled(sources
         .map(source => source.read({signal}, source.section, {
           ...focus, subject: source.classification?.subject ?? item.classification.subject
         })));
@@ -763,8 +802,10 @@
         .map(value => value.text);
       const unclear = results.find(result => result.status === 'rejected' && result.reason?.code === 'UNCLEAR_SOURCE');
       if (unclear && !found.length) throw unclear.reason;
-      return {missing: absent ? verified.find(value => value.missing)?.missing || missing : '',
-        checkedOriginal: !absent, found: [...new Set(found)].join('\n\n')};
+      const needsRetake = retaking && !found.length;
+      return {missing: needsRetake ? `${request.unclearRegions.join(', ')} 글씨를 읽기 어려워요. 그 부분만 가까이 찍어 올려 주세요.` :
+        absent ? verified.find(value => value?.missing)?.missing || missing : '',
+        checkedOriginal: !absent && !needsRetake, found: [...new Set(found)].join('\n\n')};
     }
     function showInitialQuestion({subject, genre}) {
       if (subject === '영어') {
@@ -859,7 +900,10 @@
           deadline = setTimeout(() => { item.classification ??= item.hint; resolve(true); }, firstQuestionBudget);
         })]).finally(() => clearTimeout(deadline));
       const recognition = readOpening(item);
-      void recognition.then(result => {
+      void inspection.then(() => {
+        if (problem === item && !signal.aborted && item.classification?.subject === '국어') startKoreanColumns(item, signal);
+      });
+      void recognition.then(async result => {
         if (problem !== item || !enabled) return;
         if (!item.section && result.sections?.length > 1) {
           splitOpening(item, result.sections);
@@ -876,7 +920,8 @@
                 prior?.readingDepth !== item.classification.readingDepth) &&
               (!choices.hidden || !readingChoices.hidden)) showInitialQuestion(item.classification);
         }
-        prepareFirstPassage(item, result.text, signal);
+        const transcript = item.classification?.subject === '국어' ? await koreanOpening(item, result, signal) : result;
+        if (problem === item && !signal.aborted) prepareFirstPassage(item, transcript.text, signal);
       });
       if (!await inspection || problem !== item) return;
       if (preparing || writing) return;
@@ -940,9 +985,11 @@
       preparing = true;
       update('첨부 자료를 분석하고 있어요.');
       scrollToLatest();
-      const result = await readOpening(item);
+      const original = await readOpening(item);
       if (current !== revision || problem !== item) return;
-      const {text, error} = request.text ? {text: request.text} : await finishOpening(item, request, result);
+      const result = request.text ? {text: request.text, unclearRegions: request.unclearRegions} :
+        await koreanOpening(item, original, reading.signal);
+      const {text, error, unclearRegions} = request.text ? result : await finishOpening(item, request, result);
       if (current !== revision || problem !== item) return;
       if (!text) {
         preparing = false;
@@ -950,6 +997,7 @@
         return;
       }
       request.text = text;
+      request.unclearRegions = unclearRegions;
       const {subject} = item.classification;
       const context = [text, ...(request.supplements ?? [])].join('\n\n');
       const encodeQuestion = source => openingQuestion(item, source, request);
@@ -972,6 +1020,15 @@
       }
       if (!turns && subject === '국어' && intent && !request.allowPartial) {
         try {
+          if (unclearRegions?.length && !request.supplements?.length) {
+            request.missing = `${unclearRegions.join(', ')} 글씨를 읽기 어려워요. 그 부분만 가까이 찍어 올려 주세요.`;
+            preparing = false;
+            missingNote.textContent = request.missing;
+            missingChoices.hidden = false;
+            update('');
+            scrollToLatest();
+            return;
+          }
           if (request.checkedContext !== context) {
             update('선택한 해설에 필요한 자료를 확인하고 있어요.');
             const checked = await post('/api/material', {action: 'check-opening', text: context,

@@ -14,8 +14,8 @@
     reader.onerror = () => reject(new Error('파일을 읽지 못했어요. 다시 선택해 주세요.'));
     reader.readAsDataURL(blob);
   });
-  const jpeg = canvas => new Promise((resolve, reject) => canvas.toBlob(
-    blob => blob ? resolve(blob) : reject(new Error('사진을 저장하지 못했어요.')), 'image/jpeg', .85
+  const jpeg = (canvas, quality = .85) => new Promise((resolve, reject) => canvas.toBlob(
+    blob => blob ? resolve(blob) : reject(new Error('사진을 저장하지 못했어요.')), 'image/jpeg', quality
   ));
   async function uploadPDF(file, post, options) {
     let ticket;
@@ -92,6 +92,104 @@
       context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
       const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
       return blob && blob.size <= 2000000 ? dataURL(blob) : null;
+    } finally { bitmap.close(); }
+  }
+
+  function examColumnBoundary(bitmap) {
+    if (bitmap.width / bitmap.height < .54 || bitmap.width / bitmap.height > 1.35) return null;
+    const canvas = make('canvas');
+    const width = canvas.width = 240, height = canvas.height = 320;
+    const context = canvas.getContext('2d', {willReadFrequently: true});
+    context.drawImage(bitmap, 0, 0, width, height);
+    const {data} = context.getImageData(0, 0, width, height);
+    const ink = new Uint16Array(width);
+    const dark = (x, y) => {
+      const i = (y * width + x) * 4;
+      return data[i + 3] > 127 && data[i] + data[i + 1] + data[i + 2] < 495;
+    };
+    const top = 40, bottom = 290;
+    for (let y = top; y < bottom; y++) {
+      for (let x = 20; x < width - 20; x++) if (dark(x, y)) ink[x]++;
+    }
+    const density = (start, end) => {
+      let total = 0;
+      for (let x = start; x < end; x++) total += ink[x];
+      return total / ((end - start) * (bottom - top));
+    };
+    // Look for a clear gutter with text on both sides. A narrow printed divider may run down the gutter.
+    let boundary = null, best = Infinity;
+    for (let x = 104; x <= 136; x++) {
+      const gutter = density(x - 5, x - 1) + density(x + 2, x + 6);
+      const left = density(x - 44, x - 9), right = density(x + 9, x + 44);
+      const score = gutter + Math.abs(x - width / 2) * .0004;
+      if (left >= .028 && right >= .028 && gutter < Math.min(left, right) * .45 && score < best) {
+        boundary = x;
+        best = score;
+      }
+    }
+    return boundary === null ? null : Math.round(bitmap.width * boundary / width);
+  }
+
+  async function examCrop(bitmap, {x, y, width, height}, retry) {
+    const canvas = make('canvas');
+    const limit = retry ? 3800 : 3200;
+    for (const maxSide of [limit, 2400]) {
+      const enlargement = retry && height < 220 ? 2 : 1;
+      const scale = Math.min(enlargement, maxSide / Math.max(width, height));
+      canvas.width = Math.max(1, Math.round(width * scale));
+      canvas.height = Math.max(1, Math.round(height * scale));
+      const context = canvas.getContext('2d');
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(bitmap, x, y, width, height, 0, 0, canvas.width, canvas.height);
+      const blob = await jpeg(canvas, maxSide === limit ? .92 : .84);
+      if (blob.size <= 2000000) return dataURL(blob);
+    }
+    throw new Error('잘라낸 시험지 사진이 너무 커요.');
+  }
+
+  async function koreanExamReading(file, post, options, trySingleColumn) {
+    const bitmap = await createImageBitmap(file);
+    try {
+      const boundary = examColumnBoundary(bitmap);
+      if (!boundary && !trySingleColumn) return null;
+      const {width, height} = bitmap;
+      const regions = boundary ? [
+        {x: 0, y: 0, width: boundary, height, label: '왼쪽 단'},
+        {x: boundary, y: 0, width: width - boundary, height, label: '오른쪽 단'}
+      ] : [{x: 0, y: 0, width, height, label: '사진'}];
+      const read = async (region, retry = false) => {
+        const image = await examCrop(bitmap, region, retry);
+        return post('/api/material', {action: 'read-korean-crop', image, retry}, options);
+      };
+      const columns = await Promise.all(regions.map(region => read(region)));
+      const unresolved = [];
+      const texts = await Promise.all(columns.map(async ({text, gaps}, index) => {
+        const region = regions[index];
+        if (!text?.trim()) return '';
+        const fixes = await Promise.all((gaps ?? []).map(async (gap, position) => {
+          if (!gap) return '';
+          const y = Math.floor(height * gap.start / 1000);
+          const end = Math.ceil(height * gap.end / 1000);
+          const result = await read({...region, y, height: end - y}, true);
+          if (result?.text?.trim() && !/\[(?:판독 불가|첨부 잘림|나머지 생략)/u.test(result.text)) return result.text.trim();
+          const middle = (gap.start + gap.end) / 2;
+          const vertical = middle < 340 ? '상단' : middle < 670 ? '중간' : '하단';
+          unresolved.push({index, position, label: `${region.label} ${vertical}`});
+          return '';
+        }));
+        const repaired = text.replace(/\[판독 불가(?: (\d+))?\]/gu, (_, number) => {
+          const position = number ? Number(number) - 1 : -1;
+          if (fixes[position]) return fixes[position];
+          if (!unresolved.some(gap => gap.index === index && gap.position === position)) {
+            unresolved.push({index, position, label: region.label});
+          }
+          return '[판독 불가]';
+        });
+        return repaired;
+      }));
+      unresolved.sort((a, b) => a.index - b.index || a.position - b.position);
+      return {text: texts.filter(Boolean).join('\n\n'), unclearRegions: [...new Set(unresolved.map(region => region.label))]};
     } finally { bitmap.close(); }
   }
 
@@ -244,6 +342,7 @@
       const fullImage = () => original ??= imageData(file).catch(error => { original = null; throw error; });
       return {
         file, image: true,
+        readKoreanColumns: (options, trySingleColumn = false) => koreanExamReading(file, post, options, trySingleColumn),
         classify: async options => post('/api/material', {image: await imageHeader(file).catch(fullImage), headerOnly: true}, options),
         async read(options, section, focus, inspect) {
           const enlarged = focus?.verifyMissing && focus.subject === '국어'

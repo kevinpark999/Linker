@@ -95,6 +95,54 @@ test('only a Korean source recheck enlarges small images and falls back above th
   assert.equal(await staged[0].read({}, undefined, focus), 'original');
 });
 
+test('Korean exam photos read original columns in order and retry only failed rows', async () => {
+  const window = {};
+  const source = fs.readFileSync('output/material-input.js', 'utf8')
+    .replace('  window.linkerMaterial =', '  window.koreanExamReading = koreanExamReading;\n  window.linkerMaterial =');
+  const draws = [];
+  const pixels = new Uint8ClampedArray(240 * 320 * 4).fill(255);
+  const paint = (start, end, from, to) => {
+    for (let y = from; y < to; y++) for (let x = start; x < end; x++) {
+      const i = (y * 240 + x) * 4;
+      pixels.fill(45, i, i + 3);
+    }
+  };
+  for (let y = 45; y < 280; y += 10) {
+    paint(22, 111, y, y + 2);
+    paint(129, 215, y, y + 2);
+  }
+  paint(120, 121, 43, 286);
+  const document = {addEventListener() {}, createElement() {
+    let bounds;
+    return {getContext: () => ({fillRect() {}, drawImage(_, ...args) { bounds = args.slice(0, 4); },
+      getImageData: () => ({data: pixels})}), toBlob(callback) { draws.push(bounds); callback({bounds, size: 200}); }};
+  }};
+  class FileReader {
+    readAsDataURL(blob) { this.result = blob.bounds; this.onload(); }
+  }
+  let closed = 0;
+  vm.runInNewContext(source, {window, document, FileReader,
+    createImageBitmap: async () => ({width: 2400, height: 3200, close() { closed++; }})});
+  for (const retryText of ['복구된 한 줄', '[판독 불가]']) {
+    draws.length = 0;
+    const post = async (url, {action, image: [x], retry}) => {
+      assert.equal(url, '/api/material');
+      assert.equal(action, 'read-korean-crop');
+      if (retry) return {text: retryText};
+      return !x ? {text: '왼쪽 앞\n[판독 불가 1]\n왼쪽 뒤', gaps: [{start: 125, end: 175}]} :
+        {text: '오른쪽 전체', gaps: []};
+    };
+    const result = await window.koreanExamReading({}, post, {}, false);
+    assert.deepEqual(draws, [[0, 0, 1200, 3200], [1200, 0, 1200, 3200], [0, 400, 1200, 160]]);
+    assert.equal(result.text, `왼쪽 앞\n${retryText}\n왼쪽 뒤\n\n오른쪽 전체`);
+    assert.deepEqual([...result.unclearRegions], retryText === '[판독 불가]' ? ['왼쪽 단 상단'] : []);
+  }
+  pixels.fill(255);
+  for (let y = 45; y < 280; y += 10) paint(22, 215, y, y + 2);
+  assert.equal(await window.koreanExamReading({}, () => assert.fail('No split for a single column'), {}, false), null);
+  assert.equal(closed, 3);
+});
+
 test('multipart PDF uploads overlap and finish in file order', async () => {
   class FileReader {
     async readAsDataURL(blob) {
@@ -620,6 +668,29 @@ test('Korean classification and transcription begin together, and the opening ne
   assert.deepEqual(reading.children.slice(1, 4).map(node => node.textContent), ['지문 해설', '지문 해설과 문제 해설', '문제 해설만']);
   assert.equal(readingStarted, true);
   finishReading({text: '자료 내용'});
+});
+
+test('a Korean column recheck does not hold the opening question and asks for the failed region', async () => {
+  const {material, nodes} = setupAttachmentChat(() => assert.fail('Do not submit unreadable text'));
+  const reading = nodes.find(node => node.className === 'reading-choices');
+  const gate = nodes.find(node => node.className === 'reading-choices question-entrance');
+  const columns = Promise.withResolvers();
+  let calls = 0;
+  material.stage({file: {name: '국어 시험지.jpg'}, image: 'image-data',
+    classify: async () => ({subject: '국어', genre: '비문학'}),
+    read: async () => ({subject: '국어', genre: '비문학', text: '전체 사진 인식문'}),
+    readKoreanColumns: () => { calls++; return columns.promise; }});
+  await new Promise(setImmediate);
+  assert.equal(reading.hidden, false);
+  assert.equal(calls, 1);
+  const selected = reading.children[1].handlers.click();
+  await new Promise(setImmediate);
+  assert.equal(gate.hidden, true);
+  columns.resolve({text: '인식한 앞부분\n[판독 불가]', unclearRegions: ['오른쪽 단 중간']});
+  await selected;
+  assert.equal(gate.hidden, false);
+  assert.match(gate.children[0].textContent, /오른쪽 단 중간.*그 부분만 가까이 찍어/);
+  assert.equal(calls, 1);
 });
 
 test('a math photo with an inconclusive header shows math choices once the problem is recognized', async () => {
