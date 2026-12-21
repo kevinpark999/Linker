@@ -319,7 +319,7 @@ async function askEnglishSentenceReply(input, material, question, fetcher) {
   const [readingResult, solutionResult] = await Promise.all([reading, solving]);
   const problem = solutionResult ? formatEnglishSentenceSolution(JSON.parse(solutionResult.answer), question) : '';
   const draft = readingResult?.answer ?? JSON.stringify({title: '', passages: [], summary: ''});
-  return formatEnglishReadingResponse(draft, {sourceSentences: read ? sentences : [], checkedProblem: problem});
+  return formatEnglishReadingResponse(draft, {sourceSentences: read ? sentences : [], checkedProblem: problem, structured: true});
 }
 
 export async function askStudyReply(input, mode, fetcher = fetch, onDelta, onReadingComplete) {
@@ -363,23 +363,24 @@ export async function askStudyReply(input, mode, fetcher = fetch, onDelta, onRea
   }
   if (englishReading) {
     const simple = material.readingDepth === 'simple';
+    const structured = material.readingDepth === 'structured';
     const fullReading = first && !paragraphReading && readsPassage;
     const startsPartialReading = first && paragraphReading && readsPassage;
     const blank = completeEnglishBlank(context);
     const complete = fullReading && blank && !material.allowPartial;
     const requireSections = fullReading && !simple && !material.allowPartial &&
-      (Boolean(complete && material.readingDepth === 'structured') ||
+      (Boolean(complete && structured) ||
         sourceHasReadingSections(context.split(/^[ \t]*①[ \t]+/mu, 1)[0]));
     const mustSolve = fullReading && !material.allowPartial && (autoEnglish || material.intent === 'both') && completeEnglishReadingQuestion(context);
     const scope = [
-      simple && '광고·안내문의 전체 원문을 대목 번호 없이 passages 한 항목의 original에 옮긴다. PART, Directions, 문항 범위 안내, 문항, 선지는 본문에 섞지 않는다. explanation에는 지문에 나온 사실을 내용별 짧은 글머리표로 설명한다. connection에는 학생이 어느 항목의 어떤 조건·날짜·수치를 찾아 무엇과 대조해야 하는지 짧게 적는다. 글의 구조를 분석하거나 다음 내용을 예상할 필요는 없다. summary는 빈 문자열로 둔다. 학생이 문항도 요청했다면 problem에 각 문항의 정답과 지문 근거를 적는다.',
+      simple && '광고·안내문의 전체 원문을 대목 번호 없이 passages 한 항목의 original에 옮긴다. PART, Directions, 문항 범위 안내, 문항, 선지는 본문에 섞지 않는다. explanation에는 지문에 나온 사실을 내용별 짧은 글머리표로 설명한다. 앞뒤 연결, 구조 분석, 읽을 초점 예측, 문단 요약은 요구하지 않는다. summary는 빈 문자열로 둔다. 학생이 문항도 요청했다면 problem에 각 문항의 정답과 지문 근거를 적는다.',
       !first && '최신 질문이 가리키는 항목에 먼저 답한다. 이어 읽기를 요청하면 직전 번호 다음부터 새 원문과 해설만 쓴다. 이미 읽은 대목을 반복하지 않는다. 표현의 뜻·문장 구조·특정 선지만 물었다면 지문 전체를 반복하지 말고 해당 부분만 직접 해설한다.',
       paragraphReading && '지문 읽기 요청이면 이번에 읽을 한 문단만 여러 대목으로 나눈다. 처음에는 첫 문단만, 후속 읽기는 직전 원문 다음 문단만 보여 준다. 지문과 문항을 함께 요청받았어도 마지막 문단을 읽기 전에는 problem을 비운다. 특정 문항을 직접 물으면 그 문항에 답한다.',
       !fullReading && '특정 표현이나 개념에 직접 답할 때만 lead에 답을 적는다. 지문을 읽거나 이어 읽을 때에는 인사, 예고, 서론 없이 원문부터 제시하고 lead를 비운다. startAt은 이어 읽을 때 이전에 마지막으로 표시한 대목 번호의 다음 숫자이고, 새 읽기나 대목을 보여 주지 않을 때는 1이다.',
       '첨부 요청이나 도움 선택은 표시하지 않는다. 정답을 확정할 수 없는 이유는 짧게 적고 자료 제출을 요청하지 않는다.',
       first && autoEnglish && 'passages에는 읽을 수 있는 지문 전체를, problem에는 제공된 모든 문항의 해설을 담는다. 지문 없이 문항만 있으면 passages를 비운다. 이번 응답에서 확인할 수 있는 범위를 마쳤으면 complete는 true다.'
     ].filter(Boolean).join('\n');
-    const request = {...input, instructions: input.instructions + '\n\n' + englishReadingResponseInstructions +
+    const request = {...input, instructions: input.instructions + '\n\n' + englishReadingResponseInstructions(structured) +
       (scope ? '\n' + scope : '') +
       (complete ? (blank.summary
         ? '\n빈칸 (A), (B)는 본문과 별도로 주어진 요약문에 있다. 원문 대목에는 본문만 끝까지 싣고, 요약문과 각 빈칸은 문제 해설 차례에 다룬다.'
@@ -390,11 +391,11 @@ export async function askStudyReply(input, mode, fetcher = fetch, onDelta, onRea
       ...(configuredGPTModel() === 'gpt-6-luna' && {reasoning: {effort: 'low'}})};
     const incomplete = reply => (requireSections && reply.sectionCount < 2) ||
       (complete && !blank.summary && !reply.hasBlank) || (mustSolve && !reply.hasAllChoices);
-    let reply = formatEnglishReadingResponse(await askGPT(request, fetcher), {simple});
+    let reply = formatEnglishReadingResponse(await askGPT(request, fetcher), {simple, structured});
     if (incomplete(reply)) {
       reply = formatEnglishReadingResponse(await askGPT({...request, instructions: request.instructions +
         (simple ? '\n답변을 다시 작성한다. 원문은 한 항목에 싣고 요청한 문항의 판단 근거를 모두 해설한다.'
-          : '\n답변을 처음부터 다시 작성한다. 본문을 두 대목 이상으로 나눠 끝까지 해설한다. 요청에 문제 해설이 있으면 선지 판단까지 같은 응답에 담는다.')}, fetcher), {simple});
+          : '\n답변을 처음부터 다시 작성한다. 본문을 두 대목 이상으로 나눠 끝까지 해설한다. 요청에 문제 해설이 있으면 선지 판단까지 같은 응답에 담는다.')}, fetcher), {simple, structured});
       if (incomplete(reply)) throw new Error('English reading response incomplete');
     }
     const {answer, title, complete: finished} = reply;
