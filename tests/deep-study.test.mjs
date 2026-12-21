@@ -349,7 +349,7 @@ test('a prepared nonfiction opening can be saved for either reading choice with 
   const {body: {prepared}} = await prepareStudyOpening('student', question('passage'), async (_, options) => {
     const {instructions} = JSON.parse(options.body);
     assert.match(instructions, /첫 문단의 원문과 해설에 집중/);
-    assert.match(instructions, /인과의 중간 단계가 지문에 있으면 함께 짚는다/);
+    assert.match(instructions, /어떤 조건과 과정이 결과를 만드는지/);
     assert.doesNotMatch(instructions, /읽을 때 할 생각/);
     assert.ok(instructions.includes(profile.learningStyle));
     assert.ok(instructions.includes(profile.learningStyleFeedback));
@@ -440,13 +440,13 @@ test('nonfiction deep study keeps its reading task and answers without the math 
     const result = await studyChat(db, 'student', request, async (_, {body}) => {
       const payload = JSON.parse(body);
       assert.match(payload.instructions, /지문을 처음부터 함께 읽는 해설을 진행한 뒤 문제를 해설/);
-      assert.match(payload.instructions, /읽는 도중 학생이 질문하면 먼저 질문에 직접 답한다/);
-      assert.match(payload.instructions, /처음 질문을 남겨 둔 채 지금 필요한 개념을 파악한다/);
+      assert.match(payload.instructions, /도중에 질문하면 물은 내용에 먼저 답해요/);
+      assert.match(payload.instructions, /확인한 쪽과 남은 쪽을 짚어요/);
       assert.match(payload.instructions, /고정된 조건과 바뀐 조건을 구분/);
       assert.equal(payload.input[0].content, opening);
       assert.equal(payload.input.at(-1).content, request.question);
       assert.equal(payload.text.format.name, 'korean_nonfiction_reading_turn');
-      assert.match(payload.instructions, /학생이 속으로 할 질문을 실제 의문문으로 한 번 적는다/);
+      assert.match(payload.instructions, /위 비문학 스킬의 예시와 같은 배치로 이번 자료의 해설만/);
       return modelOutput({reply: answer, title: '비문학 지문', complete: request === followup});
     });
     assert.equal(result.status, 200);

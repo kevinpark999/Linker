@@ -134,8 +134,7 @@ export function chatInput(body) {
       ' 첫 사용자 메시지가 [첨부 문제]로 시작하면 context의 조건으로 곧바로 정답과 풀이를 제시한다. response에 학생이 직접 쓴 요청이 있으면 그 요청에 먼저 답한다. 핵심 조건이 판독되지 않았으면 필요한 부분만 확인하고 빈 조건을 추측하지 않는다. 첨부 내용을 그대로 반복하지 않는다.'))) +
       (readingGuide ? '\n\n' + (english ? readingGuide.replace('수능 국어', '수능 영어') : readingGuide) : '') +
       (skillInstructions ? skillInstructions + '\n\n' : '') +
-      '\n\n' + studyExplanationStyle + '\n\n' +
-      (guidedNonfiction ? '국어 비문학 함께 읽기에서는 앞의 공통 종결 지침보다 선택한 스킬의 해요체와 원문·해설 배치가 우선한다. 원문 뜻만 바꿔 말하고 끝내지 말고, 해당 표현을 본 학생이 바로 할 읽기 생각을 앞뒤 근거와 연결해 안내한다.\n' : '') +
+      (guidedNonfiction ? '' : '\n\n' + studyExplanationStyle + '\n\n') +
       (english && reading && readingGenre === '비문학' ? '\n\n' + englishNonfictionFormat +
         (material.readingDepth ? '\n선택한 자료의 독해 유형은 ' +
           (material.readingDepth === 'simple' ? '간단한 지문' : '글의 구조를 파악해야 하는 지문') + '이다.' : '') : '') +
@@ -329,10 +328,7 @@ export async function askStudyReply(input, mode, fetcher = fetch, onDelta, onRea
   if (mode === 'think' && material?.subject === '국어' && material.genre === '비문학' &&
       ['passage', 'both'].includes(material.intent) && onReadingComplete) {
     const request = {...input, instructions: input.instructions +
-      '\n이번 답변이 함께 읽기라면 reply를 번호와 원문으로 시작하고, 각 대목 아래에 학생이 할 읽기 생각을 해요체로 쓰며 번호 사이에 ---를 둔다. ' +
-      '글이 무엇을 판단할지 먼저 꺼내고 기준은 뒤에서 밝히는 경우, 앞 대목 해설에 학생이 속으로 할 질문을 실제 의문문으로 한 번 적는다. ' +
-      '기준이 나오는 대목에서는 그 질문에 대한 답이 지금 원문의 어느 표현인지 명시한다. 예를 들어 *무엇을 기준으로 뜻을 파악하지?*를 남긴 뒤, 다음 대목에서 “그 질문에 대한 단서가 바로 **‘일상적 의미’**예요”라고 연결하는 식이다. ' +
-      '앞 문단에서 나눈 두 갈래나 그려 둔 도식이 현재 문단에서 다시 쓰이면, 새 표현을 짚으면서 앞의 어느 갈래나 구조가 어떻게 바뀌는지 보여 준다. 직접 질문에만 답할 때는 이 서식을 강제하지 않는다. ' +
+      '\nreply에는 위 비문학 스킬의 예시와 같은 배치로 이번 자료의 해설만 쓴다. ' +
       '학습 제목은 별도 title에 쓰고 reply에 제목용 표시는 쓰지 않는다. complete는 선택한 해설을 모두 마쳤을 때만 true다. 뒤에 읽을 문단이나 요청한 문항 해설이 남아 있거나 추가 자료를 기다리면 false다.',
       text: {format: {type: 'json_schema', name: 'korean_nonfiction_reading_turn', strict: true, schema: {
         type: 'object', additionalProperties: false, required: ['reply', 'title', 'complete'],

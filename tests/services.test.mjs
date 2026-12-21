@@ -34,9 +34,9 @@ test('deep nonfiction uses the chosen task with guided reading', () => {
     assert.match(input.instructions, /지문만 있고 문제 해설을 원하면 문제를 올려 달라고/);
     assert.match(input.instructions, /문제만 있고 지문 해설을 원하면 문제와 함께 제시된 지문을 올려 달라고/);
     assert.match(input.instructions, /빠진 자료를 받으면 이미 올린 자료와 함께 사용/);
-    assert.match(input.instructions, /번호 바로 옆에 해당 원문 문장/);
-    assert.match(input.instructions, /현재 읽는 부분과 그 앞에서 확인한 내용만/);
-    assert.match(input.instructions, /읽는 도중 학생이 질문하면 먼저 질문에 직접 답한다/);
+    assert.match(input.instructions, /바로 옆에 원문 문장이나 앞뒤 관계/);
+    assert.match(input.instructions, /아직 읽지 않은 내용은 근거로 쓰지 않아요/);
+    assert.match(input.instructions, /도중에 질문하면 물은 내용에 먼저 답해요/);
     assert.match(input.instructions, /특정 문항·선지를 직접 물으면 그 문제부터 답한다/);
     assert.doesNotMatch(input.instructions, /곧바로 정답과 풀이를 제시/);
   }
@@ -72,7 +72,7 @@ test('inquiry reuses the first attachment and distinguishes evidence, concepts, 
 });
 
 test('quick Korean gives a complete answer for each intent using the corresponding genre', () => {
-  for (const [genre, expectedGenre] of [['비문학', /정의·조건·대조·인과/], ['문학', /화자의 상황과 태도/]]) {
+  for (const [genre, expectedGenre] of [['비문학', /앞의 조건이나 구조에서 무엇이 바뀌는지/], ['문학', /화자의 상황과 태도/]]) {
     for (const [intent, expected] of [
       ['passage', /지문의 핵심과 전개를 같은 응답에서/],
       ['both', /같은 응답에서 문항 정답과 근거/],
@@ -87,7 +87,7 @@ test('quick Korean gives a complete answer for each intent using the correspondi
       if (genre === '비문학') {
         const followup = {role: 'user', content: '같은 금액이라면 왜 구입할 수 있는 양이 달라져?'};
         const next = chatInput({mode: 'solve', messages: [first, {role: 'assistant', content: '첫 해설'}, followup]});
-        assert.match(instructions, /제기한 문제, 중간에 정의한 개념, 그 개념을 처음 문제에 적용한 대목/);
+        assert.match(instructions, /앞의 질문과 뒤의 설명이 어떻게 이어지는지/);
         assert.match(next.instructions, /고정된 조건과 바뀐 조건을 구분/);
         assert.deepEqual(next.input.at(-1), followup);
       }
@@ -142,20 +142,21 @@ test('language requests include the versioned skill for the first explanation an
       {role: 'user', content: '이 표현의 의미가 뭐예요?'}]]) {
       const {instructions} = chatInput({mode, messages});
       assert.ok(instructions.includes(skill));
-      assert.match(instructions, /기본 종결은 ‘~다’, ‘~이다’/);
+      if (subject !== '국어' || genre !== '비문학' || mode !== 'think') {
+        assert.match(instructions, /기본 종결은 ‘~다’, ‘~이다’/);
+      }
       if (subject === '국어' && genre === '문학') assert.match(instructions, /읽을 때 할 생각/);
       if (subject === '국어' && genre === '비문학') {
         assert.doesNotMatch(instructions, /읽을 때 할 생각/);
-        assert.match(instructions, /판단의 근거가 되는 원문 표현/);
-        assert.match(instructions, /앞 진술의 .*범위.*제한/);
         if (mode === 'think') {
-          assert.match(instructions, /스킬의 해요체와 원문·해설 배치가 우선/);
-          assert.match(instructions, /어느 표현에서 앞 문단의 어떤 질문·조건·대비를 떠올릴지/);
-          assert.match(instructions, /바뀌는 대목은 처음 구조를 한 줄로 그린 뒤/);
-          assert.match(instructions, /확인한 쪽과 남은 질문을 구체적으로/);
-          assert.match(instructions, /그 기준이 실제로 제시되는 대목에서는 앞 질문을 다시 불러오고/);
+          assert.doesNotMatch(instructions, /기본 종결은 ‘~다’, ‘~이다’/);
+          assert.match(instructions, /직접 읽어 주듯 짧은 해요체/);
+          assert.match(instructions, /국제 유동성 확보와 달러화의 신뢰도 간의 문제/);
+          assert.match(instructions, /A국 통화 ↔ 금 ↔ B국 통화/);
+          assert.match(instructions, /A국 통화 ↔ 달러 ↔ B국 통화/);
+          assert.match(instructions, /세계에 풀린 달러 ↑.*미국이 보유한 금 ↓/);
         } else {
-          assert.doesNotMatch(instructions, /스킬의 해요체와 원문·해설 배치가 우선/);
+          assert.match(instructions, /지문 해설은 핵심을 먼저 말하고/);
         }
       }
     }
