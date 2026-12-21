@@ -981,7 +981,9 @@ test('both English modes explain partial attachments immediately and leave the c
     const question = JSON.parse(requests[0].question.split('\n')[1]);
     assert.equal(question.context, source.text);
     assert.equal(question.response, '');
+    assert.equal(question.intent, 'all');
     assert.equal(nodes.find(node => node.className === 'reading-choices').hidden, true);
+    assert.equal(nodes.find(node => node.className === 'reading-choices batch-choices').hidden, true);
     assert.equal(nodes.some(node => node.className === 'reading-choices lesson-actions'), false);
     const input = fields.get('.message');
     assert.equal(input.hidden, false);
@@ -994,17 +996,21 @@ test('both English modes explain partial attachments immediately and leave the c
   }
 });
 
-test('independent English passages in one file or multiple files start in order without choices', async () => {
+test('independent English passages show only the material chooser before an explanation', async () => {
   const texts = ['The first passage.', 'The second passage.'];
-  const classification = {subject: '영어', genre: '비문학'};
-  for (const groups of [null, [[0], [1]], []]) {
+  for (const {mode, groups, genre} of [
+    {mode: 'think', groups: null, genre: '문학'},
+    {mode: 'solve', groups: [[0], [1]], genre: '비문학'},
+    {mode: 'think', groups: [], genre: '문법·어휘'}
+  ]) {
+    const classification = {subject: '영어', genre};
     const requests = [];
     const {material, nodes} = setupAttachmentChat(async (_, request) => {
-      if (request.action === 'group-pages') return {groups, englishPages: [0, 1]};
+      if (request.action === 'group-pages') return {groups};
       assert.equal(nodes.find(node => node.className === 'reading-choices batch-choices').hidden, true);
       requests.push(JSON.parse(request.question.split('\n')[1]));
       return {position: 1, answer: '해설', readingComplete: true};
-    });
+    }, undefined, () => assert.fail('English starts directly after choosing a source'), mode);
     if (groups) {
       material.stageBatch(texts.map((text, index) => ({file: {name: `scan-${index}.jpg`}, image: 'image-data',
         classify: async () => classification, read: async () => ({...classification, text})})));
@@ -1017,17 +1023,33 @@ test('independent English passages in one file or multiple files start in order 
     await new Promise(setImmediate);
     const chooser = nodes.find(node => node.className === 'reading-choices batch-choices');
     const readingChoices = nodes.find(node => node.className === 'reading-choices');
+    assert.equal(chooser.hidden, false);
+    assert.equal(requests.length, 0);
     assert.equal(readingChoices.hidden, true);
-    assert.deepEqual(requests.map(request => request.context), texts);
-    assert.ok(requests.every(request => request.intent === 'all'));
+
+    if (groups?.length === 0) {
+      chooser.children.at(-1).handlers.click();
+      await new Promise(setImmediate);
+      assert.deepEqual(requests.map(request => request.context), texts);
+    } else {
+      chooser.children.at(-2).handlers.click();
+      await new Promise(setImmediate);
+      assert.deepEqual(requests.map(request => request.context), [texts[1]]);
+      assert.equal(readingChoices.hidden, true);
+      chooser.children.at(-3).handlers.click();
+      await new Promise(setImmediate);
+      assert.deepEqual(requests.map(request => request.context), [texts[1], texts[0]]);
+    }
+    assert.ok(requests.every(request => request.intent === 'all' && request.response === ''));
+    assert.equal(readingChoices.hidden, true);
     assert.equal(chooser.hidden, true);
   }
 });
 
-test('the material chooser in a mixed batch contains only non-English attachments', async () => {
+test('the material chooser in a mixed batch lists English and Korean together', async () => {
   const requests = [];
   const {material, nodes} = setupAttachmentChat(async (_, request) => {
-    if (request.action === 'group-pages') return {groups: [[0], [1]], englishPages: [1]};
+    if (request.action === 'group-pages') return {groups: [[0], [1]]};
     requests.push(JSON.parse(request.question.split('\n')[1]));
     return {position: 1, answer: '해설', readingComplete: true};
   });
@@ -1036,10 +1058,13 @@ test('the material chooser in a mixed batch contains only non-English attachment
     classify: async () => ({subject, genre: '비문학'}), read: async () => ({subject, genre: '비문학', text})
   })));
   await new Promise(setImmediate);
-  assert.deepEqual(requests.map(request => request.subject), ['영어']);
+  assert.equal(requests.length, 0);
   const chooser = nodes.find(node => node.className === 'reading-choices batch-choices');
   assert.equal(chooser.hidden, false);
-  assert.deepEqual(chooser.children.map(node => node.textContent), ['어떤 문제부터 볼까요?', '1. scan-0.jpg', '모두 순서대로 해설']);
+  assert.deepEqual(chooser.children.map(node => node.textContent), ['어떤 문제부터 볼까요?', '1. scan-0.jpg', '2. scan-1.jpg', '각각 순서대로 해설']);
+  chooser.children[2].handlers.click();
+  await new Promise(setImmediate);
+  assert.deepEqual(requests.map(({subject, intent}) => [subject, intent]), [['영어', 'all']]);
 });
 
 test('a correct literature choice waits for the existing preparation and reuses the same request', async () => {

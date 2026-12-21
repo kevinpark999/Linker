@@ -17,7 +17,7 @@
 
   function subjectHint(item) {
     const label = item.file.name + '\n' + (item.sample ?? '').split(/\r?\n/u).filter(line => line.trim()).slice(0, 2).join('\n');
-    if (item.englishBatch || /영어|\bEnglish\b|^(?:Grammar|Vocabulary)\b/imu.test(label)) {
+    if (/영어|\bEnglish\b|^(?:Grammar|Vocabulary)\b/imu.test(label)) {
       const genre = /비문학|독해|\bReading\b/iu.test(label) ? '비문학' :
         /문학|\bLiterature\b/iu.test(label) ? '문학' :
           /문법|어법|어휘|단어|\b(?:Grammar|Vocabulary)\b/iu.test(label) ? '문법·어휘' : undefined;
@@ -399,10 +399,6 @@
     function batchItemLabel(item) {
       return item.section ? item.file.name + ' · ' + item.section.label : item.file.name;
     }
-    function englishBatchItem(item) {
-      return item.members ? item.members.some(englishBatchItem) :
-        (item.classification?.subject ?? (item.englishBatch ? '영어' : subjectHint(item).subject)) === '영어';
-    }
     function openingQuestion(item, context, {response, intent, allowPartial, checkedOriginal}) {
       const {subject, genre, readingDepth} = item.classification;
       return (mode === 'think' ? thinkOpening : solveOpening) + JSON.stringify({
@@ -413,13 +409,6 @@
     function showBatchChoices(scroll = true) {
       if (!batch) return;
       const remaining = batch.items.filter(item => !batch.done.has(item));
-      const english = remaining.find(englishBatchItem);
-      if (english) {
-        batchChoices.hidden = true;
-        if (preparing) batch.autoStart = english;
-        else startBatchItem(english);
-        return;
-      }
       const multipleFiles = new Set(remaining.map(item => item.file)).size > 1;
       const heading = batch.resolved ? '어떤 문제부터 볼까요?' : multipleFiles ? '첨부한 자료를 어떻게 볼까요?' : '어떤 자료를 해설할까요?';
       batchChoices.setAttribute('aria-label', heading);
@@ -436,7 +425,6 @@
         batchChoices.append(together);
       }
       batch.items.forEach((item, index) => {
-        if (englishBatchItem(item)) return;
         const control = button((index + 1) + '. ' + batchItemLabel(item));
         control.disabled = batch.done.has(item);
         control.addEventListener('click', () => startBatchItem(item));
@@ -519,9 +507,8 @@
         try {
           const pages = await Promise.all(remaining.map(item => batchPage(item, {signal})));
           if (!active()) return;
-          const {groups, englishPages = []} = await post('/api/material', {action: 'group-pages', pages}, {signal});
+          const {groups} = await post('/api/material', {action: 'group-pages', pages}, {signal});
           if (!active()) return;
-          englishPages.forEach(index => { remaining[index].englishBatch = true; });
           if (groups?.length) {
             const items = groups.map(indices => indices.length === 1 ? remaining[indices[0]]
               : joinedAttachment(indices.map(index => remaining[index])));
@@ -939,7 +926,8 @@
       });
       if (!await inspection || problem !== item) return;
       if (preparing || writing) return;
-      if (item.classification.subject === '영어') {
+      if (item.classification.subject === '영어' ||
+          item.classification.subject === '기타' && batch?.all && batch.current === item) {
         await recognition;
         if (problem !== item || !enabled || preparing || writing) return;
         if (item.classification.subject === '영어') {
