@@ -263,6 +263,7 @@ test('English opening renders source highlights separately from Korean commentar
   });
   assert.match(output, /① Historical interpretation questions \[핵심\]previous \[\/핵심\]\[핵심어구\]certainty\[\/핵심어구\]/);
   assert.match(output, /① [^\n]+\n\n---\n\ncertainty: 확실성/);
+  assert.doesNotMatch(output, /^#{1,6}\s+지문 해설$/mu);
   assert.match(output, /certainty: 확실성\n\n기존 결론을 다시 물어요\.\n\n\*\*해야 하는 생각\*\* previous certainty를 앞에서 과학이 높이려는 확실성과 대조해/);
   assert.doesNotMatch(output, /\*\*(?:영어 원문|한국어 해설|설명)\*\*/);
   assert.match(output, /### 문제 해설\n정답은 ②/);

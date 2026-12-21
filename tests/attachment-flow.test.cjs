@@ -920,7 +920,7 @@ test('English reading answers separate original and explanation without labels',
   const passage = '[핵심]All children[/핵심] must [어구]be accompanied[/어구] by a [핵심어구]guardian[/핵심어구].';
   const commentary = '**보호자 동반이 참가 조건이다.**';
   // This saved reply uses legacy section markers and already contains a divider.
-  const answer = '[영어 원문]\n' + passage + '\n[/영어 원문]\n\n---\n\n[한국어 해설]\n' + commentary + '\n[/한국어 해설]';
+  const answer = '### 지문 해설\n\n[영어 원문]\n' + passage + '\n[/영어 원문]\n\n---\n\n[한국어 해설]\n' + commentary + '\n[/한국어 해설]';
   const {material, nodes} = setupAttachmentChat(async (_path, request) => {
     requests.push(request);
     return {position: 1, answer};
@@ -994,17 +994,18 @@ test('both English modes explain partial attachments immediately and leave the c
   }
 });
 
-test('independent English passages require a material choice and then start directly', async () => {
+test('independent English passages in one file or multiple files start in order without choices', async () => {
   const texts = ['The first passage.', 'The second passage.'];
   const classification = {subject: '영어', genre: '비문학'};
-  for (const multipleFiles of [false, true]) {
+  for (const groups of [null, [[0], [1]], []]) {
     const requests = [];
     const {material, nodes} = setupAttachmentChat(async (_, request) => {
-      if (request.action === 'group-pages') return {groups: [[0], [1]]};
+      if (request.action === 'group-pages') return {groups, englishPages: [0, 1]};
+      assert.equal(nodes.find(node => node.className === 'reading-choices batch-choices').hidden, true);
       requests.push(JSON.parse(request.question.split('\n')[1]));
       return {position: 1, answer: '해설', readingComplete: true};
     });
-    if (multipleFiles) {
+    if (groups) {
       material.stageBatch(texts.map((text, index) => ({file: {name: `scan-${index}.jpg`}, image: 'image-data',
         classify: async () => classification, read: async () => ({...classification, text})})));
     } else {
@@ -1016,21 +1017,29 @@ test('independent English passages require a material choice and then start dire
     await new Promise(setImmediate);
     const chooser = nodes.find(node => node.className === 'reading-choices batch-choices');
     const readingChoices = nodes.find(node => node.className === 'reading-choices');
-    assert.equal(chooser.hidden, false);
     assert.equal(readingChoices.hidden, true);
-    assert.equal(requests.length, 0);
-
-    chooser.children[2].handlers.click();
-    await new Promise(setImmediate);
-    assert.deepEqual(requests.map(request => request.context), [texts[1]]);
-    assert.equal(readingChoices.hidden, true);
-
-    chooser.children[1].handlers.click();
-    await new Promise(setImmediate);
-    assert.deepEqual(requests.map(request => request.context), [texts[1], texts[0]]);
+    assert.deepEqual(requests.map(request => request.context), texts);
     assert.ok(requests.every(request => request.intent === 'all'));
     assert.equal(chooser.hidden, true);
   }
+});
+
+test('the material chooser in a mixed batch contains only non-English attachments', async () => {
+  const requests = [];
+  const {material, nodes} = setupAttachmentChat(async (_, request) => {
+    if (request.action === 'group-pages') return {groups: [[0], [1]], englishPages: [1]};
+    requests.push(JSON.parse(request.question.split('\n')[1]));
+    return {position: 1, answer: '해설', readingComplete: true};
+  });
+  material.stageBatch([['국어', '다른 자료'], ['영어', 'The English passage.']].map(([subject, text], index) => ({
+    file: {name: `scan-${index}.jpg`}, image: 'image-data',
+    classify: async () => ({subject, genre: '비문학'}), read: async () => ({subject, genre: '비문학', text})
+  })));
+  await new Promise(setImmediate);
+  assert.deepEqual(requests.map(request => request.subject), ['영어']);
+  const chooser = nodes.find(node => node.className === 'reading-choices batch-choices');
+  assert.equal(chooser.hidden, false);
+  assert.deepEqual(chooser.children.map(node => node.textContent), ['어떤 문제부터 볼까요?', '1. scan-0.jpg', '모두 순서대로 해설']);
 });
 
 test('a correct literature choice waits for the existing preparation and reuses the same request', async () => {

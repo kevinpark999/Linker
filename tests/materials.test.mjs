@@ -10,14 +10,14 @@ const mock = (answer, annotations = []) => async (_, options) => {
 };
 
 test('attachment grouping uses content and requires a complete, nonoverlapping partition', async () => {
-  const pages = ['삼각형 ABC에서', '각 A가 30도일 때 BC를 구하시오.', '방정식 x+3=8을 푸시오.']
+  const pages = ['삼각형 ABC에서', '각 A가 30도일 때 BC를 구하시오.', 'What is the main idea of the passage?']
     .map(text => ({name: '서로 무관한 파일.jpg', text}));
   const result = await groupMaterialPages(pages, async (url, options) => {
     const input = JSON.parse(options.body);
     assert.deepEqual(JSON.parse(input.input[0].content), pages.map(({text}, index) => ({index, text})));
-    return mock('{"groups":[[2],[1,0]]}')(url, options);
+    return mock('{"groups":[[2],[1,0]],"englishPages":[2,2,3,-1]}')(url, options);
   });
-  assert.deepEqual(result.groups, [[0, 1], [2]]);
+  assert.deepEqual(result, {groups: [[0, 1], [2]], englishPages: [2]});
   for (const groups of [[], [[0, 0], [2]], [[0, 1]], [[0, 1, 3]], [[0, 1, 2], []]]) {
     assert.deepEqual(await groupMaterialPages(pages, mock(JSON.stringify({groups}))), {groups: []});
   }

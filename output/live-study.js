@@ -17,7 +17,7 @@
 
   function subjectHint(item) {
     const label = item.file.name + '\n' + (item.sample ?? '').split(/\r?\n/u).filter(line => line.trim()).slice(0, 2).join('\n');
-    if (/영어|\bEnglish\b|^(?:Grammar|Vocabulary)\b/imu.test(label)) {
+    if (item.englishBatch || /영어|\bEnglish\b|^(?:Grammar|Vocabulary)\b/imu.test(label)) {
       const genre = /비문학|독해|\bReading\b/iu.test(label) ? '비문학' :
         /문학|\bLiterature\b/iu.test(label) ? '문학' :
           /문법|어법|어휘|단어|\b(?:Grammar|Vocabulary)\b/iu.test(label) ? '문법·어휘' : undefined;
@@ -267,6 +267,7 @@
     }
     function renderAnswer(node, text) {
       node.replaceChildren();
+      if (currentSubject === '영어') text = text.replace(/^#{1,6}[ \t]+지문 해설[ \t]*\r?$/gmu, '');
       // Older replies used titles or paired markers around the same two parts.
       const readingLabels = /^(?:### (영어 원문|한국어 해설)|\[(\/?)(영어 원문|한국어 해설)\])[ \t]*\r?$/gmu;
       const blocks = text.replace(readingLabels, (_, heading, closing, marker) =>
@@ -398,6 +399,10 @@
     function batchItemLabel(item) {
       return item.section ? item.file.name + ' · ' + item.section.label : item.file.name;
     }
+    function englishBatchItem(item) {
+      return item.members ? item.members.some(englishBatchItem) :
+        (item.classification?.subject ?? (item.englishBatch ? '영어' : subjectHint(item).subject)) === '영어';
+    }
     function openingQuestion(item, context, {response, intent, allowPartial, checkedOriginal}) {
       const {subject, genre, readingDepth} = item.classification;
       return (mode === 'think' ? thinkOpening : solveOpening) + JSON.stringify({
@@ -408,6 +413,13 @@
     function showBatchChoices(scroll = true) {
       if (!batch) return;
       const remaining = batch.items.filter(item => !batch.done.has(item));
+      const english = remaining.find(englishBatchItem);
+      if (english) {
+        batchChoices.hidden = true;
+        if (preparing) batch.autoStart = english;
+        else startBatchItem(english);
+        return;
+      }
       const multipleFiles = new Set(remaining.map(item => item.file)).size > 1;
       const heading = batch.resolved ? '어떤 문제부터 볼까요?' : multipleFiles ? '첨부한 자료를 어떻게 볼까요?' : '어떤 자료를 해설할까요?';
       batchChoices.setAttribute('aria-label', heading);
@@ -424,6 +436,7 @@
         batchChoices.append(together);
       }
       batch.items.forEach((item, index) => {
+        if (englishBatchItem(item)) return;
         const control = button((index + 1) + '. ' + batchItemLabel(item));
         control.disabled = batch.done.has(item);
         control.addEventListener('click', () => startBatchItem(item));
@@ -506,8 +519,9 @@
         try {
           const pages = await Promise.all(remaining.map(item => batchPage(item, {signal})));
           if (!active()) return;
-          const {groups} = await post('/api/material', {action: 'group-pages', pages}, {signal});
+          const {groups, englishPages = []} = await post('/api/material', {action: 'group-pages', pages}, {signal});
           if (!active()) return;
+          englishPages.forEach(index => { remaining[index].englishBatch = true; });
           if (groups?.length) {
             const items = groups.map(indices => indices.length === 1 ? remaining[indices[0]]
               : joinedAttachment(indices.map(index => remaining[index])));
@@ -523,8 +537,8 @@
           if (!active()) return;
         }
       }
-      showBatchChoices();
       update('');
+      showBatchChoices();
     }
     function stageBatch(items) {
       if (pending || preparing) return false;
@@ -845,8 +859,8 @@
       }
       batch.deferred = deferred;
       problem = null;
-      showBatchChoices();
       update('');
+      showBatchChoices();
     }
     function inspectOpening(item) {
       item.hint ??= subjectHint(item);

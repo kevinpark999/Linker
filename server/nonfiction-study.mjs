@@ -137,7 +137,7 @@ export function formatEnglishReadingResponse(raw, {sourceSentences, checkedProbl
   }) : sections.flatMap(readingBlocks);
   const solution = checkedProblem ?? problem.trim();
   const answer = [
-    lead.trim(), !simple && sections.length && '### 지문 해설', ...reading,
+    lead.trim(), ...reading,
     !simple && summary.trim() && `### 문단 요약\n${summary.trim()}`,
     solution && `### 문제 해설\n${solution}`, note.trim() && (sections.length ? `### 필요한 자료\n${note.trim()}` : note.trim())
   ].filter(Boolean).join('\n\n');
