@@ -292,6 +292,50 @@ test('material found on the original cancels an incorrect missing-material warni
   assert.match(sent[0].context, /원본에서 다시 확인한 부분[\s\S]*윗글의 내용/);
 });
 
+test('a question uploaded first recovers a missed passage mark before guided reading', async () => {
+  const {checkOpeningMaterial} = await import('../server/materials.mjs');
+  const {chatInput} = await import('../server/services.mjs');
+  const sent = [], verified = [];
+  const question = '3. 윗글을 쓴 학생에게 ㉠과 관련하여 <보기>를 바탕으로 조언할 때,\n그 내용으로 가장 적절한 것은?';
+  const passage = '저자의 관점에 따라 받아들이는 것만으로도 충분히 만족스러웠다.';
+  const marked = '㉠[밑줄]' + passage + '[/밑줄]';
+  const {material, nodes} = setupAttachmentChat(async (path, request) => {
+    if (request.action === 'group-pages') return {groups: [[0, 1]]};
+    if (request.action === 'join-pages') {
+      return {subject: '국어', genre: '비문학', text: request.pages.map(page => page.text).join('\n\n')};
+    }
+    if (request.action === 'prepare-opening') return {prepared: {answer: '첫 문단 해설'}};
+    sent.push(request);
+    return {position: 1, answer: '첫 문단 해설'};
+  }, undefined, ({text, focus}) => checkOpeningMaterial(text, focus, async () => Response.json({
+    status: 'completed', output: [{type: 'message', content: [{type: 'output_text', text: '{"missing":""}'}]}]
+  })), 'think');
+  const page = (name, text, recovered) => ({file: {name}, image: 'image-data',
+    read: async (options, section, focus) => {
+      if (!focus?.verifyMissing) return {text};
+      verified.push([name, focus.verifyMissing]);
+      return recovered ? {verification: 'present', text: recovered} : {verification: 'absent'};
+    }});
+  material.stageBatch([page('문제.jpg', question), page('지문.jpg', passage, marked)]);
+  await new Promise(setImmediate);
+  await nodes.find(node => node.className === 'reading-choices').children[2].handlers.click();
+  assert.deepEqual(verified.map(([name]) => name), ['문제.jpg', '지문.jpg']);
+  assert.ok(verified.every(([, focus]) => focus.includes('㉠')));
+  assert.equal(sent.length, 1);
+  assert.ok(!sent[0].prepared);
+  const opening = JSON.parse(sent[0].question.split('\n')[1]);
+  assert.equal(opening.checkedOriginal, true);
+  assert.ok(opening.context.endsWith(marked));
+  const messages = [{role: 'user', content: sent[0].question}];
+  for (const content of ['첫 문단 해설', '둘째 문단 해설', '셋째 문단 해설']) {
+    messages.push({role: 'assistant', content}, {role: 'user', content: '계속'});
+  }
+  const input = chatInput({mode: 'think', messages});
+  assert.match(input.instructions, /원본과 추가 첨부를 재확인했다/);
+  assert.match(input.instructions, /제공된 부분만으로 답이 확정되는 문항은 재첨부를 요구하지 말고 해설/);
+  assert.ok(input.input[0].content.includes(marked));
+});
+
 test('independent sections in a single upload get a choice before any explanation', async () => {
   const {material, nodes} = setupAttachmentChat();
   const requested = [];

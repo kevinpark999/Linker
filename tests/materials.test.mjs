@@ -82,7 +82,7 @@ test('an unlabeled math question is classified from the transcribed problem, inc
 test('a passage cut after a complete sentence still requires the continuation for full reading', async () => {
   const text = '그는 조선말로 물었다.\n[지문 뒷부분 미첨부]\n[학생 필기]\n사건 3';
   const material = await readMaterial('data:image/png;base64,example', (url, options) => {
-    assert.match(JSON.parse(options.body).instructions, /마지막 문장이 온전해도.*옆 테두리가 닫히지 않은 채 하단에서/);
+    assert.match(JSON.parse(options.body).instructions, /다음 단이나 쪽으로 이어진다는 안내.*근거가 확인될 때만.*지문 뒷부분 미첨부/);
     return mock(JSON.stringify({subject: '국어', genre: '문학', sections: [], text}))(url, options);
   }, {inspect: true});
   assert.equal(material.text, text);
@@ -94,6 +94,27 @@ test('a passage cut after a complete sentence still requires the continuation fo
   const supplied = await checkOpeningMaterial(text + '\n\n[추가 자료 다음 쪽.jpg]\n상대가 배에서 모습을 드러냈다.',
     request, mock('{"missing":""}'));
   assert.equal(supplied.missing, '');
+});
+
+test('Korean marks belong to the passage even when the question is in a separate file', async () => {
+  const marked = '㉠[밑줄]저자의 관점에 따라 받아들이는 것만으로도 충분히 만족스러웠다.[/밑줄]';
+  const question = '3. 윗글을 쓴 학생에게 ㉠과 관련하여 조언할 때 가장 적절한 것은?';
+  const focus = {subject: '국어', intent: 'both', response: '지문 해설과 문제 해설'};
+  const read = (url, options) => {
+    const {instructions} = JSON.parse(options.body);
+    assert.match(instructions, /㉠\[밑줄\]원문\[\/밑줄\]/u);
+    assert.match(instructions, /끊긴 것만으로는 뒤가 잘렸다고 판단하지 않는다/u);
+    return mock(JSON.stringify({subject: '국어', genre: '비문학', text: marked}))(url, options);
+  };
+  const {text} = await readMaterial('data:image/png;base64,example', read, {classify: true});
+  const sufficient = mock('{"missing":""}');
+  for (const source of [text + '\n' + question, question + '\n' + text]) {
+    assert.deepEqual(await checkOpeningMaterial(source, focus, sufficient), {missing: ''});
+  }
+  const notes = question + '\n[학생 필기]\n㉠';
+  assert.match((await checkOpeningMaterial(notes, focus, sufficient)).missing, /㉠/u);
+  assert.deepEqual(await checkOpeningMaterial(notes + '\n[추가 자료 지문.jpg]\n' + text, focus, sufficient), {missing: ''});
+  assert.deepEqual(await checkOpeningMaterial(notes, {...focus, intent: 'direct'}, sufficient), {missing: ''});
 });
 
 test('a readable prose passage without crop evidence is ready for passage explanation', async () => {

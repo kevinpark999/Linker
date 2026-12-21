@@ -70,7 +70,7 @@ export function parseLiteratureResponse(response) {
 }
 
 export function literatureQuotesMatch(reply, sources) {
-  const normalize = value => value.replace(/[㉠-㉻]/gu, '').replace(/\s+/gu, ' ').trim();
+  const normalize = value => value.replace(/[㉠-㉻]|\[\/?밑줄\]/gu, '').replace(/\s+/gu, ' ').trim();
   const sourceText = sources.map(normalize);
   const quotes = [...reply.matchAll(/(?:^|\n)[ \t]*(?:\*\*)?[①-⑳](?:\*\*)?[ \t]+([^\n][\s\S]*?)(?:\r?\n\[\/영어 원문\]|\r?\n[ \t]*\r?\n[ \t]*---(?=\r?\n|$))/gu)];
   return quotes.every(([, quote]) => {
