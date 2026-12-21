@@ -96,6 +96,7 @@ export function chatInput(body) {
   const reading = (subject === '국어' || english) && !englishLanguage;
   const readingGenre = english && reading ? material.genre ?? '비문학' : material?.genre;
   const skill = languageSkill(subject, readingGenre, body.mode);
+  const guidedNonfiction = subject === '국어' && readingGenre === '비문학' && body.mode === 'think';
   const skillInstructions = skill && [
     '\n\n이 요청과 같은 대화의 후속 답변에 적용하는 학습 스킬이다. 설명 방식과 분량은 아래 스킬을 우선한다. 화면에 필요한 출력 필드와 표기는 앱 지시대로 작성한다.',
     '앱이 이미 시작 선택지를 표시했으므로 답변에서 반복하지 않는다. 학생이 후속 질문을 하면 직전 읽기 위치와 자료를 이용해 질문에 먼저 답한다. 이어 읽기를 요청하면 직전에 읽은 원문 다음 대목부터 같은 형식으로 이어 간다. 학생이 묻지 않은 해설이나 시작 선택을 반복하지 않는다.',
@@ -134,6 +135,7 @@ export function chatInput(body) {
       (readingGuide ? '\n\n' + (english ? readingGuide.replace('수능 국어', '수능 영어') : readingGuide) : '') +
       (skillInstructions ? skillInstructions + '\n\n' : '') +
       '\n\n' + studyExplanationStyle + '\n\n' +
+      (guidedNonfiction ? '국어 비문학 함께 읽기에서는 앞의 공통 종결 지침보다 선택한 스킬의 해요체와 원문·해설 배치가 우선한다. 원문 뜻만 바꿔 말하고 끝내지 말고, 해당 표현을 본 학생이 바로 할 읽기 생각을 앞뒤 근거와 연결해 안내한다.\n' : '') +
       (english && reading && readingGenre === '비문학' ? '\n\n' + englishNonfictionFormat +
         (material.readingDepth ? '\n선택한 자료의 독해 유형은 ' +
           (material.readingDepth === 'simple' ? '간단한 지문' : '글의 구조를 파악해야 하는 지문') + '이다.' : '') : '') +

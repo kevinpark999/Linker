@@ -148,6 +148,14 @@ test('language requests include the versioned skill for the first explanation an
         assert.doesNotMatch(instructions, /읽을 때 할 생각/);
         assert.match(instructions, /판단의 근거가 되는 원문 표현/);
         assert.match(instructions, /앞 진술의 .*범위.*제한/);
+        if (mode === 'think') {
+          assert.match(instructions, /스킬의 해요체와 원문·해설 배치가 우선/);
+          assert.match(instructions, /어느 표현에서 앞 문단의 어떤 질문·조건·대비를 떠올릴지/);
+          assert.match(instructions, /바뀌는 대목은 처음 구조를 한 줄로 그린 뒤/);
+          assert.match(instructions, /확인한 쪽과 남은 질문을 구체적으로/);
+        } else {
+          assert.doesNotMatch(instructions, /스킬의 해요체와 원문·해설 배치가 우선/);
+        }
       }
     }
   }
