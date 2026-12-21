@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {validateImage, validatePDF, readMaterial, classifyMaterial, classifyTextHeader, classifyTextMaterial, checkOpeningMaterial, findProblem, groupMaterialPages, joinMaterialPages, materialFocus, materialReadFailure} from '../server/materials.mjs';
+import {validateImage, validatePDF, readMaterial, classifyMaterial, classifyTextHeader, classifyTextMaterial, checkOpeningMaterial, findProblem, groupMaterialPages, joinMaterialPages, materialFocus, materialReadFailure, materialSection} from '../server/materials.mjs';
 import {checkedStudyProblem, studyProblemContext} from '../server/study-math.mjs';
 
 const mock = (answer, annotations = []) => async (_, options) => {
@@ -329,6 +329,40 @@ test('one inspection returns either the transcript or the list of independent pa
   const sections = [{label: '첫 문제', subject: '수학'}, {label: '둘째 문제', subject: '수학'}];
   assert.deepEqual(await readMaterial(image, mock(JSON.stringify({text: '', subject: '수학', sections})), {inspect: true}),
     {subject: '수학', sections: sections.map((section, index) => ({...section, number: index + 1}))});
+});
+
+test('math inspection keeps the printed number distinct from the section position beyond 50 questions', async () => {
+  const pdf = 'data:application/pdf;base64,example';
+  const index = {subject: '수학', sections: [
+    {label: '공통', numbers: Array.from({length: 50}, (_, i) => i + 1)},
+    {label: '확률과 통계 23~24번'}, {label: '미적분', numbers: [23, 26]}
+  ]};
+  const result = await readMaterial(pdf, mock(JSON.stringify(index)), {inspect: true});
+  assert.equal(result.sections.length, 54);
+  assert.equal(result.sections[50].label, '확률과 통계 23번');
+  const section = materialSection(result.sections[52]);
+  assert.deepEqual(section, {number: 53, label: '미적분 23번', questionNumber: 23});
+  const text = '23. 도함수를 구하시오.';
+  const read = await readMaterial(pdf, async (url, options) => {
+    const payload = JSON.parse(options.body);
+    assert.match(payload.instructions, /인쇄된 23번/);
+    assert.match(payload.input[0].content[0].text, /미적분 23번/);
+    return mock(JSON.stringify({subject: '수학', text}))(url, options);
+  }, {classify: true, section});
+  assert.equal(read.text, text);
+  await assert.rejects(readMaterial(pdf, mock(JSON.stringify({subject: '수학', text: '1. 다른 문제'})),
+    {classify: true, section}), {code: 'UNCLEAR_SOURCE'});
+});
+
+test('a math transcript with no index extracts explicit numbers, skipping handwriting, choices and decimals', async () => {
+  const model = mock('{"subject":"수학","sections":[]}');
+  const text = '7. x를 구하시오.\n① 1 ② 2\n8번 다음 값을 구하시오.\n1.25 + 1\n(1) 조건\n[학생 필기]\n9. 정리';
+  const result = await classifyTextMaterial(text, model);
+  assert.deepEqual(result.sections.map(s => s.questionNumber), [7, 8]);
+  const single = await classifyTextMaterial('27. x를 구하시오.\n(1) 조건\n① 1 ② 2', model);
+  assert.equal(single.sections, undefined);
+  const repeated = await classifyTextMaterial('수학 영역 (미적분)\n23. 도함수를 구하시오.\n[기하]\n23. 좌표를 구하시오.', model);
+  assert.deepEqual(repeated.sections.map(s => s.label), ['미적분 23번', '기하 23번']);
 });
 
 test('paired Korean texts stay together when the inspection initially splits them', async () => {

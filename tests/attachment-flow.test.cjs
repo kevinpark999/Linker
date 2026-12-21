@@ -395,6 +395,116 @@ test('independent sections in a single upload get a choice before any explanatio
   assert.equal(chooser.hidden, true);
 });
 
+test('a full math exam asks for the printed number before the elective or help type', async () => {
+  const sent = [], reads = [];
+  const {material, nodes} = setupAttachmentChat(async (_, request) => {
+    sent.push(JSON.parse(request.question.split('\n')[1]));
+    return {position: 1, answer: '조건부터 볼까요?'};
+  }, undefined, undefined, 'think');
+  const index = Promise.withResolvers();
+  const math = nodes.find(node => node.className === 'reading-choices math-start-choices');
+  const chooser = nodes.find(node => node.className === 'reading-choices batch-choices');
+  material.stage({file: {name: '수능 수학.pdf'}, image: 'preview', read: async (_, section, focus, inspect) => {
+    if (inspect) return index.promise;
+    reads.push(section);
+    return {subject: '수학', text: '23. 미분계수를 구하시오.'};
+  }});
+  await new Promise(setImmediate);
+  assert.equal(math.hidden, true);
+  const sections = ['공통 2번', '확률과 통계 23번', '미적분 23번', '기하 23번', '공통 10번'].map((label, i) =>
+    ({label, number: i + 1, questionNumber: [2, 23, 23, 23, 10][i], subject: '수학'}));
+  index.resolve({subject: '수학', sections});
+  await new Promise(setImmediate);
+  assert.equal(math.hidden, true);
+  assert.equal(chooser.hidden, false);
+  assert.match(chooser.children[0].textContent, /몇 번/);
+  assert.deepEqual(chooser.children[2].children.map(node => node.textContent), ['2번', '10번', '23번']);
+  const [field, go] = chooser.children[1].children;
+  field.value = '99';
+  go.handlers.click();
+  assert.equal(reads.length, 0);
+  field.value = '23번';
+  field.handlers.keydown({key: 'Enter', preventDefault() {}});
+  assert.equal(math.hidden, true);
+  assert.deepEqual(chooser.children.slice(1, -1).map(node => node.textContent),
+    ['확률과 통계 23번', '미적분 23번', '기하 23번']);
+  chooser.children[2].handlers.click();
+  await new Promise(setImmediate);
+  assert.deepEqual(reads, [sections[2]]);
+  assert.equal(chooser.hidden, true);
+  assert.equal(math.hidden, false);
+  assert.equal(sent.length, 0);
+  await math.children[1].handlers.click();
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].fileName, /미적분 23번/);
+  assert.equal(sent[0].context, '23. 미분계수를 구하시오.');
+  assert.equal(chooser.children[0].textContent, '다른 문항 선택');
+});
+
+test('several math images share one number picker and read only the chosen section', async () => {
+  const reads = [];
+  const {material, nodes} = setupAttachmentChat();
+  material.stageBatch([[29, 30], [6, 7], [8]].map(numbers => ({
+    file: {name: numbers[0] + '.jpg'}, image: 'preview',
+    read: async (_, section, focus, inspect) => {
+      if (inspect && numbers.length === 1) return {subject: '수학', text: '8. 값을 구하시오.'};
+      if (inspect) return {sections: numbers.map((n, i) =>
+        ({subject: '수학', number: i + 1, questionNumber: n, label: n + '번'}))};
+      reads.push([numbers[0], section.questionNumber]);
+      return {subject: '수학', text: '7. 값을 구하시오.'};
+    }
+  })));
+  await new Promise(setImmediate);
+  const chooser = nodes.find(node => node.className === 'reading-choices batch-choices');
+  const grid = chooser.children[2];
+  assert.deepEqual(grid.children.map(node => node.textContent), ['6번', '7번', '8번', '29번', '30번']);
+  grid.children[1].handlers.click();
+  await new Promise(setImmediate);
+  assert.deepEqual(reads, [[6, 7]]);
+  assert.equal(nodes.find(node => node.className === 'reading-choices math-start-choices').hidden, false);
+});
+
+test('a course-only math index still asks for a number and accepts an optional course', async () => {
+  const {material, nodes} = setupAttachmentChat();
+  const requests = [];
+  material.stage({file: {name: '수학.pdf'}, image: 'preview', read: async (_, section) => {
+    if (!section) return {sections: ['수학Ⅰ', '수학Ⅱ', '미적분'].map((label, i) =>
+      ({subject: '수학', label, number: i + 1}))};
+    requests.push([section.label, section.questionNumber]);
+    return {subject: '수학', text: '24. 값을 구하시오.'};
+  }});
+  await new Promise(setImmediate);
+  const chooser = nodes.find(node => node.className === 'reading-choices batch-choices');
+  assert.equal(chooser.children.length, 2);
+  assert.match(chooser.children[0].textContent, /몇 번/);
+  const [field, go] = chooser.children[1].children;
+  field.value = '미적분 24번';
+  go.handlers.click();
+  await new Promise(setImmediate);
+  assert.deepEqual(requests, [['미적분 24번', 24]]);
+});
+
+test('more than 50 separate math photos retain all numbers and reuse the selected transcript', async () => {
+  const requests = [];
+  const {material, nodes} = setupAttachmentChat();
+  material.stageBatch(Array.from({length: 55}, (_, i) => ({
+    file: {name: i + '.jpg'}, image: 'preview',
+    read: async (_, section, focus, inspect) => {
+      requests.push(inspect);
+      return {subject: '수학', text: (55 - i) + '. 다음 값을 구하시오.'};
+    }
+  })));
+  await new Promise(setImmediate);
+  const chooser = nodes.find(node => node.className === 'reading-choices batch-choices');
+  const grid = chooser.children[2];
+  assert.equal(grid.children.length, 55);
+  assert.equal(grid.children[54].textContent, '55번');
+  grid.children[54].handlers.click();
+  await new Promise(setImmediate);
+  assert.deepEqual(requests, Array(55).fill(true));
+  assert.equal(nodes.find(node => node.className === 'reading-choices math-start-choices').hidden, false);
+});
+
 test('an unlabelled English grammar attachment is explained without a provisional opening question', async () => {
   const sent = [];
   const {promise, resolve} = Promise.withResolvers();

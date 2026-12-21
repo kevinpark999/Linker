@@ -180,7 +180,7 @@
       updateCheck();
       material.lock(Boolean(pending) || preparing);
       note.textContent = message ?? (!enabled ? 'GPT 연결을 준비 중입니다.' :
-        !problem && !turns ? '카메라, 파일, 갤러리 중 하나로 문제를 가져오세요.' : '');
+        !problem && !batch && !turns ? '카메라, 파일, 갤러리 중 하나로 문제를 가져오세요.' : '');
     }
     function scrollToLatest() { reader.scrollTop = reader.scrollHeight; }
     function answerInline(node, text) {
@@ -407,13 +407,97 @@
         selection: item.selection, ...(allowPartial && {allowPartial}), ...(checkedOriginal && {checkedOriginal})
       });
     }
+    function printedNumber(item) {
+      if (item.classification?.subject !== '수학') return;
+      return item.section?.questionNumber ||
+        Number(item.section?.label?.match(/(\d{1,3})\s*번/u)?.[1] ??
+          (item.batchText ?? item.classification.text)?.match(/^[ \t]*(\d{1,3})(?:번|[.．](?!\d))/mu)?.[1]);
+    }
+    function showNumbers(remaining) {
+      const byNumber = new Map();
+      for (const item of remaining) {
+        const number = printedNumber(item);
+        if (!number) continue;
+        if (!byNumber.has(number)) byNumber.set(number, []);
+        byNumber.get(number).push(item);
+      }
+      const select = number => {
+        const matches = byNumber.get(number);
+        if (!matches) {
+          update('첨부에서 해당 번호를 찾지 못했어요. 표시된 번호를 확인해 주세요.');
+          return;
+        }
+        if (matches.length === 1) return startBatchItem(matches[0]);
+        const heading = number + '번이 여러 개예요. 어떤 문제인가요?';
+        batchChoices.setAttribute('aria-label', heading);
+        batchChoices.replaceChildren(element('p', 'reading-question', heading));
+        const oneFile = matches.every(item => item.file === matches[0].file);
+        const labels = matches.map(item => oneFile && item.section ? item.section.label : batchItemLabel(item));
+        for (const [index, item] of matches.entries()) {
+          const label = labels[index];
+          const option = button(labels.indexOf(label) === labels.lastIndexOf(label) ? label : label + ' · ' + (index + 1) + '번째');
+          option.addEventListener('click', () => startBatchItem(item));
+          batchChoices.append(option);
+        }
+        const back = button('번호 다시 선택');
+        back.addEventListener('click', () => showBatchChoices());
+        batchChoices.append(back);
+        update('');
+        scrollToLatest();
+      };
+      const row = element('div', 'exam-number-entry');
+      const field = element('input');
+      field.inputMode = 'numeric';
+      field.placeholder = '문항 번호 입력';
+      field.setAttribute('aria-label', '문항 번호');
+      const submitNumber = () => {
+        const value = field.value.trim().replace(/\s*번$/u, '');
+        if (byNumber.size) return select(/^\d{1,3}$/u.test(value) ? Number(value) : 0);
+        const match = value.match(/^([가-힣ⅠⅡI ]{0,20}?)(\d{1,3})$/u);
+        if (!match || !Number(match[2])) return update('시험지에 있는 문항 번호를 입력해 주세요.');
+        const source = remaining[0].source;
+        const [item] = sectionItems(source, [{number: 1, subject: '수학', label: value + '번', questionNumber: Number(match[2])}]);
+        batch.items.push(item);
+        startBatchItem(item);
+      };
+      const go = button('선택');
+      go.addEventListener('click', submitNumber);
+      field.addEventListener('keydown', event => {
+        if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); submitNumber(); }
+      });
+      row.append(field, go);
+      const grid = element('div', 'exam-numbers');
+      for (const n of [...byNumber.keys()].sort((a, b) => a - b)) {
+        const control = button(n + '번');
+        control.addEventListener('click', () => select(n));
+        grid.append(control);
+      }
+      if (byNumber.size) batchChoices.append(row, grid);
+      else {
+        field.inputMode = 'text';
+        field.placeholder = '예) 12 또는 미적분 23';
+        batchChoices.append(row);
+      }
+    }
     function showBatchChoices(scroll = true) {
       if (!batch) return;
       const remaining = batch.items.filter(item => !batch.done.has(item));
       const multipleFiles = new Set(remaining.map(item => item.file)).size > 1;
-      const heading = batch.resolved ? '어떤 문제부터 볼까요?' : multipleFiles ? '첨부한 자료를 어떻게 볼까요?' : '어떤 자료를 해설할까요?';
+      // A partial index can list only course headings. Let the student locate the question by number.
+      const coursesOnly = !multipleFiles && remaining.length > 0 && remaining.every(item =>
+        item.section?.subject === '수학' && /^(?:수학[ⅠⅡI12]*|공통|확률과통계|확통|미적분?|기하)(?:영역|문항|문제)?$/u.test(item.section.label.replace(/\s/g, '')));
+      const numbered = coursesOnly || remaining.some(printedNumber);
+      if (!scroll && numbered) {
+        const other = button('다른 문항 선택');
+        other.addEventListener('click', () => showBatchChoices());
+        batchChoices.replaceChildren(other);
+        batchChoices.hidden = false;
+        return;
+      }
+      const heading = numbered ? '몇 번 문제를 풀어 볼까요?' : batch.resolved ? '어떤 문제부터 볼까요?' : multipleFiles ? '첨부한 자료를 어떻게 볼까요?' : '어떤 자료를 해설할까요?';
       batchChoices.setAttribute('aria-label', heading);
       batchChoices.replaceChildren(element('p', 'reading-question', heading));
+      if (numbered) showNumbers(remaining);
       if (multipleFiles && !batch.resolved) {
         const together = button('한 문제로 묶어 보기 (이어지는 페이지·풀이)');
         together.addEventListener('click', () => {
@@ -426,6 +510,7 @@
         batchChoices.append(together);
       }
       batch.items.forEach((item, index) => {
+        if (numbered && (coursesOnly || printedNumber(item))) return;
         const control = button((index + 1) + '. ' + batchItemLabel(item));
         control.disabled = batch.done.has(item);
         control.addEventListener('click', () => startBatchItem(item));
@@ -439,20 +524,27 @@
         batch.all = true;
         startBatchItem(next);
       });
-      batchChoices.append(all);
+      if (!coursesOnly) batchChoices.append(all);
       batchChoices.hidden = !batch.items.some(item => !batch.done.has(item));
       empty.hidden = !batchChoices.hidden || !transcript.hidden;
       if (scroll) scrollToLatest();
     }
-    async function batchPage(member, options, focus) {
+    async function batchPage(member, options, focus, inspect = false) {
+      if (inspect && member.sections) return {sections: member.sections};
       let text = member.batchText ?? member.classification?.text;
       if (focus && (text?.includes('[나머지 생략]') ||
           ['과학', '사회'].includes(focus.subject) && text?.includes('[그림]'))) {
         text = (await member.read(options, member.section, focus)).text;
       } else if (!text) {
         if (!member.pageRead || member.pageRead.signal.aborted) {
-          const load = Promise.resolve().then(() => member.read(options, member.section)).then(page => {
-            if (page.text?.trim() && !options.signal.aborted) member.batchText = page.text;
+          const load = Promise.resolve().then(() => member.read(options, member.section, undefined, inspect && !member.section)).then(page => {
+            if (!options.signal.aborted) {
+              if (page.sections?.length > 1) member.sections = page.sections;
+              if (page.text?.trim()) {
+                member.batchText = page.text;
+                if (page.subject && page.subject !== '기타') member.classification = page;
+              }
+            }
             return page.text;
           });
           member.pageRead = {signal: options.signal, load};
@@ -461,6 +553,7 @@
         try { text = await read.load; }
         finally { if (member.pageRead === read) delete member.pageRead; }
       }
+      if (inspect && member.sections) return {sections: member.sections};
       if (!text?.trim()) throw new Error(batchItemLabel(member) + ' 내용을 읽지 못했어요. 다시 시도해 주세요.');
       return {name: batchItemLabel(member).slice(0, 160), text};
     }
@@ -492,27 +585,40 @@
       const {signal} = current.scan;
       batchChoices.hidden = true;
       empty.hidden = true;
-      update('첨부 내용을 읽고 같은 문제인지 확인하고 있어요.');
+      update('첨부에서 문항 번호와 이어지는 페이지를 확인하고 있어요.');
       for (const item of remaining) uploads.add(item.source ?? item);
-      if (remaining.length <= 50 && new Set(remaining.map(item => item.file)).size > 1) {
-        try {
-          const pages = await Promise.all(remaining.map(item => batchPage(item, {signal})));
+      if (new Set(remaining.map(item => item.file)).size > 1) {
+        const pages = [];
+        for (let start = 0; start < remaining.length; start += 6) {
+          if (remaining.length > 6) update('문항 번호를 확인하고 있어요. (' + start + '/' + remaining.length + ')');
+          const group = remaining.slice(start, start + 6);
+          pages.push(...await Promise.all(group.map(item => item.section ? null :
+            batchPage(item, {signal}, undefined, true).catch(() => null))));
           if (!active()) return;
-          const {groups} = await post('/api/material', {action: 'group-pages', pages}, {signal});
-          if (!active()) return;
-          if (groups?.length) {
-            const items = groups.map(indices => indices.length === 1 ? remaining[indices[0]]
-              : joinedAttachment(indices.map(index => remaining[index])));
-            current.items = [...done, ...items];
-            current.resolved = true;
-            if (items.length === 1) {
-              if (preparing) current.autoStart = items[0];
-              else startBatchItem(items[0]);
-              return;
+        }
+        if (remaining.some(item => item.sections || item.section)) {
+          current.items = [...done, ...remaining.flatMap(item => item.sections ? sectionItems(item, item.sections) : [item])];
+          current.resolved = true;
+        } else if (remaining.every(printedNumber) && new Set(remaining.map(printedNumber)).size === remaining.length) {
+          current.resolved = true;
+        } else if (pages.length <= 50 && pages.every(Boolean)) {
+          try {
+            const {groups} = await post('/api/material', {action: 'group-pages', pages}, {signal});
+            if (!active()) return;
+            if (groups?.length) {
+              const items = groups.map(indices => indices.length === 1 ? remaining[indices[0]]
+                : joinedAttachment(indices.map(index => remaining[index])));
+              current.items = [...done, ...items];
+              current.resolved = true;
+              if (items.length === 1) {
+                if (preparing) current.autoStart = items[0];
+                else startBatchItem(items[0]);
+                return;
+              }
             }
+          } catch {
+            if (!active()) return;
           }
-        } catch {
-          if (!active()) return;
         }
       }
       showBatchChoices();
@@ -785,11 +891,14 @@
       update();
       scrollToLatest();
     }
-    function splitOpening(item, sections) {
-      const grouped = sections.map(section => ({
+    function sectionItems(item, sections) {
+      return sections.map(section => ({
         file: item.file, image: item.image, source: item, section,
         read: item.read, classification: {subject: section.subject, genre: section.genre, readingDepth: section.readingDepth}
       }));
+    }
+    function splitOpening(item, sections) {
+      const grouped = sectionItems(item, sections);
       const deferred = {
         source: item, request: item.request?.response ? item.request : undefined, selection: item.selection,
         draft: directInput.value || input.value
@@ -880,6 +989,17 @@
         prepareFirstPassage(item, result.text, signal);
       });
       if (!await inspection || problem !== item) return;
+      const pdf = /\.pdf$/iu.test(item.file.name) || item.file.type === 'application/pdf';
+      const waitForNumbers = !item.section && !item.members && (item.classification?.subject === '수학' || pdf);
+      if (waitForNumbers) {
+        update('시험지에서 문항 번호를 확인하고 있어요.');
+        const result = await recognition;
+        if (problem !== item || !enabled) return;
+        if (!result.text && (result.error || ['기타', '수학'].includes(item.classification.subject))) {
+          showOpeningReadError(item, result.error);
+          return;
+        }
+      }
       if (preparing || writing) return;
       if (englishLanguage(item.classification) && !item.request) {
         await recognition;
@@ -906,14 +1026,17 @@
           : mode === 'think' ? '처음부터 모르겠어요' : '';
         await sendOpening(request, reading ? 'direct' : undefined);
       } else {
-        await new Promise(resolve => setTimeout(resolve, openingQuestionDelay));
+        if (!item.section && !waitForNumbers) await new Promise(resolve => setTimeout(resolve, openingQuestionDelay));
         let result;
         if (needsOpeningClassification(item.classification)) {
           await Promise.race([item.inspection ?? recognition, recognition]);
-          if (needsOpeningClassification(item.classification)) result = await recognition;
+        }
+        // The header can finish after the initial deadline, while the full index is still pending.
+        if (needsOpeningClassification(item.classification) || (!item.section && item.classification.subject === '수학')) {
+          result = await recognition;
         }
         if (problem !== item || !enabled || preparing || writing) return;
-        if (item.classification.subject === '기타' && result && !result.text) {
+        if (result && !result.text && ['수학', '기타'].includes(item.classification.subject)) {
           showOpeningReadError(item, result.error);
           return;
         }

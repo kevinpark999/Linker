@@ -70,6 +70,10 @@
 #study-screens .literature-check button:disabled{opacity:.65;cursor:default}
 #study-screens .batch-choices button{overflow-wrap:anywhere}
 #study-screens .batch-choices button:disabled{opacity:.55}
+#study-screens .exam-number-entry{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px}
+#study-screens .exam-number-entry input{min-width:0;padding:8px 12px;border:1px solid var(--line);border-radius:7px;background:var(--page);color:var(--ink);font:inherit;font-size:16px}
+#study-screens .exam-numbers{display:grid;grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:5px;max-height:min(36vh,300px);overflow:auto}
+#study-screens .exam-numbers button{padding:8px 3px;text-align:center;font-variant-numeric:tabular-nums}
 #study-screens .batch-file-name{display:block;margin-bottom:5px;color:var(--secondary);font-size:12px}
 #study-screens .reading-direct{display:grid;gap:7px}
 #study-screens .reading-direct textarea{width:100%;min-height:48px;padding:7px 9px;border:1px solid var(--line);border-radius:5px;background:var(--soft);color:var(--ink);font:inherit;resize:vertical}
