@@ -153,6 +153,7 @@ test('language requests include the versioned skill for the first explanation an
           assert.match(instructions, /어느 표현에서 앞 문단의 어떤 질문·조건·대비를 떠올릴지/);
           assert.match(instructions, /바뀌는 대목은 처음 구조를 한 줄로 그린 뒤/);
           assert.match(instructions, /확인한 쪽과 남은 질문을 구체적으로/);
+          assert.match(instructions, /그 기준이 실제로 제시되는 대목에서는 앞 질문을 다시 불러오고/);
         } else {
           assert.doesNotMatch(instructions, /스킬의 해요체와 원문·해설 배치가 우선/);
         }
