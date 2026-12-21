@@ -496,20 +496,14 @@
         try {
           const pages = await Promise.all(remaining.map(item => batchPage(item, {signal})));
           if (!active()) return;
-          const {groups} = await post('/api/material', {action: 'group-pages', pages}, {signal}).catch(() => ({}));
+          const {groups} = await post('/api/material', {action: 'group-pages', pages}, {signal});
           if (!active()) return;
-          const subjectOf = async item => item.classification?.subject ??
-            (await item.classify?.({signal}).catch(() => null))?.subject ?? subjectHint(item).subject;
-          const english = groups?.length !== 1 && await subjectOf(remaining[0]) === '영어' &&
-            (await Promise.all(remaining.slice(1).map(subjectOf))).every(subject => subject === '영어');
-          if (!active()) return;
-          if (groups?.length || english) {
-            const items = groups?.length ? groups.map(indices => indices.length === 1 ? remaining[indices[0]]
-              : joinedAttachment(indices.map(index => remaining[index]))) : remaining;
+          if (groups?.length) {
+            const items = groups.map(indices => indices.length === 1 ? remaining[indices[0]]
+              : joinedAttachment(indices.map(index => remaining[index])));
             current.items = [...done, ...items];
-            current.resolved = Boolean(groups?.length);
-            if (english) current.all = true;
-            if (items.length === 1 || english) {
+            current.resolved = true;
+            if (items.length === 1) {
               if (preparing) current.autoStart = items[0];
               else startBatchItem(items[0]);
               return;
@@ -791,7 +785,6 @@
       scrollToLatest();
     }
     function splitOpening(item, sections) {
-      const english = sections.every(section => section.subject === '영어');
       const grouped = sections.map(section => ({
         file: item.file, image: item.image, source: item, section,
         read: item.read, classification: {subject: section.subject, genre: section.genre, readingDepth: section.readingDepth}
@@ -811,11 +804,6 @@
       }
       batch.deferred = deferred;
       problem = null;
-      if (english && batch.items.every(part => batch.done.has(part) || part.classification?.subject === '영어')) {
-        batch.all = true;
-        startBatchItem(grouped[0]);
-        return;
-      }
       showBatchChoices();
       update('');
     }

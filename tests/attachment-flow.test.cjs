@@ -923,7 +923,7 @@ test('both English modes explain partial attachments immediately and leave the c
   }
 });
 
-test('independent English passages within a file or across files are explained in order without a chooser', async () => {
+test('independent English passages require a material choice and then start directly', async () => {
   const texts = ['The first passage.', 'The second passage.'];
   const classification = {subject: '영어', genre: '비문학'};
   for (const multipleFiles of [false, true]) {
@@ -943,9 +943,21 @@ test('independent English passages within a file or across files are explained i
         read: async (_, section) => section ? {...classification, text: texts[section.index]} : {...classification, sections}});
     }
     await new Promise(setImmediate);
-    assert.deepEqual(requests.map(request => request.context), texts);
-    assert.ok(requests.every(request => request.intent === 'all'));
     const chooser = nodes.find(node => node.className === 'reading-choices batch-choices');
+    const readingChoices = nodes.find(node => node.className === 'reading-choices');
+    assert.equal(chooser.hidden, false);
+    assert.equal(readingChoices.hidden, true);
+    assert.equal(requests.length, 0);
+
+    chooser.children[2].handlers.click();
+    await new Promise(setImmediate);
+    assert.deepEqual(requests.map(request => request.context), [texts[1]]);
+    assert.equal(readingChoices.hidden, true);
+
+    chooser.children[1].handlers.click();
+    await new Promise(setImmediate);
+    assert.deepEqual(requests.map(request => request.context), [texts[1], texts[0]]);
+    assert.ok(requests.every(request => request.intent === 'all'));
     assert.equal(chooser.hidden, true);
   }
 });
