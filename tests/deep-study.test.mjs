@@ -664,6 +664,57 @@ test('plain replies stream before saving and the generated title stays out of li
   assert.equal(turns[0].title, '예제 제목');
 });
 
+test('a direct area problem keeps one goal and revises a superficial prompt before displaying it', async () => {
+  const source = '7. 두 곡선 y=x²+3, y=−x²/5+3과 직선 x=2로 둘러싸인 부분의 넓이는? [3점]';
+  const content = '[사고 모드 시작]\n' + JSON.stringify({subject: '수학', fileName: '7.png',
+    context: source, response: '처음부터 모르겠어요'});
+  const steps = [{title: '넓이 구하기', goal: '세로 길이의 정적분으로 넓이 구하기',
+    action: '0에서 2까지 위 함수에서 아래 함수를 뺀 식을 적분', check: '16/5'}];
+  const weak = '두 함수의 차를 계산하면 어떤 곡선이 위인지 알 수 있겠어요?';
+  const focused = '세로 길이는 위쪽 높이에서 아래쪽 높이를 뺀 값이다. 0부터 2까지 이 길이를 더하는 정적분식을 어떻게 쓸까요?';
+  const calls = [];
+  const turn = await askTutor(chatInput({mode: 'think', messages: [{role: 'user', content}]}), null, async (_, {body}) => {
+    const {text, instructions, input} = JSON.parse(body);
+    const name = text.format.name;
+    calls.push(name);
+    if (name === 'deep_study_turn') {
+      assert.match(instructions, /한 원리로 식을 세우고 그대로 계산하면 한 단계/);
+      assert.doesNotMatch(instructions, /적분식 세우기와 계산을 다른 단계/);
+      return modelOutput({...guide, plan: {...plan, problem: source, steps, alternative: null},
+        step: 1, reply: weak, calculation: null, problemUpdate: null});
+    }
+    const review = JSON.parse(input[0].content);
+    assert.equal(review.problem, source);
+    assert.deepEqual(review.guidance.steps, steps);
+    if (name === 'study_progress_rewrite') {
+      assert.match(instructions, /넓이를 나타내는 정적분식을 묻는다/);
+      assert.equal(review.draft, weak);
+      return modelOutput({reply: '**① 넓이 구하기**\n\n' + focused, step: 1, hintLevel: 1});
+    }
+    assert.equal(name, 'study_reply_review');
+    assert.match(instructions, /가능 여부만 물으면 progress=revise/);
+    return modelOutput({allowed: true, relation: 'aligned', progress: review.draft === weak ? 'revise' : 'ok'});
+  });
+  assert.deepEqual(calls, ['deep_study_turn', 'study_reply_review', 'study_progress_rewrite', 'study_reply_review']);
+  const saved = readTutorAnswer(turn.stored);
+  assert.equal(saved.answer, focused);
+  assert.deepEqual(saved.state.plan.steps, steps);
+});
+
+test('an area problem that changes sign keeps the decision about splitting the interval', async () => {
+  const source = '구간 [−1,1]에서 두 그래프 y=x와 y=−x 사이의 넓이를 구하시오.';
+  const steps = [
+    {title: '구간 나누기', goal: '위아래가 바뀌는 지점 찾기', action: '두 식의 교점을 확인', check: 'x=0'},
+    {title: '넓이 계산하기', goal: '두 구간의 넓이 더하기', action: '각 구간의 세로 길이를 적분', check: '2'}
+  ];
+  const reply = '**① 구간 나누기**\n\n두 직선의 위아래가 바뀌면 빼는 순서도 달라진다. 어디에서 구간을 나눠야 할까요?';
+  const send = conversation(source);
+  const first = await send('처음부터 모르겠어요', {plan: {...plan, problem: source, steps, alternative: null}, step: 1, reply},
+    ({instructions}) => assert.match(instructions, /도중에 위아래가 바뀌면 먼저 어디에서 구간을 나눌지/));
+  assert.equal(first.answer, reply);
+  assert.deepEqual(first.state.plan.steps, steps);
+});
+
 test('photo questions retain the selected steps across replies, history, and request retries', async () => {
   const id = '10000000-0000-4000-8000-000000000001';
   const turns = [];
@@ -724,7 +775,7 @@ test('photo questions retain the selected steps across replies, history, and req
     model({...guide, plan: null, step: 3, reply: nextReply, title: ''}, payload => {
       assert.match(payload.input.at(-2).content, /"step":2,"hintLevel":2/);
       assert.equal(payload.input.at(-1).content, nextQuestion);
-      assert.match(payload.instructions, /적분식 세우기와 계산을 다른 단계/);
+      assert.match(payload.instructions, /식을 이미 세웠다면 그다음 계산으로/);
     }));
   assert.equal(confirmed.body.answer, nextReply);
   assert.equal(readTutorAnswer(turns[2].answer).state.hintLevel, 1);
