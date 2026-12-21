@@ -593,38 +593,33 @@ test('leaving while attachments are being grouped discards the result and releas
   assert.equal(nodes.find(node => node.className === 'reading-choices batch-choices').hidden, true);
 });
 
-test('classification and transcription begin together, and the opening needs only the subject', async () => {
+test('Korean classification and transcription begin together, and the opening needs only the subject', async () => {
   const {chat, material, nodes} = setupAttachmentChat();
   const math = nodes.find(node => node.className === 'reading-choices math-start-choices');
   const reading = nodes.find(node => node.className === 'reading-choices');
-  for (const [subject, labels] of [
-    ['국어', ['지문 해설', '지문 해설과 문제 해설', '문제 해설만']],
-    ['영어', ['지문 해설', '지문 해설과 문제 해설', '문제 해설만']]
-  ]) {
-    chat.open();
-    const {promise, resolve} = Promise.withResolvers();
-    const {promise: recognition, resolve: finishReading} = Promise.withResolvers();
-    let readingStarted = false;
-    assert.equal(material.stage({file: {name: 'scan.jpg'}, image: 'image-data',
-      classify: () => promise,
-      read: () => {
-        assert.equal(reading.hidden, true);
-        readingStarted = true;
-        return recognition;
-      }}), true);
-    await new Promise(setImmediate);
-    assert.equal(math.hidden, true);
-    assert.equal(reading.hidden, true);
-    assert.equal(readingStarted, true);
+  chat.open();
+  const {promise, resolve} = Promise.withResolvers();
+  const {promise: recognition, resolve: finishReading} = Promise.withResolvers();
+  let readingStarted = false;
+  assert.equal(material.stage({file: {name: 'scan.jpg'}, image: 'image-data',
+    classify: () => promise,
+    read: () => {
+      assert.equal(reading.hidden, true);
+      readingStarted = true;
+      return recognition;
+    }}), true);
+  await new Promise(setImmediate);
+  assert.equal(math.hidden, true);
+  assert.equal(reading.hidden, true);
+  assert.equal(readingStarted, true);
 
-    resolve({subject, ...(subject === '영어' && {genre: '비문학'})});
-    await new Promise(setImmediate);
-    assert.equal(math.hidden, true);
-    assert.equal(reading.hidden, false);
-    assert.deepEqual(reading.children.slice(1, 4).map(node => node.textContent), labels);
-    assert.equal(readingStarted, true);
-    finishReading({text: '자료 내용'});
-  }
+  resolve({subject: '국어'});
+  await new Promise(setImmediate);
+  assert.equal(math.hidden, true);
+  assert.equal(reading.hidden, false);
+  assert.deepEqual(reading.children.slice(1, 4).map(node => node.textContent), ['지문 해설', '지문 해설과 문제 해설', '문제 해설만']);
+  assert.equal(readingStarted, true);
+  finishReading({text: '자료 내용'});
 });
 
 test('a math photo with an inconclusive header shows math choices once the problem is recognized', async () => {
@@ -865,9 +860,9 @@ test('English reading answers separate original and explanation without labels',
       subject: '영어', genre: '비문학', readingDepth: 'simple'})});
   await new Promise(setImmediate);
   const choices = nodes.find(node => node.className === 'reading-choices');
-  assert.equal(choices.children[0].textContent, '간단한 지문\n어떤 도움을 원하세요?');
-  assert.equal(requests.length, 0);
-  await choices.children[1].handlers.click();
+  assert.equal(choices.hidden, true);
+  assert.equal(requests.length, 1);
+  assert.equal(JSON.parse(requests[0].question.split('\n')[1]).intent, 'all');
   assert.equal(JSON.parse(requests[0].question.split('\n')[1]).readingDepth, 'simple');
   const transcript = nodes.find(node => node.className === 'live-message assistant');
   assert.equal(transcript.children.length, 3);
@@ -893,10 +888,66 @@ test('English reading retries a temporary gateway error with the same study turn
     classify: async () => ({subject: '영어', genre: '비문학', readingDepth: 'simple'}),
     read: async () => ({text: 'Please return books by Friday.', subject: '영어', genre: '비문학'})});
   await new Promise(setImmediate);
-  await nodes.find(node => node.className === 'reading-choices').children[1].handlers.click();
+  assert.equal(nodes.find(node => node.className === 'reading-choices').hidden, true);
   assert.equal(requests.length, 2);
   assert.equal(requests[0], requests[1]);
   assert.equal(nodes.filter(node => node.className === 'live-message assistant').length, 1);
+});
+
+test('both English modes explain partial attachments immediately and leave the composer available', async () => {
+  for (const mode of ['think', 'solve']) {
+    const requests = [];
+    const {material, nodes, fields} = setupAttachmentChat(async (path, request) => {
+      assert.equal(path, '/api/chat');
+      requests.push(request);
+      return {position: requests.length, answer: '확인할 수 있는 문장을 해설한다.', readingComplete: true};
+    }, undefined, () => assert.fail('English must skip the attachment sufficiency check'), mode);
+    const source = {subject: '영어', genre: '비문학', text: 'The first reason is clear.\n[지문 뒷부분 미첨부]'};
+    material.stage({file: {name: '영어.jpg'}, image: 'image-data',
+      classify: async () => source, read: async () => source});
+    await new Promise(setImmediate);
+    assert.equal(requests.length, 1);
+    const question = JSON.parse(requests[0].question.split('\n')[1]);
+    assert.equal(question.context, source.text);
+    assert.equal(question.response, '');
+    assert.equal(nodes.find(node => node.className === 'reading-choices').hidden, true);
+    assert.equal(nodes.some(node => node.className === 'reading-choices lesson-actions'), false);
+    const input = fields.get('.message');
+    assert.equal(input.hidden, false);
+    const followUp = '첫 문장은 무슨 뜻이에요?';
+    input.value = followUp;
+    input.handlers.keydown({key: 'Enter', preventDefault() {}});
+    await new Promise(setImmediate);
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1].question, followUp);
+  }
+});
+
+test('independent English passages within a file or across files are explained in order without a chooser', async () => {
+  const texts = ['The first passage.', 'The second passage.'];
+  const classification = {subject: '영어', genre: '비문학'};
+  for (const multipleFiles of [false, true]) {
+    const requests = [];
+    const {material, nodes} = setupAttachmentChat(async (_, request) => {
+      if (request.action === 'group-pages') return {groups: [[0], [1]]};
+      requests.push(JSON.parse(request.question.split('\n')[1]));
+      return {position: 1, answer: '해설', readingComplete: true};
+    });
+    if (multipleFiles) {
+      material.stageBatch(texts.map((text, index) => ({file: {name: `scan-${index}.jpg`}, image: 'image-data',
+        classify: async () => classification, read: async () => ({...classification, text})})));
+    } else {
+      const sections = texts.map((_, index) => ({...classification, index, label: `${index + 1}번 지문`}));
+      material.stage({file: {name: 'scan.jpg'}, image: 'image-data',
+        classify: async () => ({...classification, sections}),
+        read: async (_, section) => section ? {...classification, text: texts[section.index]} : {...classification, sections}});
+    }
+    await new Promise(setImmediate);
+    assert.deepEqual(requests.map(request => request.context), texts);
+    assert.ok(requests.every(request => request.intent === 'all'));
+    const chooser = nodes.find(node => node.className === 'reading-choices batch-choices');
+    assert.equal(chooser.hidden, true);
+  }
 });
 
 test('a correct literature choice waits for the existing preparation and reuses the same request', async () => {

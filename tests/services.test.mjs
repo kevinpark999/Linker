@@ -196,6 +196,29 @@ test('English deep reading keeps the structured layout when the student continue
   assert.equal(direct, '빗물이 느리게 흐르도록 한다는 뜻이에요.');
 });
 
+test('automatic English reading explains all supplied paragraphs and questions before follow-ups', async () => {
+  const originals = ['Trees slow rainwater.', 'Paved streets send rainwater to drains.'];
+  const opening = {role: 'user', content: '[사고 모드 시작]\n' + JSON.stringify({
+    fileName: '영어.txt', context: originals.join('\n\n') + '\n\nWhat slows rainwater?',
+    subject: '영어', genre: '비문학', intent: 'all', readingDepth: 'structured'
+  })};
+  const input = chatInput({mode: 'think', messages: [opening]});
+  let complete;
+  const answer = await askStudyReply(input, 'think', async (_, options) => {
+    const request = JSON.parse(options.body);
+    assert.match(request.instructions, /첫 응답에서 바로 해설한다/);
+    assert.match(request.instructions, /제공된 모든 문항의 해설/);
+    assert.doesNotMatch(request.instructions, /이번에 읽을 한 문단만/);
+    const data = {title: '빗물의 흐름', summary: '', note: '', complete: true,
+      passages: originals.map(original => ({original, key: [], terms: [], explanation: '빗물의 흐름을 설명한다.', connection: ''})),
+      problem: '나무가 빗물의 흐름을 늦춘다.'};
+    return Response.json({status: 'completed', output: [{type: 'message', content: [{type: 'output_text', text: JSON.stringify(data)}]}]});
+  }, undefined, value => { complete = value; });
+  for (const original of originals) assert.ok(answer.includes(original));
+  assert.ok(answer.includes('나무가 빗물의 흐름을 늦춘다.'));
+  assert.equal(complete, true);
+});
+
 test('English opening renders source highlights separately from Korean commentary', async () => {
   const original = 'Historical interpretation questions previous certainty and precision by introducing new accounts of familiar events and comparing them against earlier explanations.';
   const source = 'Researchers use different methods to make progress in different fields. Scientific inquiry aims to improve the precision of its claims through careful testing and measurement. Historians can instead compare old explanations with new accounts that reveal previously overlooked perspectives and details. These accounts can expand the set of possible interpretations and expose assumptions about which there was previously a great degree of agreement. ' + original;

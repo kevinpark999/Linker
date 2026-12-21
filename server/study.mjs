@@ -289,6 +289,8 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
     const turn = await askTutor(input, previous, fetcher);
     ({stored: answer, title} = turn);
   } else if (deepLiterature) {
+    const autoEnglish = material.subject === '영어' && material.intent === 'all';
+    if (autoEnglish) input.instructions += '\nreply에 확인 가능한 범위의 해설을 모두 담는다. 주어진 문항은 정답과 근거를 설명하고 자료가 빠진 문항은 판단 한계만 짚는다. 이번 해설은 추가 자료나 응답을 기다리지 않으므로 summary는 빈 문자열, check는 null, complete는 true로 작성한다.';
     const choice = literatureChoice(content, previousCheck);
     let turn;
     if (choice && choice !== previousCheck.correct) {
@@ -309,7 +311,7 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
       for (let attempt = 0; !turn && attempt < 2; attempt++) {
         const response = await askGPT({...input, text: {format: literatureResponseFormat}}, fetcher);
         turn = parseLiteratureResponse(response);
-        if (turn && literatureQuotesMatch(turn.reply, sources, fromStart)) break;
+        if (turn && (!autoEnglish || turn.complete && !turn.check) && literatureQuotesMatch(turn.reply, sources, fromStart)) break;
         turn = null;
         if (fromStart) input.instructions += '\n문항 범위 안내 직후의 작품 첫 문장부터 빠짐없이 읽는다. 중략 뒤로 건너뛰지 않는다.';
         input.instructions += '\n초안의 문학 원문 인용을 확인할 수 없었다. 번호와 구분선 사이에는 context에 실제 있는 문장만 글자와 문장부호를 바꾸지 않고 연속으로 복사한다. 원문에 “그는”이라고 있으면 인물의 이름이나 호칭으로 고치지 않는다. 호칭 설명과 줄거리 풀이는 구분선 아래에만 쓴다.';
