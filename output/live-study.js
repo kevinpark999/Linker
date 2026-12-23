@@ -920,7 +920,7 @@
           focused.text = continuation + '\n' + focused.text;
         }
         return focused;
-      } catch (error) { return error.code === 'UNCLEAR_SOURCE' ? {error} : result; }
+      } catch (error) { return error.code === 'UNCLEAR_SOURCE' && !result.text ? {error} : result; }
     }
     async function verifyMissingMaterial(item, request, recognized, missing, signal) {
       update('이미 올린 자료에서 빠진 부분을 다시 확인하고 있어요.');
@@ -935,12 +935,16 @@
       const absent = verified.every(value => value?.verification === 'absent');
       const found = verified.filter(value => value?.verification === 'present' && value.text)
         .map(value => value.text);
+      const korean = item.classification.subject === '국어';
+      const partial = korean ? verified.filter(value => value?.verification === 'uncertain' && value.text)
+        .map(value => value.text) : [];
       const unclear = results.find(result => result.status === 'rejected' && result.reason?.code === 'UNCLEAR_SOURCE');
-      if (unclear && !found.length) throw unclear.reason;
+      if (unclear && !found.length && !korean) throw unclear.reason;
       const needsRetake = retaking && !found.length;
       return {missing: needsRetake ? `${request.unclearRegions.join(', ')} 글씨를 읽기 어려워요. 그 부분만 가까이 찍어 올려 주세요.` :
-        absent ? verified.find(value => value?.missing)?.missing || missing : '',
-        checkedOriginal: !absent && !needsRetake, found: [...new Set(found)].join('\n\n')};
+        absent || korean && !found.length ? verified.find(value => value?.missing)?.missing || unclear?.reason.message || missing : '',
+        checkedOriginal: korean ? Boolean(found.length) : !absent && !needsRetake,
+        found: [...new Set([...found, ...partial])].join('\n\n')};
     }
     function showInitialQuestion({subject, genre}) {
       if (subject === '영어') {
@@ -1152,8 +1156,17 @@
       request.text = text;
       request.unclearRegions = unclearRegions;
       const {subject} = item.classification;
-      const context = [text, ...(request.supplements ?? [])].join('\n\n');
+      let context = [text, ...(request.supplements ?? [])].join('\n\n');
       const encodeQuestion = source => openingQuestion(item, source, request);
+      if (request.allowPartial && subject === '국어' && encodeQuestion(context).length > 4000) {
+        const omission = '\n[나머지 생략]';
+        let end = context.length;
+        while (encodeQuestion(context.slice(0, end) + omission).length > 4000 && end > 0) {
+          end -= encodeQuestion(context.slice(0, end) + omission).length - 4000;
+        }
+        const visible = context.slice(0, Math.max(0, end));
+        context = (visible.match(/^[\s\S]*\S(?=\s+\S*$)/u)?.[0] ?? visible).trimEnd() + omission;
+      }
       const question = encodeQuestion(context);
       if (question.length > 4000 && request.supplements?.length) {
         request.supplements = request.checkedSupplements ?? [];

@@ -400,6 +400,30 @@ test('material found on the original cancels an incorrect missing-material warni
   assert.match(sent[0].context, /원본에서 다시 확인한 부분[\s\S]*윗글의 내용/);
 });
 
+test('Korean continue keeps both the first reading and legible text from an uncertain source recheck', async () => {
+  const sent = [];
+  let rechecks = 0;
+  const {material, nodes} = setupAttachmentChat(async (_, request) => {
+    sent.push(JSON.parse(request.question.split('\n')[1]));
+    return {position: 1, answer: '읽을 수 있는 부분의 해설'};
+  }, undefined, () => ({missing: '가운데 문장 일부를 읽지 못했어요.'}));
+  material.stage({file: {name: '국어 지문.jpg'}, image: 'image-data',
+    read: async (_, section, focus) => {
+      if (!focus?.verifyMissing) return {text: '보이는 앞 문장.\n[판독 불가]\n보이는 뒤 문장.'};
+      rechecks++;
+      return {verification: 'uncertain', text: '가운데에서 새로 읽은 구절', missing: '가운데 문장 일부가 흐려요.'};
+    }});
+  await new Promise(setImmediate);
+  await nodes.find(node => node.className === 'reading-choices').children[1].handlers.click();
+  const gate = nodes.find(node => node.className === 'reading-choices question-entrance');
+  assert.equal(gate.hidden, false);
+  await gate.children[1].handlers.click();
+  assert.equal(gate.hidden, true);
+  assert.equal(rechecks, 1);
+  assert.equal(sent[0].allowPartial, true);
+  assert.match(sent[0].context, /보이는 앞 문장[\s\S]*보이는 뒤 문장[\s\S]*가운데에서 새로 읽은 구절/);
+});
+
 test('a question uploaded first recovers a missed passage mark before guided reading', async () => {
   const {checkOpeningMaterial} = await import('../server/materials.mjs');
   const {chatInput} = await import('../server/services.mjs');

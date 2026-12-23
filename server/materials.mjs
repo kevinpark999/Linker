@@ -241,7 +241,7 @@ async function verifyOpeningSource(attachment, focus, section, fetcher) {
     }}}
   };
   if (focus.subject === '국어' || determineSubject) {
-    request.instructions += ' ' + koreanExamRule + ' ' + passageMarkRule + ' 지문 기호가 발문이나 선지에만 있으면 본문에서 찾은 것으로 세지 않는다. 본문에서 확인한 기호와 해당 구절을 text에 함께 옮긴다. 판독 불가 부분은 위치를 알 수 있게 앞뒤의 짧은 원문을 포함해 복구한다.';
+    request.instructions += ' ' + koreanExamRule + ' ' + passageMarkRule + ' 지문 기호가 발문이나 선지에만 있으면 본문에서 찾은 것으로 세지 않는다. 본문에서 확인한 기호와 해당 구절을 text에 함께 옮긴다. 전부 확인하지 못해 status가 uncertain이어도 해당 위치에서 실제로 읽은 새 원문은 text에 순서대로 보존한다. 읽지 못한 글자는 [판독 불가]로 남기고 문맥으로 복원하지 않는다.';
   }
   if (determineSubject) request.instructions += ' ' + subjectRule;
   const {answer} = await askGPTResponse(request, fetcher, 18000);

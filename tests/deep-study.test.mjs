@@ -541,6 +541,27 @@ test('Korean reading-and-questions waits for the last check and reveals solution
   }
 });
 
+test('Korean continue with partial material finishes what is readable without asking for missing questions', async () => {
+  for (const mode of ['think', 'solve']) for (const genre of ['문학', '비문학']) {
+    const id = crypto.randomUUID();
+    const db = studyDatabase(id, [], mode);
+    const opening = '[첨부 문제]\n' + JSON.stringify({fileName: '국어 사진.jpg', subject: '국어', genre, intent: 'both',
+      allowPartial: true, context: '보이는 첫 문장이다.\n[판독 불가]\n그 뒤의 문장도 보인다.'});
+    const result = await studyChat(db, 'student', {id, mode, turnCount: 0, question: opening, requestId: crypto.randomUUID()},
+      async (_, {body}) => {
+        const {instructions, text} = JSON.parse(body);
+        if (text.format.name === 'korean_source_questions') return modelOutput({questions: []});
+        assert.match(instructions, /중간이 비어 있어도 그 뒤의 읽을 수 있는 부분/);
+        assert.match(instructions, /complete=true로 표시하고 추가 자료를 기다리지 않는다/);
+        return modelOutput({reply: '읽을 수 있는 앞뒤 문장을 함께 설명했어요.', check: null, title: '', complete: true});
+      });
+    assert.match(result.body.answer, /읽을 수 있는 앞뒤 문장/);
+    assert.doesNotMatch(result.body.answer, /올려|입력해/);
+    assert.equal(result.body.literatureComplete ?? result.body.readingComplete, true);
+    assert.equal(result.body.questionExercise, undefined);
+  }
+});
+
 test('guided literature retries a quote that skips a readable opening before a printed omission', async () => {
   const id = '10000000-0000-4000-8000-000000000071';
   const first = '김달재 씨는 퇴근하기 무섭게 집으로 달려갔다.';

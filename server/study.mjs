@@ -303,6 +303,9 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
   applyReadingPreferences(input, preferences);
   if (koreanBoth && !revealingQuestions && !finishedExercise) input.instructions += '\n' + koreanBothTask +
     ' 이때 complete=true는 문제 해설이 아니라 지문 해설의 완료를 뜻한다.';
+  if (material?.subject === '국어' && material.allowPartial) {
+    input.instructions += '\n첨부가 빠졌거나 흐리다는 이유로 진행을 멈추지 않는다. 실제로 읽을 수 있는 범위를 끝까지 다 읽었다면 complete=true로 표시하고 추가 자료를 기다리지 않는다.';
+  }
   let answer, title, complete;
   if (tutorMode) {
     const previous = history.at(-1)?.state ?? null;
@@ -409,10 +412,13 @@ export async function studyChat(db, userId, { id, requestId, mode, question, tur
       .map(question => question.split(/\r?\n\s*\r?\n/u).slice(1).join('\n\n'));
     if (previousExercise === '') extras.push(content);
     const questionExercise = await koreanExerciseQuestions(context, extras, fetcher);
-    if (!questionExercise) answer = [previousExercise === '' ? '' : answer,
-      '풀어 볼 문항이 보이지 않아요. 발문과 선지가 있는 부분을 올리거나 문제를 입력해 주세요.'].filter(Boolean).join('\n\n');
-    answer = storeLiteratureTurn({reply: answer, title: title ?? '', complete: false, check: null, questionExercise});
-    complete = undefined;
+    if (!questionExercise) answer = [previousExercise === '' ? '' : answer, material.allowPartial
+      ? '첨부에서 확인할 수 있는 문항은 없어요.'
+      : '풀어 볼 문항이 보이지 않아요. 발문과 선지가 있는 부분을 올리거나 문제를 입력해 주세요.'].filter(Boolean).join('\n\n');
+    if (questionExercise || !material.allowPartial) {
+      answer = storeLiteratureTurn({reply: answer, title: title ?? '', complete: false, check: null, questionExercise});
+      complete = undefined;
+    }
   }
   if (typeof complete === 'boolean') answer = (complete ? readingComplete : readingInProgress) + answer;
   const saved = await db.query(`with advanced as (
