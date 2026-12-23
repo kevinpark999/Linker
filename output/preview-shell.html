@@ -170,6 +170,24 @@ body[data-live-app] #study-screens .account-screen{min-height:100dvh}
 #install-help h2{font-size:19px;margin:16px 0 10px}
 #install-help p{font-size:14px;line-height:1.75;word-break:keep-all}
 #install-help button{width:100%;min-height:44px;background:var(--ink);color:var(--page);border:0;border-radius:9px;margin-top:20px;font-size:14px}
+#study-screens .privacy-links{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px 20px;margin-top:16px}
+#study-screens .privacy-links :is(a,button),#study-screens .privacy-card a,#privacy-dialog a{color:var(--secondary);text-decoration:underline;text-underline-offset:4px;font-size:13px}
+#study-screens .privacy-card{margin:24px 0;padding:20px 0;border-top:1px solid var(--line)}
+#study-screens .privacy-card h2{font-size:16px;margin-bottom:10px}
+#study-screens .privacy-card p{font-size:13px;color:var(--secondary);margin-bottom:12px}
+#study-screens .privacy-card button{display:block;width:100%;text-align:left;min-height:48px;border:0;border-bottom:1px solid var(--line);background:transparent;color:var(--ink);padding:10px 0}
+#study-screens .privacy-danger{color:light-dark(#aa2839,#ff9da5)!important}
+#privacy-dialog{padding:24px;width:min(420px,94vw);max-height:88dvh;overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:16px;background:var(--page);color:var(--ink);word-break:keep-all;overflow-wrap:anywhere}
+#privacy-dialog::backdrop{background:#1118}
+#study-screens #privacy-dialog h2{font-size:19px;margin:0 0 12px}
+#study-screens #privacy-dialog p{font-size:14px;margin-bottom:12px}
+#privacy-dialog .privacy-note{padding:12px;background:var(--soft);border-radius:8px}
+#privacy-dialog .privacy-actions{display:flex;gap:10px;margin-top:14px}
+#privacy-dialog .privacy-actions button{flex:1;min-height:46px;padding:8px;border-radius:8px}
+#privacy-dialog input{display:block;width:100%;font-size:16px;padding:12px;margin:6px 0 12px;background:var(--page);color:var(--ink);border:1px solid var(--secondary);border-radius:6px}
+#privacy-dialog button:disabled{opacity:.5}
+#study-screens #privacy-dialog [data-destructive]{background:light-dark(#ac2336,#ff939d);border-color:transparent;color:var(--onbutton)}
+#privacy-dialog [role=status]:empty{display:none}
 </style>
 </head>
 <body>
@@ -177,7 +195,44 @@ body[data-live-app] #study-screens .account-screen{min-height:100dvh}
 <script src="math-text.js"></script>
 <script src="material-input.js"></script>
 <script src="live-study.js"></script>
+<script src="privacy.js"></script>
 <script src="live-app.js"></script>
+<template id="privacy-template">
+  <section class="privacy-card">
+    <h2>개인정보 관리</h2>
+    <p data-ai-state role="status"></p>
+    <a href="privacy.html" target="_blank" rel="noopener">개인정보 처리방침</a>
+    <button type="button" data-ai-settings></button>
+    <button type="button" class="privacy-danger" data-delete>회원 탈퇴 및 개인정보 삭제</button>
+  </section>
+  <dialog id="privacy-dialog" aria-labelledby="privacy-title">
+    <h2 id="privacy-title"></h2>
+    <div data-view="grant">
+      <p>AI 해설과 문제 검색, 자료 판독을 위해 <strong>OpenAI(미국)</strong>에 필요한 내용을 전송합니다.</p>
+      <p class="privacy-note">질문과 대화 맥락, 학습 방식과 피드백, 문제 설명, 선택한 사진·PDF·텍스트 및 파일명과 판독 내용이 포함될 수 있어요. 이름과 학번 등은 미리 가려 주세요.</p>
+      <p>첨부·질문·검색 시 HTTPS로 전송합니다. 검색어는 검색 제공자에게 전달될 수 있습니다. OpenAI의 오남용 방지 로그는 기본 최대 30일 보관되며 예외가 있습니다. 대용량 PDF 임시 파일은 1시간 만료로 설정합니다.</p>
+      <p>동의하지 않아도 기록과 설정을 볼 수 있습니다. AI 기능은 사용할 수 없으며, 동의 후에도 마이페이지에서 철회할 수 있습니다.</p>
+      <p>이전받는 곳은 OpenAI OpCo, LLC (dpo@openai.com)입니다. <a href="privacy.html#ai" target="_blank" rel="noopener">국외 이전 및 보관 안내</a></p>
+    </div>
+    <div data-view="revoke">
+      <p>새 AI 질문, 첨부 판독과 문제 검색이 중지됩니다. 이미 전송한 요청과 저장된 학습 기록은 남습니다.</p>
+      <p>마이페이지에서 언제든 다시 동의할 수 있습니다.</p>
+    </div>
+    <div data-view="delete">
+      <p>현재 로그인한 Linker 계정과 모든 기기의 로그인 세션, 프로필, 동의 기록, 대화, 첨부 판독 내용, 폴더, 학습 시간이 삭제됩니다. <strong>복구할 수 없습니다.</strong></p>
+      <p>외부 소셜 계정은 유지됩니다. 이미 전송된 외부 처리 기록과 백업의 삭제 시점은 <a href="privacy.html#retention" target="_blank" rel="noopener">처리방침</a>을 확인해 주세요.</p>
+      <label>확인을 위해 <strong>회원 탈퇴</strong>를 입력하세요.
+        <input type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+      </label>
+    </div>
+    <div data-view="login"><p>계정 보호를 위해 다시 로그인해야 합니다. 로그아웃한 뒤 같은 계정으로 로그인하고 10분 이내에 탈퇴를 진행해 주세요.</p></div>
+    <p class="privacy-danger" role="status"></p>
+    <div class="privacy-actions">
+      <button type="button" class="account-secondary" data-cancel>취소</button>
+      <button type="button" class="account-primary" data-accept></button>
+    </div>
+  </dialog>
+</template>
 <div id="preview-host"><!--APP--></div>
 <script>
 (() => {

@@ -38,8 +38,12 @@ export async function saveLearningProfile(db, userId, profile) {
       where ${normalizedNickname} = $2 order by (user_id = $1) desc limit 1`, [userId, key]);
     // Older accounts can keep an existing name while updating unrelated preferences.
     if (match.rows.length && match.rows[0].user_id !== userId) return false;
-    await connection.query(`insert into public.learning_profiles (user_id, data) values ($1, $2)
-      on conflict (user_id) do update set data = excluded.data, updated_at = now()`, [userId, profile]);
+    // Only the dedicated consent endpoint may change this server-owned field.
+    const {aiConsent, ...editable} = profile;
+    await connection.query(`insert into public.learning_profiles as existing (user_id, data) values ($1, $2)
+      on conflict (user_id) do update set data = excluded.data ||
+        case when existing.data ? 'aiConsent' then jsonb_build_object('aiConsent', existing.data->'aiConsent')
+          else '{}'::jsonb end, updated_at = now()`, [userId, editable]);
     return true;
   });
 }

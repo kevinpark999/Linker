@@ -6,7 +6,8 @@ const { headers } = require('../vercel.json');
 // Only these public files may enter deployment output. Never copy the workspace.
 const assets = [
   'thinking-mode.html', 'thinking-mode.js', 'study-concepts.html', 'live-app.js', 'live-study.js', 'material-input.js', 'math-text.js',
-  'manifest.webmanifest', 'install.js', 'sw.js', 'linker-192.png', 'linker-512.png', 'linker-maskable.png'
+  'manifest.webmanifest', 'install.js', 'sw.js', 'linker-192.png', 'linker-512.png', 'linker-maskable.png',
+  'privacy.html', 'privacy.js'
 ];
 const vendorAssets = {
   'katex.min.js': path.join(path.dirname(require.resolve('katex')), 'katex.min.js'),

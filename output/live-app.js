@@ -47,10 +47,23 @@
     return data;
   }
 
-  const post = (url, body, options) => request(url, {
+  const send = (url, body, options) => request(url, {
     ...options, method: 'POST', headers: {'Content-Type': 'application/json',
       ...(options?.onDelta && {Accept: 'application/x-ndjson'})}, body: JSON.stringify(body)
   });
+  const privacy = window.linkerPrivacy(send);
+  const post = async (url, body, options) => {
+    if (['/api/chat', '/api/material', '/api/problem-search'].includes(url) &&
+        !(url === '/api/material' && ['cancel-pdf', 'release-pdf'].includes(body.action))) {
+      await privacy.beforeAI();
+      options?.signal?.throwIfAborted();
+    }
+    try { return await send(url, body, options); }
+    catch (error) {
+      if (error.code === 'AI_CONSENT_REQUIRED') privacy.reset();
+      throw error;
+    }
+  };
   let gptEnabled = false;
   let refreshGPT = () => {};
   function setupEmailForm(login, enabled, params, status) {
@@ -139,7 +152,7 @@
     });
   }
   window.linkerClient = {
-    request, post, setupEmailForm,
+    request, post, setupEmailForm, privacy,
     flushStudy: () => flushStudy(),
     setGPT(enabled) { gptEnabled = enabled; studyConnected = true; refreshGPT(); }
   };

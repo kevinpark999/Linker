@@ -7,6 +7,7 @@ import { saveLearningProfile, suggestNicknames } from '../server/study-profile.m
 import { validateImage, validatePDF, readMaterial, readKoreanCrop, classifyMaterial, classifyMaterialHeader, classifyTextHeader, classifyTextMaterial, checkOpeningMaterial, findProblem, groupMaterialPages, joinMaterialPages, materialFocus, materialReadFailure, materialSection, readTextSection } from '../server/materials.mjs';
 import { uploadPDF } from '../server/material-upload.mjs';
 import { usesMathTutor } from '../server/study-subjects.mjs';
+import { hasAIConsent, needsAIConsent, privacyState, updatePrivacy } from '../server/privacy.mjs';
 
 const json = (res, status, body) => {
   res.statusCode = status;
@@ -66,12 +67,12 @@ export default async function handler(req, res) {
       req.url = route + url.search;
       return await toNodeHandler(auth())(req, res);
     }
-    if (!new Set(['/api/profile', '/api/chat', '/api/schools', '/api/study', '/api/material', '/api/problem-search']).has(route)) {
+    if (!new Set(['/api/profile', '/api/privacy', '/api/chat', '/api/schools', '/api/study', '/api/material', '/api/problem-search']).has(route)) {
       return json(res, 404, { error: '요청을 찾을 수 없습니다.' });
     }
     const get = req.method === 'GET';
     const post = req.method === 'POST';
-    if (route === '/api/schools' ? !get : ['/api/chat', '/api/material', '/api/problem-search'].includes(route) ? !post : !get && !post) {
+    if (route === '/api/schools' ? !get : ['/api/chat', '/api/material', '/api/problem-search', '/api/privacy'].includes(route) ? !post : !get && !post) {
       return json(res, 405, { error: '허용되지 않는 요청입니다.' });
     }
     if (!authReady()) return json(res, 503, { error: '로그인 설정 중입니다.' });
@@ -104,11 +105,23 @@ export default async function handler(req, res) {
         (select data from public.learning_profiles where user_id = $1) as profile,
         (select "providerId" from public.account where "userId" = $1 order by "createdAt" limit 1) as provider`, [userId]);
       const account = result.rows[0];
-      return json(res, 200, { ...account, gptEnabled: gptConfigured && Boolean(account.profile) });
+      return json(res, 200, { ...account, privacy: privacyState(session, account.profile), gptEnabled: gptConfigured && Boolean(account.profile) });
     }
     let body;
     try { body = await readBody(req, route === '/api/material' ? 2850000 : route === '/api/chat' ? 100000 : 16000); } catch { body = null; }
     if (!body) return json(res, 400, { error: '입력 형식이나 길이를 확인해 주세요.' });
+    if (route === '/api/privacy') {
+      const result = await updatePrivacy(db, session, body);
+      if (result.body.deleted) {
+        // All sessions are already invalidated. Clearing browser cookies is best effort.
+        try {
+          const signOut = await auth().api.signOut({ headers: fromNodeHeaders(req.headers), asResponse: true });
+          const cookies = signOut.headers.getSetCookie();
+          if (cookies.length) res.setHeader('Set-Cookie', cookies);
+        } catch { console.warn('Linker cookie cleanup failed'); }
+      }
+      return json(res, result.status, result.body);
+    }
     if (route === '/api/study') {
       if (body.action === 'record-time') {
         if (!Number.isInteger(body.elapsedMs) || body.elapsedMs < 1 || body.elapsedMs > 30000) {
@@ -141,12 +154,11 @@ export default async function handler(req, res) {
     }
     if (!gptConfigured) return json(res, 503, { error: 'GPT 연결을 준비 중입니다.' });
     materialStage = '학습 프로필 조회';
-    const preparingOpening = route === '/api/chat' && body.action === 'prepare-opening';
-    const profile = await db.query(
-      preparingOpening ? 'select data from public.learning_profiles where user_id = $1' :
-        'select 1 from public.learning_profiles where user_id = $1',
-      [userId]);
+    const profile = await db.query('select data from public.learning_profiles where user_id = $1', [userId]);
     if (!profile.rowCount) return json(res, 403, { error: '학습 프로필을 먼저 설정해 주세요.' });
+    if (needsAIConsent(route, body) && !hasAIConsent(profile.rows[0].data)) {
+      return json(res, 403, {code: 'AI_CONSENT_REQUIRED', error: 'AI 전송 동의가 필요합니다. 마이페이지에서 설정해 주세요.'});
+    }
     if (route === '/api/material') {
       materialStage = '자료 판독';
       if (body.action === 'join-pages' || body.action === 'group-pages') {
