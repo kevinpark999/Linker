@@ -2,7 +2,7 @@ export const quickKoreanInstructions = '간단해설을 제공한다. 받은 자
 
 export const quickKoreanTasks = {
   passage: '지문의 핵심과 전개를 같은 응답에서 정리한다. 문제 풀이는 학생이 요청할 때 제공한다.',
-  both: '지문의 핵심을 먼저 짧게 정리한 뒤 같은 응답에서 문항 정답과 근거를 제공한다.',
+  both: '지문의 핵심을 같은 응답에서 짧게 정리한다. 학생이 원문 문제를 직접 푼 뒤 요청하면 정답과 근거를 제공한다.',
   questions: '정답을 먼저 제시하고 판단을 가른 근거와 이유를 같은 응답에서 바로 설명한다.',
   direct: '첫 사용자 메시지의 response에 담긴 직접 요청부터 답한다.'
 };

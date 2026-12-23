@@ -253,6 +253,26 @@ test('deep study keeps the regular composer after lessons and restored exercise 
   noPractice();
 });
 
+test('the restored Korean question card waits for the explanation button and forwards an optional answer', async () => {
+  for (const choice of ['', '11번 ②']) {
+    const sent = [];
+    const {chat, nodes} = setupAttachmentChat(async (_, request) => {
+      sent.push(request);
+      return {position: 2, answer: '11번 해설', readingComplete: true};
+    });
+    const questionExercise = '11. 윗글의 내용과 일치하는 것은?\n① 독해\n② 문학';
+    const opening = '[첨부 문제]\n' + JSON.stringify({subject: '국어', genre: '비문학', intent: 'both'});
+    chat.open({id: crypto.randomUUID(), turns: [{question: opening, answer: '지문 해설', questionExercise}]});
+    assert.equal(nodes.find(node => node.className === 'korean-question-source').textContent, questionExercise);
+    nodes.find(node => node.className === 'korean-question-answer').value = choice;
+    assert.equal(sent.length, 0);
+    await nodes.find(node => node.textContent === '해설 보기').handlers.click();
+    assert.equal(sent[0].question, choice ? `해설 보기\n내 답 ${choice}` : '해설 보기');
+    assert.equal(sent[0].action, 'reveal-korean-questions');
+    assert.ok(nodes.some(node => node.textContent === '11번 해설'));
+  }
+});
+
 test('both modes leave the opening screen on attachment and restore it on New Question', async () => {
   for (const mode of ['think', 'solve']) {
     const {chat, fields, material} = setupAttachmentChat(undefined, undefined, undefined, mode);

@@ -48,7 +48,8 @@ function validateTurn(turn) {
       !check.choices.every(choice => validText(choice, 240)) ||
       new Set(check.choices.map(choice => choice.trim())).size !== 3 ||
       ![1, 2, 3].includes(check.correct) || !validText(check.feedback, 400) || !validText(check.hint, 400))) return null;
-  return {...turn, complete: turn.complete && !check};
+  if (turn.questionExercise !== undefined && (typeof turn.questionExercise !== 'string' || turn.questionExercise.length > 5000 || check)) return null;
+  return {...turn, complete: turn.complete && !check && turn.questionExercise === undefined};
 }
 
 export function readLiteratureTurn(answer) {

@@ -77,7 +77,7 @@ const prompts = {
 
 const readingIntents = {
   passage: '지문을 처음부터 함께 읽으며 해설한다. 첨부에 들어 있는 문제는 학생이 요청할 때 해설한다.',
-  both: '지문을 처음부터 함께 읽는 해설을 진행한 뒤 문제를 해설한다.',
+  both: '지문을 처음부터 함께 읽는다. 다 읽으면 학생이 원문 문제를 먼저 풀고 해설을 요청할 수 있게 한다.',
   questions: '학생이 물은 문제를 지문의 근거와 함께 바로 해설한다.',
   direct: '첫 사용자 메시지의 response에 담긴 직접 요청부터 답한다.'
 };
@@ -342,12 +342,14 @@ export async function askStudyReply(input, mode, fetcher = fetch, onDelta, onRea
   const context = englishReading ? JSON.parse(openingContent.slice(studyOpeningPrefix(openingContent).length)).context : '';
   const paragraphReading = !autoEnglish && mode === 'think' && material?.readingDepth !== 'simple' &&
     /[A-Za-z][^\r\n]*[.!?][”"')]*\r?\n[ \t]*\r?\n[ \t]*[A-Za-z]/u.test(context);
-  if (mode === 'think' && material?.subject === '국어' && material.genre === '비문학' && onReadingComplete) {
+  const koreanGuidedNonfiction = mode === 'think' && material?.genre === '비문학';
+  if (material?.subject === '국어' && onReadingComplete && (koreanGuidedNonfiction || mode === 'solve' && material.intent === 'both')) {
     const request = {...input, instructions: input.instructions +
-      '\nreply에는 위 비문학 스킬의 예시와 같은 배치로 이번 자료의 해설만 쓴다. ' +
-      '문단 읽기를 마친 응답에는 check에 질문 하나와 번호 없는 선지 3개를 넣는다. 질문은 지금 읽은 문단의 전개 순서나 문장들의 역할을 묻는다. correct는 1부터 시작하는 정답 번호, feedback은 정답 근거, hint는 정답을 공개하지 않는 힌트다. reply에는 질문과 선지나 정답을 적지 않는다. 문단을 끝까지 읽지 않았거나 특정 질문에 답하기만 하면 check는 null이다. summary는 빈 문자열로 둔다. ' +
-      '학습 제목은 별도 title에 쓰고 reply에 제목용 표시는 쓰지 않는다. complete는 선택한 해설을 모두 마쳤을 때만 true다. 확인 질문에 답해야 하거나 뒤에 읽을 문단이나 문항 해설이 남았거나 자료를 기다리면 false다.',
-      text: {format: {...literatureResponseFormat, name: 'korean_nonfiction_reading_turn'}}};
+      (koreanGuidedNonfiction ? '\nreply에는 위 비문학 스킬의 예시와 같은 배치로 이번 자료의 해설만 쓴다. ' +
+      '문단 읽기를 마친 응답에는 check에 질문 하나와 번호 없는 선지 3개를 넣는다. 질문은 지금 읽은 문단의 전개 순서나 문장들의 역할을 묻는다. correct는 1부터 시작하는 정답 번호, feedback은 정답 근거, hint는 정답을 공개하지 않는 힌트다. reply에는 check의 질문과 선지나 정답을 적지 않는다. 문단을 끝까지 읽지 않았거나 특정 질문에 답하기만 하면 check는 null이다. ' :
+      '\n선택한 지문을 같은 응답에서 읽는다. check는 null이다. ') +
+      'summary는 빈 문자열로 둔다. 학습 제목은 별도 title에 쓰고 reply에 제목용 표시는 쓰지 않는다. complete는 이번 단계가 끝났을 때만 true다. 확인 질문에 답해야 하거나 뒤에 읽을 문단이 남았거나 자료를 기다리면 false다. 지문과 문제를 선택했으면 문제 풀이를 시작하기 전 지문을 다 읽은 시점에 complete=true로 둔다.',
+      text: {format: {...literatureResponseFormat, name: koreanGuidedNonfiction ? 'korean_nonfiction_reading_turn' : 'korean_quick_reading_turn'}}};
     const {response, emitted} = onDelta ? await streamReadingReply(request, fetcher, onDelta) :
       {response: await askGPT(request, fetcher), emitted: ''};
     const parsed = JSON.parse(response);

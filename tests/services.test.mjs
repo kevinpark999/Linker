@@ -21,7 +21,7 @@ test('the first uploaded subject is reused for replies and legacy conversations 
 test('deep nonfiction uses the chosen task with guided reading', () => {
   for (const [intent, expected] of [
     ['passage', /지문을 처음부터 함께 읽으며/],
-    ['both', /지문을 처음부터 함께 읽는 해설을 진행한 뒤 문제를 해설/],
+    ['both', /학생이 원문 문제를 먼저 풀고 해설을 요청/],
     ['questions', /문제를 지문의 근거와 함께 바로 해설/],
     ['direct', /response에 담긴 직접 요청부터 답한다/]
   ]) {
@@ -37,7 +37,7 @@ test('deep nonfiction uses the chosen task with guided reading', () => {
     assert.match(input.instructions, /바로 옆에 그 한 문장을 큰따옴표/);
     assert.match(input.instructions, /아직 읽지 않은 내용은 근거로 쓰지 않아요/);
     assert.match(input.instructions, /도중에 질문하면 물은 내용에 먼저 답해요/);
-    assert.match(input.instructions, /특정 문항·선지를 직접 물으면 그 문제부터 답한다/);
+    assert.match(input.instructions, /문제 해설만 요청했으면 그 문제부터 답한다/);
     assert.doesNotMatch(input.instructions, /곧바로 정답과 풀이를 제시/);
   }
 });
@@ -47,7 +47,7 @@ test('deep literature uses the selected Korean reading task with checks', () => 
     fileName: '문학.pdf', context: '고전 소설과 문항', subject: '국어', genre: '문학', intent: 'both'
   });
   const input = chatInput({mode: 'think', messages: [{role: 'user', content}]});
-  assert.match(input.instructions, /지문을 처음부터 함께 읽는 해설을 진행한 뒤 문제를 해설/);
+  assert.match(input.instructions, /학생이 원문 문제를 먼저 풀고 해설을 요청/);
   assert.match(input.instructions, /check에 이해 확인 질문/);
   assert.doesNotMatch(input.instructions, /수능 국어 비문학은 학생과 같은 위치/);
 });
@@ -75,7 +75,7 @@ test('quick Korean gives a complete answer for each intent using the correspondi
   for (const [genre, expectedGenre] of [['비문학', /앞의 조건이나 구조에서 무엇이 바뀌는지/], ['문학', /화자의 상황과 태도/]]) {
     for (const [intent, expected] of [
       ['passage', /지문의 핵심과 전개를 같은 응답에서/],
-      ['both', /같은 응답에서 문항 정답과 근거/],
+      ['both', /학생이 원문 문제를 직접 푼 뒤 요청하면/],
       ['questions', /정답을 먼저 제시/],
       ['direct', /response에 담긴 직접 요청부터/]
     ]) {

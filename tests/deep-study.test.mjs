@@ -374,14 +374,19 @@ test('a prepared nonfiction opening can be saved for either reading choice with 
   const updated = studyDatabase(id, [], 'think', {...profile, learningStyleFeedback: '예시를 들어 주세요.'});
   assert.equal((await studyChat(updated, 'student', request, blockedModel)).body.code, 'OPENING_EXPIRED');
   const regenerated = await studyChat(updated, 'student', {...request, prepared: undefined}, async (_, {body}) => {
-    const {instructions} = JSON.parse(body);
+    const {instructions, text} = JSON.parse(body);
+    if (text.format.name === 'korean_source_questions') return modelOutput({questions: []});
     assert.ok(instructions.includes('예시를 들어 주세요.'));
     assert.ok(!instructions.includes(profile.learningStyleFeedback));
     return modelOutput({reply: answer, title: '도시의 나무', complete: true});
   });
   assert.equal(regenerated.status, 200);
-  const saved = await studyChat(db, 'student', request, blockedModel);
-  assert.equal(saved.body.answer, answer);
+  const saved = await studyChat(db, 'student', request, async (_, {body}) => {
+    assert.equal(JSON.parse(body).text.format.name, 'korean_source_questions');
+    return modelOutput({questions: []});
+  });
+  assert.ok(saved.body.answer.startsWith(answer));
+  assert.match(saved.body.answer, /문항이 보이지 않아요/);
   assert.equal(saved.body.readingComplete, false);
   assert.equal(turns[0].question, question('both'));
   assert.equal(turns[0].title, '도시의 나무');
@@ -456,12 +461,13 @@ test('Korean nonfiction displays reply text before completion and keeps structur
   assert.equal(result.body.readingComplete, false);
 });
 
-test('nonfiction deep study keeps its reading task and answers without the math tutor', async () => {
+test('nonfiction deep study keeps its reading task and presents questions without solving', async () => {
   const id = '10000000-0000-4000-8000-000000000011';
   const turns = [];
   const db = studyDatabase(id, turns);
+  const examQuestion = '11. 윗글의 내용과 일치하는 것은?\n① 샘물이다.\n② 빗물이다.';
   const opening = '[사고 모드 시작]\n' + JSON.stringify({
-    fileName: '국어.pdf', context: '비문학 지문', subject: '국어', genre: '비문학', intent: 'both'
+    fileName: '국어.pdf', context: '비문학 지문\n\n' + examQuestion, subject: '국어', genre: '비문학', intent: 'both'
   });
   const first = {id, mode: 'think', turnCount: 0, question: opening, requestId: '20000000-0000-4000-8000-000000000011'};
   const followup = {...first, turnCount: 1, question: '문제 선지', requestId: '20000000-0000-4000-8000-000000000012'};
@@ -469,7 +475,8 @@ test('nonfiction deep study keeps its reading task and answers without the math 
   for (const [request, answer] of [[first, '문제도 올려 주세요.'], [followup, reply]]) {
     const result = await studyChat(db, 'student', request, async (_, {body}) => {
       const payload = JSON.parse(body);
-      assert.match(payload.instructions, /지문을 처음부터 함께 읽는 해설을 진행한 뒤 문제를 해설/);
+      if (payload.text.format.name === 'korean_source_questions') return modelOutput({questions: [examQuestion, '다른 문항']});
+      assert.match(payload.instructions, /학생이 원문 문제를 먼저 풀고 해설을 요청/);
       assert.match(payload.instructions, /도중에 질문하면 물은 내용에 먼저 답해요/);
       assert.match(payload.instructions, /확인한 쪽과 남은 쪽을 짚어요/);
       assert.match(payload.instructions, /고정된 조건과 바뀐 조건을 구분/);
@@ -480,9 +487,58 @@ test('nonfiction deep study keeps its reading task and answers without the math 
       return modelOutput({reply: answer, title: '비문학 지문', complete: request === followup});
     });
     assert.equal(result.status, 200);
-    assert.equal(result.body.readingComplete, request === followup);
+    assert.equal(result.body.readingComplete, false);
+    assert.equal(result.body.questionExercise, request === followup ? examQuestion : undefined);
   }
   assert.equal((await studyThread(db, 'student', id)).body.turns[1].answer, reply);
+});
+
+test('Korean reading-and-questions waits for the last check and reveals solutions only on request', async () => {
+  const question = '11. 윗글의 내용과 일치하는 것은?\n① 먼저 집을 떠났다.\n② 집에 돌아왔다.';
+  for (const mode of ['think', 'solve']) for (const genre of ['문학', '비문학']) {
+    const id = crypto.randomUUID();
+    const db = studyDatabase(id, [], mode);
+    const opening = '[첨부 문제]\n' + JSON.stringify({fileName: '국어.txt', subject: '국어', genre, intent: 'both', context: `민재는 집을 떠났다.\n\n${question}`});
+    const request = (turnCount, question, action) => ({id, mode, turnCount, question, requestId: crypto.randomUUID(), action});
+    const check = {question: '어떤 일이 있었나요?', choices: ['떠났다', '남았다', '숨었다'], correct: 1,
+      feedback: '떠나는 장면이다.', hint: '첫 문장을 보세요.'};
+    let extractions = 0;
+    const mock = async (_, {body}) => {
+      const {instructions, text, input} = JSON.parse(body);
+      if (text?.format.name === 'korean_source_questions') {
+        extractions++;
+        return modelOutput({questions: [question]});
+      }
+      if (instructions.includes('학생이 해설 보기를 눌렀다')) {
+        assert.ok(instructions.includes(question));
+        assert.equal(input.at(-1).content, '해설 보기\n내 답 11번 ②');
+        return Response.json({status: 'completed', output: [{type: 'message',
+          content: [{type: 'output_text', text: '11번 정답은 ①이다.'}]}]});
+      }
+      assert.match(instructions, /정답, 힌트, 풀이를 공개하지 않는다/);
+      const isCheck = mode === 'think' && input.length === 1;
+      return modelOutput({reply: '지문을 읽었어요.', title: '국어 읽기', complete: !isCheck,
+        summary: '', check: isCheck ? check : null});
+    };
+    let turn = (await studyChat(db, 'student', request(0, opening), mock)).body;
+    if (mode === 'think') {
+      assert.ok(turn.readingCheck);
+      assert.equal(extractions, 0);
+      turn = (await studyChat(db, 'student', request(1, '1번'), mock)).body;
+    }
+    assert.equal(turn.questionExercise, question);
+    assert.equal(turn.readingComplete, false);
+    assert.doesNotMatch(turn.answer, /11번 정답/);
+    const restored = await studyThread(db, 'student', id);
+    assert.equal(restored.body.turns.at(-1).questionExercise, question);
+    const reveal = request(turn.position, '해설 보기\n내 답 11번 ②', 'reveal-korean-questions');
+    const solved = (await studyChat(db, 'student', reveal, mock)).body;
+    assert.equal(solved.answer, '11번 정답은 ①이다.');
+    assert.equal(solved.readingComplete, true);
+    assert.equal(solved.questionExercise, undefined);
+    assert.equal(extractions, 1);
+    assert.equal((await studyChat(db, 'student', reveal, () => assert.fail('Retry must reuse the saved answer'))).body.answer, solved.answer);
+  }
 });
 
 test('guided literature retries a quote that skips a readable opening before a printed omission', async () => {

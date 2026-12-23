@@ -308,6 +308,34 @@
         draft.removeAttribute('aria-hidden');
         renderAnswer(draft, turn.answer);
       } else message('assistant', turn.answer);
+      if (turn.questionExercise) {
+        const group = element('div', 'reading-choices korean-question-exercise');
+        group.setAttribute('role', 'group');
+        group.setAttribute('aria-label', '문제 풀기');
+        group.append(element('p', 'reading-question', '먼저 스스로 풀어 보세요.'));
+        const questions = element('div', 'korean-question-source');
+        window.linkerMathText(questions, turn.questionExercise);
+        group.append(questions);
+        if (active) {
+          const answer = element('input', 'korean-question-answer');
+          answer.type = 'text';
+          answer.maxLength = 1000;
+          answer.setAttribute('aria-label', '내 답');
+          answer.placeholder = '내 답을 적어 보세요';
+          const reveal = button('해설 보기');
+          checkButtons.push(answer, reveal);
+          reveal.addEventListener('click', () => {
+            if (reveal.disabled || !checkButtons.includes(reveal)) return;
+            const choice = answer.value.trim();
+            const request = choice ? `해설 보기\n내 답 ${choice}` : '해설 보기';
+            return sendTurn(request, request, null, 'reveal-korean-questions');
+          });
+          group.append(answer, reveal);
+        }
+        transcript.append(group);
+        updateCheck();
+        return;
+      }
       if (turn.readingCheck) {
       const {question, choices: options} = turn.readingCheck;
       const group = element('div', 'reading-choices literature-check');
@@ -1206,12 +1234,12 @@
       }
       await sendTurn(encodeQuestion(finalContext), '', preparation);
     }
-    async function sendTurn(question, response = '', preparation = null) {
+    async function sendTurn(question, response = '', preparation = null, action) {
       id ??= crypto.randomUUID();
       const wasChoice = !choices.hidden;
       const wasReadingChoice = !readingChoices.hidden;
-      const attempt = retry?.question === question ? retry :
-        {id, mode, turnCount: turns, question, requestId: crypto.randomUUID()};
+      const attempt = retry?.question === question && retry?.action === action ? retry :
+        {id, mode, turnCount: turns, question, requestId: crypto.randomUUID(), ...(action && {action})};
       const nextLiterature = /^[1-3]\s*번$/u.test(question) ? literaturePreparation : null;
       if (!nextLiterature) stopLiteraturePreparation();
       finished = false;
