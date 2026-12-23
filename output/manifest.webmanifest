@@ -1,0 +1,18 @@
+{
+  "id": "/",
+  "name": "Linker · 생각을 잇다",
+  "short_name": "Linker",
+  "description": "문제 사진과 PDF로 시작하는 단계별 해설과 나만의 학습 기록",
+  "lang": "ko",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#ffffff",
+  "background_color": "#ffffff",
+  "categories": ["education"],
+  "icons": [
+    { "src": "linker-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "linker-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "linker-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

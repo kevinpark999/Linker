@@ -56,3 +56,49 @@ test('deployment contains the assembled app and only public allowlisted assets',
   assert.match(config.routes[0].headers['Content-Security-Policy'], /script-src 'self';/);
   assert.match(config.routes[0].headers['Content-Security-Policy'], /frame-ancestors 'none'/);
 });
+
+test('the installable app starts at a clean URL with intact icons and permitted resources', () => {
+  const target = path.join(root, 'dist');
+  const html = fs.readFileSync(path.join(target, 'index.html'), 'utf8');
+  assert.match(html, /rel="manifest" href="manifest.webmanifest"/);
+  assert.match(html, /<script defer src="install.js"><\/script>/);
+  const manifest = JSON.parse(fs.readFileSync(path.join(target, 'manifest.webmanifest')));
+  assert.equal(manifest.display, 'standalone');
+  assert.equal(manifest.start_url, '/');
+  assert.equal(manifest.scope, '/');
+  assert.equal(manifest.short_name, 'Linker');
+  for (const size of ['192x192', '512x512']) {
+    assert.ok(manifest.icons.some(icon => icon.sizes === size && !icon.purpose));
+  }
+  assert.ok(manifest.icons.some(icon => icon.purpose === 'maskable'));
+  for (const {src, sizes} of manifest.icons) {
+    const png = fs.readFileSync(path.join(target, src));
+    assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+    assert.equal(png.readUInt32BE(16) + 'x' + png.readUInt32BE(20), sizes);
+    assert.deepEqual(png, fs.readFileSync(path.join(root, 'output', src)));
+  }
+  const policy = require('../vercel.json').headers[0].headers.find(h => h.key === 'Content-Security-Policy').value;
+  assert.match(policy, /manifest-src 'self'/);
+  assert.match(policy, /worker-src 'self'/);
+});
+
+test('offline fallback handles only launching Linker, leaving API and auth traffic alone', async () => {
+  const origin = 'https://linker.example';
+  let handle;
+  const self = {location: {origin}, addEventListener(name, callback) { if (name === 'fetch') handle = callback; }};
+  require('node:vm').runInNewContext(fs.readFileSync(path.join(root, 'dist/sw.js'), 'utf8'), {
+    self, Response, fetch: async () => { throw new Error('offline'); }
+  });
+  function request(pathname, mode = 'navigate', method = 'GET') {
+    let response;
+    handle({request: {method, mode, url: origin + pathname}, respondWith(value) { response = value; }});
+    return response;
+  }
+  assert.equal(request('/api/auth/callback/google?code=example'), undefined);
+  assert.equal(request('/?account=verified'), undefined);
+  assert.equal(request('/api/profile', 'cors'), undefined);
+  assert.equal(request('/api/material', 'cors', 'POST'), undefined);
+  const offline = await request('/');
+  assert.equal(offline.headers.get('Cache-Control'), 'no-store');
+  assert.match(await offline.text(), /href="\/">다시 시도/);
+});

@@ -4,7 +4,10 @@ const { createHash } = require('node:crypto');
 const { render, root } = require('./render.cjs');
 const { headers } = require('../vercel.json');
 // Only these public files may enter deployment output. Never copy the workspace.
-const assets = ['thinking-mode.html', 'thinking-mode.js', 'study-concepts.html', 'live-app.js', 'live-study.js', 'material-input.js', 'math-text.js'];
+const assets = [
+  'thinking-mode.html', 'thinking-mode.js', 'study-concepts.html', 'live-app.js', 'live-study.js', 'material-input.js', 'math-text.js',
+  'manifest.webmanifest', 'install.js', 'sw.js', 'linker-192.png', 'linker-512.png', 'linker-maskable.png'
+];
 const vendorAssets = {
   'katex.min.js': path.join(path.dirname(require.resolve('katex')), 'katex.min.js'),
   'katex-license.txt': path.join(path.dirname(require.resolve('katex')), '..', 'LICENSE')
@@ -25,8 +28,8 @@ function build() {
   files.set('index.html', html);
   files.set('app-preview.html', html);
   for (const asset of assets) {
-    const source = fs.readFileSync(path.join(root, 'output', asset), 'utf8');
-    files.set(asset, asset.endsWith('.html') ? externalizeScripts(source) : source);
+    const source = fs.readFileSync(path.join(root, 'output', asset));
+    files.set(asset, asset.endsWith('.html') ? externalizeScripts(source.toString('utf8')) : source);
   }
   files.set('robots.txt', 'User-agent: *\nDisallow: /\n');
   for (const [name, source] of Object.entries(vendorAssets)) files.set(name, fs.readFileSync(source));

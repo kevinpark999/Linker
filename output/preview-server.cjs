@@ -11,7 +11,8 @@ const server = http.createServer((request, response) => {
   if (pathname === '/favicon.ico') { response.writeHead(204); response.end(); return; }
   const asset = pathname.slice(1);
   if (assets.includes(asset) || Object.hasOwn(vendorAssets, asset)) {
-    response.writeHead(200, { 'Content-Type': asset.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    const type = {'.js': 'text/javascript', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain'};
+    response.writeHead(200, { 'Content-Type': type[path.extname(asset)] || 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
     response.end(fs.readFileSync(vendorAssets[asset] ?? path.join(__dirname, asset)));
     return;
   }
