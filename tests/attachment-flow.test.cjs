@@ -6,11 +6,13 @@ const vm = require('node:vm');
 test('mobile attachment buttons request their respective native pickers', async () => {
   const source = fs.readFileSync('output/material-input.js', 'utf8');
   const devices = [
-    {userAgent: 'Mozilla/5.0 (iPhone)', fileTypes: 'application/octet-stream'},
-    {userAgent: 'Mozilla/5.0 (Macintosh)', maxTouchPoints: 5, fileTypes: 'application/octet-stream'},
-    {userAgent: 'Mozilla/5.0 (Linux; Android 16)', fileTypes: 'image/*,application/pdf,.pdf,text/plain,.txt'}
+    {userAgent: 'Mozilla/5.0 (iPhone)'},
+    {userAgent: 'Mozilla/5.0 (Macintosh)', maxTouchPoints: 5},
+    {userAgent: 'Mozilla/5.0 (Linux; Android 16)'},
+    {userAgent: 'Mozilla/5.0 (Linux; Android 16)', directFilePicker: true},
+    {userAgent: 'Mozilla/5.0', userAgentData: {platform: 'Android'}, directFilePicker: true}
   ];
-  for (const {fileTypes, ...device} of devices) {
+  for (const {directFilePicker, ...device} of devices) {
     const element = () => ({handlers: {}, attributes: {},
       addEventListener(event, handler) { this.handlers[event] = handler; },
       setAttribute(name, value) { this.attributes[name] = value; }});
@@ -25,20 +27,36 @@ test('mobile attachment buttons request their respective native pickers', async 
       return node;
     }};
     const navigator = {...device, mediaDevices: {getUserMedia() { assert.fail('Mobile uses native capture'); }}};
-    const window = {};
+    let pickerResult = 'file';
+    const directCalls = [];
+    const window = directFilePicker ? {async showOpenFilePicker(options) {
+      directCalls.push(options.multiple);
+      if (pickerResult !== 'file') throw Object.assign(new Error(), {name: pickerResult});
+      return [{getFile: async () => new File(['plain text'], '직접 선택.txt', {type: 'text/plain'})}];
+    }} : {};
     vm.runInNewContext(source, {window, document, navigator});
     const material = window.linkerMaterial(view, null, {
       demo: true, status: value => statuses.push(value), busy() {}, stageBatch() {},
       stage: item => { staged.push(item.file.name); return true; }
     });
-    for (const control of controls) control.handlers.click();
-    assert.deepEqual(opened, inputs);
     const [camera, files, gallery] = inputs;
+    for (const control of controls) control.handlers.click();
+    await new Promise(setImmediate);
+    assert.deepEqual(opened, directFilePicker ? [camera, gallery] : inputs);
     assert.deepEqual([camera.attributes.capture, files.attributes.capture, gallery.attributes.capture],
       ['environment', undefined, undefined]);
-    assert.deepEqual(inputs.map(input => input.accept), ['image/*', fileTypes, 'image/*']);
+    assert.deepEqual(inputs.map(input => input.accept), ['image/*', 'application/octet-stream,application/pdf,text/plain', 'image/*']);
     assert.deepEqual(inputs.map(input => input.multiple), [false, true, true]);
-    material.openFiles();
+    if (directFilePicker) {
+      assert.deepEqual(staged, ['직접 선택.txt']);
+      pickerResult = 'AbortError';
+      await material.openFiles();
+      assert.deepEqual(opened, [camera, gallery]);
+      pickerResult = 'SecurityError';
+      await material.openFiles();
+      assert.deepEqual(directCalls, [true, true, true]);
+      staged.length = 0;
+    } else await material.openFiles();
     assert.equal(opened.at(-1), files);
 
     camera.files = [new File(['photo'], 'camera.jpg', {type: 'image/jpeg'})];

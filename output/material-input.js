@@ -198,11 +198,10 @@
     const controls = [...view.querySelectorAll('[data-pick]')];
     const appleMobile = /iPad|iPhone|iPod/i.test(navigator.userAgent) ||
       (/Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
-    const nativeCamera = appleMobile || /Android/i.test(navigator.userAgent) ||
-      navigator.userAgentData?.platform === 'Android';
-    // On iOS an image type adds a source menu. The generic data type opens Files,
-    // where the user can still choose images saved alongside their documents.
-    const fileTypes = appleMobile ? 'application/octet-stream' : 'image/*,application/pdf,.pdf,text/plain,.txt';
+    const android = /Android/i.test(navigator.userAgent) || navigator.userAgentData?.platform === 'Android';
+    const nativeCamera = appleMobile || android;
+    // A media accept type can add camera and photo sources to the mobile file picker.
+    const fileTypes = nativeCamera ? 'application/octet-stream,application/pdf,text/plain' : 'image/*,application/pdf,.pdf,text/plain,.txt';
     const picker = kind => {
       const input = make('input');
       input.type = 'file';
@@ -276,11 +275,33 @@
     });
     document.addEventListener('visibilitychange', () => { if (document.hidden) stopCamera(); });
     view.closest('#study-screens').querySelectorAll('[data-open]').forEach(link => link.addEventListener('click', stopCamera));
+    async function openFiles() {
+      if (!enabled || locked || loading) return;
+      stopCamera();
+      if (!android || typeof window.showOpenFilePicker !== 'function') {
+        files.click();
+        return;
+      }
+      const current = revision;
+      let handles;
+      try { handles = await window.showOpenFilePicker({multiple: files.multiple}); }
+      catch (error) {
+        if (current === revision && error.name !== 'AbortError') files.click();
+        return;
+      }
+      try {
+        const selected = await Promise.all(handles.map(handle => handle.getFile()));
+        if (current === revision) await select(selected);
+      } catch {
+        if (current === revision) status('파일을 읽지 못했어요. 다시 선택해 주세요.');
+      }
+    }
     for (const control of controls) control.addEventListener('click', () => {
       if (control.dataset.pick === 'camera') void useCamera();
+      else if (control.dataset.pick === 'file') void openFiles();
       else {
         stopCamera();
-        (control.dataset.pick === 'file' ? files : gallery).click();
+        gallery.click();
       }
     });
 
@@ -411,7 +432,7 @@
     sync();
     return {
       hasAttachment: () => Boolean(attachment),
-      openFiles() { if (enabled && !locked && !loading) files.click(); },
+      openFiles,
       enable(value) { enabled = value; sync(); },
       lock(value) { locked = value; sync(); },
       reset() { revision++; loading = false; locked = false; stopCamera(); clear(); busy(false); sync(); },
